@@ -1158,10 +1158,19 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
       try {
         // Contract: c.add-funds { method, amount, txnId?, proof? } ->
         // payment + redirectUrl for gateways. txnId/proof sent only when required.
-        const r = await run({ action: "c.add-funds", method: method?.name ?? form.method,
+        const r = await run({ action: "c.add-funds", idempotencyKey: crypto.randomUUID(), method: method?.name ?? form.method,
           amount: Number(form.amount), promoCode: form.promoCode || undefined,
           ...(requireTxnId ? { txnId: form.txnId.trim() } : {}),
           ...(requireProof ? { proof: form.proof } : {}) });
+        if (r.form?.action) { // signed form gateways (JazzCash / Easypaisa / PayFast)
+          const f = document.createElement("form");
+          f.method = "POST"; f.action = String(r.form.action);
+          for (const [k, v] of Object.entries(r.form.fields ?? {})) {
+            const input = document.createElement("input");
+            input.type = "hidden"; input.name = k; input.value = String(v); f.appendChild(input);
+          }
+          document.body.appendChild(f); f.submit(); return; // keep Processing while leaving
+        }
         const redirect = r.redirectUrl || r.checkoutUrl || r.payment?.redirectUrl || r.payment?.checkoutUrl;
         if (redirect) { location.assign(String(redirect)); return; } // keep Processing while leaving
         notify(r.message || "Payment submitted. Your balance updates after approval.");

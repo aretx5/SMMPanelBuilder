@@ -704,7 +704,7 @@ async function main() {
   const v12cols = await one(`SELECT count(*)::int AS c FROM information_schema.columns
     WHERE table_name='popups' AND column_name IN
       ('icon','kind','service_ids','discount_pct','promo_code','only_customers')`);
-  check("v12 popup columns exist + schema version 12", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 12);
+  check("v12 popup columns exist + schema version 13", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 13);
   check("plan seed text: free own logo/favicon + watermark, premium no watermark",
     String(freePlan?.features).includes("own logo/favicon") && String(freePlan?.features).includes("watermark") &&
     !String(freePlan?.features).includes("no watermark") && String(premiumPlan?.features).includes("no watermark"));
@@ -950,24 +950,22 @@ async function main() {
   })();
   check("cryptomus webhook credits once", cmRes.status === 200 && cmRes.data.credited === true &&
     Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforeCm + 5)) < 0.000001);
-  // PayFast ITN signature (fxRate 18 ZAR/USD, $10 = ZAR 180)
+  // PayFast Pakistan validation_hash = sha256(basket_id|SECURED_KEY|MERCHANT_ID|err_code)
   await act({ action: "a.payment-method-save", name: "PayFast Test", gateway: "payfast",
-    merchantId: "10000100", merchantKey: "pf-key", passphrase: "pf-pass", fxRate: "18", status: "active" });
+    merchantId: "26290", securedKey: "pf-secured", fxRate: "280", status: "active" });
   const pfPay = await mkPayment("PayFast Test", "payfast", 10);
-  const pfFields: [string, string][] = [["m_payment_id", pfPay], ["pf_payment_id", "12345"],
-    ["payment_status", "COMPLETE"], ["amount_gross", "180.00"]];
-  const pfSig = createHash("md5").update(
-    pfFields.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&") + "&passphrase=pf-pass").digest("hex");
+  const pfHash = createHash("sha256").update(`${pfPay}|pf-secured|26290|000`).digest("hex");
   const balBeforePf = Number(await walletBalance(s(custA.user.id)));
   const pfRes = await (async () => {
     const res = await apiPost(new NextRequest(
       `https://example.com/api/webhooks/payfast?panel=${panelA.slug}&method=${encodeURIComponent("PayFast Test")}`, {
         method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams([...pfFields, ["signature", pfSig]]).toString() }),
+        body: new URLSearchParams({ basket_id: pfPay, err_code: "000", transaction_id: "PF123",
+          validation_hash: pfHash }).toString() }),
       { params: Promise.resolve({ path: ["webhooks", "payfast"] }) });
     return { status: res.status, data: await res.json() as Record<string, any> };
   })();
-  check("payfast ITN credits once", pfRes.status === 200 && pfRes.data.credited === true &&
+  check("payfast pakistan validation_hash credits once", pfRes.status === 200 && pfRes.data.credited === true &&
     Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforePf + 10)) < 0.000001);
   // JazzCash signed return (fxRate 280 PKR/USD, $10 = PKR 2800 = 280000 paisa)
   await act({ action: "a.payment-method-save", name: "JazzCash Test", gateway: "jazzcash",
@@ -1038,6 +1036,21 @@ async function main() {
   const nameRow = await one("SELECT name,currency FROM users WHERE id=$1", [cust9.user.id]);
   check("c.profile name-only edit keeps currency", nameEdit.status === 200 &&
     nameRow?.name === "V9 Final" && nameRow?.currency === "PKR");
+
+
+  // ---- v13 gateway SOC ops: event log, idempotency, ops snapshot ----
+  const gwEvents = await query("SELECT * FROM gateway_events WHERE tenant_id=$1", [tenantA.id]);
+  check("gateway_events logged webhook success+failure", gwEvents.some((e:any)=>e.status==="credited") &&
+    gwEvents.some((e:any)=>e.status==="failed"));
+  const adminOps = await getApi(["admin", s(panelA.slug)], a.session);
+  check("admin gatewayOps real stats+events", adminOps.status===200 &&
+    Array.isArray(adminOps.data.gatewayOps?.events) && adminOps.data.gatewayOps.events.length>0 &&
+    typeof adminOps.data.gatewayOps.stats.failed_24h==="number");
+  const idem1 = await custAct({action:"c.add-funds",method:"Bank Proof",amount:3,proof:"IDEM-1",idempotencyKey:"test-idem-1"});
+  const idem2 = await custAct({action:"c.add-funds",method:"Bank Proof",amount:3,proof:"IDEM-1",idempotencyKey:"test-idem-1"});
+  check("add-funds idempotency no duplicate payment", idem1.data.paymentId===idem2.data.paymentId && idem2.data.duplicate===true);
+  const gwTest = await act({action:"a.gateway-test",methodId:(await one("SELECT id FROM payment_methods WHERE tenant_id=$1 AND name='JazzCash Test'",[tenantA.id]))?.id});
+  check("gateway-test form gateway config-complete honest", gwTest.status===200 && gwTest.data.ok===true);
 
   console.log(`\n${passed}/${passed} tests passed`);
 }

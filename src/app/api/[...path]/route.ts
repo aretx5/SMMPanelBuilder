@@ -205,6 +205,26 @@ const methodView = (req: NextRequest, tenant: Row, m: Row) => {
     webhookUrl: gw === "manual" || gw === "custom" ? null : `${base}/webhooks/${gw}${qs}`,
     instructionsText: GATEWAYS[gw]?.instructions || GATEWAYS.custom.instructions };
 };
+
+/** SOC monitoring snapshot from real gateway_events + payments (no dummy data). */
+async function gatewayOpsFor(tenantId: string) {
+  const [stats, events, byGateway] = await Promise.all([
+    one(`SELECT
+      (SELECT count(*)::int FROM gateway_events WHERE tenant_id=$1 AND direction='outbound' AND created_at >= now() - interval '24 hours') AS api_24h,
+      (SELECT count(*)::int FROM gateway_events WHERE tenant_id=$1 AND direction='inbound' AND created_at >= now() - interval '24 hours') AS webhooks_24h,
+      (SELECT count(*)::int FROM gateway_events WHERE tenant_id=$1 AND status='failed' AND created_at >= now() - interval '24 hours') AS failed_24h,
+      (SELECT count(*)::int FROM payments WHERE tenant_id=$1 AND gateway NOT IN ('manual','custom') AND status='pending') AS pending_gateway,
+      (SELECT count(*)::int FROM payments WHERE tenant_id=$1 AND gateway NOT IN ('manual','custom') AND status='approved' AND created_at >= now() - interval '24 hours') AS approved_24h,
+      (SELECT coalesce(sum(amount),0) FROM payments WHERE tenant_id=$1 AND gateway NOT IN ('manual','custom') AND status='approved' AND created_at >= now() - interval '24 hours') AS volume_24h`,
+      [tenantId]).catch(() => null),
+    query("SELECT * FROM gateway_events WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100", [tenantId]).catch(() => []),
+    query(`SELECT gateway, count(*)::int AS events, max(created_at) AS last_event_at,
+        count(*) FILTER (WHERE status='failed')::int AS failed
+      FROM gateway_events WHERE tenant_id=$1 GROUP BY gateway`, [tenantId]).catch(() => []),
+  ]);
+  return { stats: stats ?? {}, events: strip(events), byGateway: strip(byGateway) };
+}
+
 async function ticketStatsFor(tenantId: string) {
   const row = await one(`SELECT count(*)::int AS total,
       count(*) FILTER (WHERE status IN ('open','answered'))::int AS pending,
@@ -471,6 +491,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         ticketStats: await ticketStatsFor(s(tenant.id)),
         announcements: strip(await query("SELECT * FROM announcements WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50", [tenant.id]).catch(() => [])),
         gateways: Object.entries(GATEWAYS).map(([gwId, g]) => ({ id: gwId, ...g })),
+        gatewayOps: await gatewayOpsFor(s(tenant.id)),
         announcePrices: { ...ANNOUNCE_PRICES }, premiumPriceUsd: PREMIUM_PRICE_USD,
         activationFee, wallet,
         orderEvents: strip(orderEvents), providerLogs: strip(providerLogs), popups: strip(popups),
@@ -682,10 +703,19 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           if (amount < Number(coupon.min_amount ?? 0)) throw new HttpError(400, `Promocode needs a deposit of at least ${await moneyFor(user.currency || tenant.currency, Number(coupon.min_amount))}.`);
           if (coupon.expires_at && new Date(s(coupon.expires_at)) < new Date()) throw new HttpError(400, "Promocode has expired.");
         }
+        const idemKey = s(b.idempotencyKey).trim().slice(0, 120) || null;
+        if (idemKey) {
+          const existingPay = await one("SELECT * FROM payments WHERE tenant_id=$1 AND user_id=$2 AND idempotency_key=$3", [tid, uid, idemKey]).catch(() => null);
+          if (existingPay) return { ok: true, paymentId: existingPay.id, gateway: s(existingPay.gateway),
+            checkoutUrl: s(existingPay.checkout_url) || null, redirectUrl: s(existingPay.checkout_url) || null,
+            duplicate: true, message: existingPay.status === "approved"
+              ? "This payment was already credited." : "This payment is already in progress — no duplicate was created." };
+        }
         const pid = id();
-        await query(`INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,promo_code,gateway,txn_id)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [pid, tid, uid, s(method.name), amount.toFixed(6), proof, `pay:${pid}`, promoCode, gateway, txnId]);
+        const gwCfg = gatewayConfig(method);
+        await query(`INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,promo_code,gateway,txn_id,idempotency_key,gateway_mode)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [pid, tid, uid, s(method.name), amount.toFixed(6), proof, `pay:${pid}`, promoCode, gateway, txnId, idemKey, gwCfg.mode || "live"]);
         let manualNote = "";
         // Instant / signed-form gateways: customer has not paid yet, so
         // txn-id/proof requirements apply to the manual proof flow only.
@@ -1370,7 +1400,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         const oldCfg = gatewayConfig(existingMethod);
         const cfg: Record<string, string> = { ...oldCfg };
         for (const key of ["secretKey", "webhookSecret", "clientId", "clientSecret", "webhookId", "apiKey",
-          "ipnSecret", "mode", "accountId", "publicKey", "keyId", "merchantId", "merchantKey", "passphrase",
+          "ipnSecret", "mode", "accountId", "publicKey", "keyId", "merchantId", "merchantKey", "passphrase", "securedKey",
           "storeId", "hashKey", "password", "integritySalt", "currency", "fxRate", "checkoutUrl"] as const) {
           if (s(b[key]).trim()) cfg[key] = s(b[key]).trim();
         }
@@ -1408,6 +1438,14 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         const rows = await query("DELETE FROM payment_methods WHERE id=$1 AND tenant_id=$2 RETURNING id", [s(b.methodId), tid]);
         if (!rows.length) throw new HttpError(404, "Payment method not found.");
         return { ok: true };
+      }
+
+      case "a.gateway-test": {
+        const method = await one("SELECT * FROM payment_methods WHERE id=$1 AND tenant_id=$2", [s(b.methodId), tid]);
+        if (!method) throw new HttpError(404, "Payment method not found.");
+        const result = await testGatewayConnection(tenant, method);
+        return { ...result, gatewayOps: await gatewayOpsFor(tid),
+          message: result.ok ? `${s(method.name)}: ${result.detail}` : `${s(method.name)}: ${result.detail}` };
       }
       case "a.popup-save": {
         await query(`UPDATE tenants SET popup_title=$1,popup_body=$2,popup_enabled=$3,popup_starts_at=$4,popup_ends_at=$5 WHERE id=$6`,
@@ -2167,7 +2205,30 @@ const callbackUrlFor = (req: NextRequest, tenant: Row, method: Row) =>
 const webhookUrlFor = (req: NextRequest, tenant: Row, method: Row) =>
   `${originFromReq(req)}/api/webhooks/${s(method.gateway)}?panel=${s(tenant.slug)}&method=${encodeURIComponent(s(method.name))}`;
 
-export async function createGatewayCheckout(req: NextRequest, tenant: Row, user: Row, method: Row, paymentId: string, amount: number): Promise<GatewayCheckout> {
+
+/** SOC operations log: every real gateway API call, webhook and callback
+ *  (success and failure) lands here with endpoint/status/duration. Secrets
+ *  and raw credential material are never logged. */
+export async function logGatewayEvent(tenantId: string, gateway: string, methodName: string,
+  paymentId: string | null, direction: "outbound" | "inbound", eventType: string,
+  endpoint: string, httpStatus: number | null, status: string, detail = "", durationMs: number | null = null) {
+  await query(`INSERT INTO gateway_events(id,tenant_id,gateway,method_name,payment_id,direction,event_type,endpoint,http_status,status,detail,duration_ms)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [id(), tenantId, gateway, methodName, paymentId, direction, eventType, endpoint,
+     httpStatus, status, detail.slice(0, 500), durationMs]).catch(() => []);
+}
+const GATEWAY_ENDPOINTS: Record<string, string> = {
+  stripe: "POST https://api.stripe.com/v1/checkout/sessions",
+  paypal: "POST /v2/checkout/orders (api-m.paypal.com / api-m.sandbox.paypal.com)",
+  crypto_gateway: "POST https://api.nowpayments.io/v1/invoice",
+  cryptomus: "POST https://api.cryptomus.com/v1/payment",
+  razorpay: "POST https://api.razorpay.com/v1/payment_links",
+  jazzcash: "POST JazzCash merchantform (payments.jazzcash.com.pk)",
+  easypaisa: "POST Easypaisa easypay/Index.jsf",
+  payfast: "POST PayFast Pakistan PostTransaction (ipg1/ipguat.apps.net.pk)",
+};
+
+async function createGatewayCheckoutInner(req: NextRequest, tenant: Row, user: Row, method: Row, paymentId: string, amount: number): Promise<GatewayCheckout> {
   const cfg = gatewayConfig(method);
   const gateway = s(method.gateway);
   const origin = originFromReq(req);
@@ -2187,11 +2248,11 @@ export async function createGatewayCheckout(req: NextRequest, tenant: Row, user:
       "line_items[0][price_data][currency]": "usd",
       "line_items[0][price_data][unit_amount]": String(Math.round(amount * 100)),
       "line_items[0][price_data][product_data][name]": `Add funds — ${s(tenant.name)}`,
-      "metadata[payment_id]": paymentId, "metadata[tenant_id]": s(tenant.id), "metadata[user_id]": s(user.id),
+      client_reference_id: paymentId, "metadata[payment_id]": paymentId, "metadata[tenant_id]": s(tenant.id), "metadata[user_id]": s(user.id),
       customer_email: s(user.email),
     });
     const res = await fetch("https://api.stripe.com/v1/checkout/sessions", {
-      method: "POST", headers: { authorization: `Bearer ${cfg.secretKey}`, "content-type": "application/x-www-form-urlencoded" },
+      method: "POST", headers: { authorization: `Bearer ${cfg.secretKey}`, "content-type": "application/x-www-form-urlencoded", "idempotency-key": `pf-checkout-${paymentId}` },
       body: form, signal: AbortSignal.timeout(15000),
     });
     const data = await res.json().catch(() => ({})) as Record<string, unknown>;
@@ -2204,10 +2265,10 @@ export async function createGatewayCheckout(req: NextRequest, tenant: Row, user:
     const base = cfg.mode === "sandbox" ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
     const access = await paypalToken(cfg);
     const res = await fetch(`${base}/v2/checkout/orders`, {
-      method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
+      method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json", "paypal-request-id": `pf-order-${paymentId}` },
       body: JSON.stringify({ intent: "CAPTURE",
         purchase_units: [{ amount: { currency_code: "USD", value: amount.toFixed(2) }, custom_id: paymentId }],
-        application_context: { return_url: successUrl, cancel_url: cancelUrl } }),
+        payment_source: { paypal: { experience_context: { return_url: successUrl, cancel_url: cancelUrl, user_action: "PAY_NOW" } } } }),
       signal: AbortSignal.timeout(15000),
     });
     const data = await res.json().catch(() => ({})) as Record<string, unknown>;
@@ -2219,7 +2280,7 @@ export async function createGatewayCheckout(req: NextRequest, tenant: Row, user:
   }
   if (gateway === "crypto_gateway") {
     if (!cfg.apiKey) throw new HttpError(400, "Crypto gateway API key is not saved. Admin: Payment Methods → Crypto gateway → paste NOWPayments API key.");
-    const res = await fetch("https://api.nowpayments.io/v1/invoice", {
+    const res = await fetch(`${cfg.mode === "sandbox" ? "https://api-sandbox.nowpayments.io" : "https://api.nowpayments.io"}/v1/invoice`, {
       method: "POST", headers: { "x-api-key": cfg.apiKey, "content-type": "application/json" },
       body: JSON.stringify({ price_amount: amount, price_currency: "usd", order_id: paymentId,
         order_description: `Add funds — ${s(tenant.name)}`,
@@ -2293,23 +2354,34 @@ export async function createGatewayCheckout(req: NextRequest, tenant: Row, user:
       message: instantMsg };
   }
   if (gateway === "payfast") {
-    const zar = gatewayAmount(cfg, amount, "ZAR");
-    if (!cfg.merchantId || !cfg.merchantKey || zar == null)
-      return manualFallback("PayFast checkout is not fully set up (merchantId, merchantKey, passphrase and fxRate ZAR-per-USD).");
-    const ordered: [string, string][] = [
-      ["merchant_id", cfg.merchantId], ["merchant_key", cfg.merchantKey],
-      ["return_url", successUrl], ["cancel_url", cancelUrl],
-      ["notify_url", webhookUrlFor(req, tenant, method)],
-      ["email_address", s(user.email)], ["m_payment_id", paymentId],
-      ["amount", zar.toFixed(2)], ["item_name", `Add funds — ${s(tenant.name)}`.slice(0, 100)],
-    ];
-    const fields = Object.fromEntries(ordered);
-    fields.signature = payfastSignature(ordered, cfg.passphrase || "");
-    await query("UPDATE payments SET external_id=$1 WHERE id=$2", [paymentId, paymentId]);
-    return { form: { action: cfg.checkoutUrl || (cfg.mode === "sandbox"
-        ? "https://sandbox.payfast.co.za/eng/process" : "https://www.payfast.co.za/eng/process"),
-      method: "POST", fields },
-      instructions: `You will pay ZAR ${zar.toFixed(2)} on PayFast. Balance credits automatically after PayFast confirms.`,
+    // PayFast Pakistan (gopayfast.com / APPS) hosted checkout — NOT PayFast ZA.
+    // Official docs: MERCHANT_ID + SECURED_KEY mint a one-time ACCESS_TOKEN,
+    // browser posts the hosted form, callback carries validation_hash =
+    // sha256(basket_id|SECURED_KEY|MERCHANT_ID|err_code), err_code 000 = paid.
+    if (!cfg.merchantId || !cfg.securedKey || !Number(cfg.fxRate))
+      return manualFallback("PayFast Pakistan checkout is not fully set up (MERCHANT_ID, SECURED_KEY and fxRate PKR-per-USD).");
+    const base = cfg.mode === "sandbox" ? "https://ipguat.apps.net.pk" : "https://ipg1.apps.net.pk";
+    const pkr = (amount * Number(cfg.fxRate)).toFixed(2);
+    const tokenRes = await fetch(`${base}/Ecommerce/api/Transaction/GetAccessToken`, {
+      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ MERCHANT_ID: cfg.merchantId, SECURED_KEY: cfg.securedKey,
+        BASKET_ID: paymentId, TXNAMT: pkr, CURRENCY_CODE: "PKR" }),
+      signal: AbortSignal.timeout(20000) });
+    const tokenData = await tokenRes.json().catch(() => ({})) as Row;
+    const accessToken = s(tokenData.ACCESS_TOKEN || tokenData.access_token || tokenData.token);
+    if (!tokenRes.ok || !accessToken)
+      throw new HttpError(502, `PayFast Pakistan token request failed (HTTP ${tokenRes.status}). Check Merchant ID / Secured Key / mode.`);
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const orderDate = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    await query("UPDATE payments SET external_id=$1, gateway_currency='PKR', gateway_amount=$2 WHERE id=$3",
+      [paymentId, pkr, paymentId]).catch(() => []);
+    return { form: { action: cfg.checkoutUrl || `${base}/Ecommerce/api/Transaction/PostTransaction`, method: "POST", fields: {
+      MERCHANT_ID: cfg.merchantId, TOKEN: accessToken, BASKET_ID: paymentId, TXNAMT: pkr,
+      CURRENCY_CODE: "PKR", ORDER_DATE: orderDate, TXNDESC: `Add funds ${paymentId}`,
+      SUCCESS_URL: successUrl, FAILURE_URL: cancelUrl, CHECKOUT_URL: webhookUrlFor(req, tenant, method),
+      SIGNATURE: id() } },
+      instructions: `You will pay PKR ${pkr} on PayFast Pakistan. Balance credits automatically after PayFast confirms.`,
       message: instantMsg };
   }
   if (gateway === "easypaisa") {
@@ -2342,6 +2414,99 @@ export async function createGatewayCheckout(req: NextRequest, tenant: Row, user:
   // custom + legacy gateway names: proof flow with the owner's instructions.
   return manualFallback(s(method.instructions) || GATEWAYS[gateway]?.instructions || GATEWAYS.custom.instructions);
 }
+
+export async function createGatewayCheckout(req: NextRequest, tenant: Row, user: Row, method: Row, paymentId: string, amount: number): Promise<GatewayCheckout> {
+  const started = Date.now();
+  const gateway = s(method.gateway);
+  try {
+    const checkout = await createGatewayCheckoutInner(req, tenant, user, method, paymentId, amount);
+    await logGatewayEvent(s(tenant.id), gateway, s(method.name), paymentId, "outbound",
+      checkout.manual ? "checkout.manual_fallback" : "checkout.create",
+      GATEWAY_ENDPOINTS[gateway] || gateway, checkout.manual ? null : 200,
+      checkout.manual ? "manual" : "ok",
+      checkout.manual ? (checkout.instructions || "").slice(0, 300) : "Checkout created; awaiting verified payment.",
+      Date.now() - started);
+    if (checkout.url) await query("UPDATE payments SET checkout_url=$1 WHERE id=$2", [checkout.url, paymentId]).catch(() => []);
+    return checkout;
+  } catch (e) {
+    await logGatewayEvent(s(tenant.id), gateway, s(method.name), paymentId, "outbound",
+      "checkout.create", GATEWAY_ENDPOINTS[gateway] || gateway,
+      e instanceof HttpError ? e.status : null, "failed",
+      e instanceof Error ? e.message : "Checkout failed", Date.now() - started);
+    await query("UPDATE payments SET failure_reason=$1 WHERE id=$2",
+      [(e instanceof Error ? e.message : "Checkout failed").slice(0, 500), paymentId]).catch(() => []);
+    throw e;
+  }
+}
+
+
+/** Real connectivity check against the gateway's own API with the saved
+ *  (encrypted) credentials. Form-only gateways have no status API, so the
+ *  result says config-complete instead of faking a ping. */
+async function testGatewayConnection(tenant: Row, method: Row): Promise<{ ok: boolean; detail: string; endpoint: string; httpStatus: number | null }> {
+  const cfg = gatewayConfig(method);
+  const gateway = s(method.gateway);
+  const started = Date.now();
+  const done = async (ok: boolean, detail: string, endpoint: string, httpStatus: number | null) => {
+    await logGatewayEvent(s(tenant.id), gateway, s(method.name), null, "outbound",
+      "connectivity.test", endpoint, httpStatus, ok ? "ok" : "failed", detail, Date.now() - started);
+    return { ok, detail, endpoint, httpStatus };
+  };
+  try {
+    if (gateway === "stripe") {
+      if (!cfg.secretKey) return done(false, "Secret key is not saved.", "GET https://api.stripe.com/v1/balance", null);
+      const res = await fetch("https://api.stripe.com/v1/balance", {
+        headers: { authorization: `Bearer ${cfg.secretKey}` }, signal: AbortSignal.timeout(15000) });
+      return done(res.ok, res.ok ? `Stripe API reachable (${cfg.secretKey.startsWith("sk_test") ? "test" : "live"} key accepted).`
+        : `Stripe rejected the key (HTTP ${res.status}).`, "GET https://api.stripe.com/v1/balance", res.status);
+    }
+    if (gateway === "paypal") {
+      if (!cfg.clientId || !cfg.clientSecret) return done(false, "Client ID / Client Secret are not saved.", "POST /v1/oauth2/token", null);
+      await paypalToken(cfg);
+      return done(true, `PayPal ${cfg.mode === "sandbox" ? "sandbox" : "live"} OAuth token issued.`, "POST /v1/oauth2/token", 200);
+    }
+    if (gateway === "razorpay") {
+      const keyId = cfg.keyId || cfg.publicKey;
+      if (!keyId || !cfg.secretKey) return done(false, "Key ID / Key Secret are not saved.", "GET https://api.razorpay.com/v1/payments?count=1", null);
+      const res = await fetch("https://api.razorpay.com/v1/payments?count=1", {
+        headers: { authorization: "Basic " + Buffer.from(`${keyId}:${cfg.secretKey}`).toString("base64") },
+        signal: AbortSignal.timeout(15000) });
+      return done(res.ok, res.ok ? `Razorpay API reachable (${keyId.startsWith("rzp_test") ? "test" : "live"} keys accepted).`
+        : `Razorpay rejected the keys (HTTP ${res.status}).`, "GET https://api.razorpay.com/v1/payments?count=1", res.status);
+    }
+    if (gateway === "crypto_gateway") {
+      if (!cfg.apiKey) return done(false, "API key is not saved.", "GET /v1/status", null);
+      const base = cfg.mode === "sandbox" ? "https://api-sandbox.nowpayments.io" : "https://api.nowpayments.io";
+      const res = await fetch(`${base}/v1/status`, { headers: { "x-api-key": cfg.apiKey }, signal: AbortSignal.timeout(15000) });
+      return done(res.ok, res.ok ? "NOWPayments API reachable." : `NOWPayments replied HTTP ${res.status}.`,
+        `GET ${base}/v1/status`, res.status);
+    }
+    if (gateway === "cryptomus") {
+      if (!cfg.merchantId || !cfg.apiKey) return done(false, "Merchant UUID / Payment API key are not saved.", "POST https://api.cryptomus.com/v1/balance", null);
+      const bodyJson = JSON.stringify({});
+      const res = await fetch("https://api.cryptomus.com/v1/balance", {
+        method: "POST",
+        headers: { merchant: cfg.merchantId, sign: cryptomusSign(bodyJson, cfg.apiKey), "content-type": "application/json" },
+        body: bodyJson, signal: AbortSignal.timeout(15000) });
+      return done(res.ok, res.ok ? "Cryptomus API reachable; merchant + payment key accepted."
+        : `Cryptomus rejected the credentials (HTTP ${res.status}).`, "POST https://api.cryptomus.com/v1/balance", res.status);
+    }
+    if (["jazzcash", "easypaisa", "payfast"].includes(gateway)) {
+      const need = gateway === "jazzcash" ? ["merchantId", "password", "integritySalt", "fxRate"]
+        : gateway === "easypaisa" ? ["storeId", "hashKey", "fxRate"]
+        : ["merchantId", "securedKey", "fxRate"];
+      const missing = need.filter((k) => !cfg[k]);
+      return done(missing.length === 0,
+        missing.length ? `Missing: ${missing.join(", ")}. This gateway has no status API — hosted checkout is signed locally.`
+          : "Credentials complete. This gateway has no status API — hosted checkout is signed locally and verified on callback.",
+        GATEWAY_ENDPOINTS[gateway] || gateway, null);
+    }
+    return done(false, "Manual/custom methods have no gateway API to test.", gateway, null);
+  } catch (e) {
+    return done(false, e instanceof Error ? e.message : "Connection test failed.", GATEWAY_ENDPOINTS[gateway] || gateway, null);
+  }
+}
+
 async function capturePayPalPayment(tenant: Row, payment: Row): Promise<Row> {
   const method = await one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tenant.id, payment.method]);
   const cfg = gatewayConfig(method);
@@ -2426,7 +2591,8 @@ async function processGatewayEvent(
     const sig = headers.get("stripe-signature") || "";
     const parts = Object.fromEntries(sig.split(",").map((x) => x.split("=") as [string, string]));
     const expected = createHmac("sha256", cfg.webhookSecret).update(`${parts.t}.${raw}`).digest("hex");
-    if (!parts.t || !safeEqualHex(expected, parts.v1 || "")) throw new HttpError(401, "Bad Stripe signature.");
+    const tsAge = Math.abs(Date.now() / 1000 - Number(parts.t || 0));
+    if (!parts.t || tsAge > 300 || !safeEqualHex(expected, parts.v1 || "")) throw new HttpError(401, "Bad Stripe signature.");
     const obj = ((event.data as Record<string, unknown>)?.object ?? {}) as Record<string, unknown>;
     const paymentId = s((obj.metadata as Record<string, unknown>)?.payment_id);
     const paid = event.type === "checkout.session.completed" && obj.payment_status === "paid"
@@ -2457,7 +2623,11 @@ async function processGatewayEvent(
   }
   if (gateway === "crypto_gateway") {
     if (!cfg.ipnSecret) throw new HttpError(400, "Crypto IPN secret not saved.");
-    const sorted = JSON.stringify(Object.fromEntries(Object.entries(event).sort(([a], [b]) => a.localeCompare(b))));
+    const sortDeep = (v: unknown): unknown => Array.isArray(v) ? v.map(sortDeep)
+      : v && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, sortDeep(x)]))
+        : v;
+    const sorted = JSON.stringify(sortDeep(event));
     const expected = createHmac("sha512", cfg.ipnSecret).update(sorted).digest("hex");
     if (!safeEqualHex(expected, headers.get("x-nowpayments-sig") || "")) throw new HttpError(401, "Bad crypto IPN signature.");
     return { paid: ["finished", "confirmed"].includes(s(event.payment_status)),
@@ -2479,7 +2649,7 @@ async function processGatewayEvent(
     const paidUsd = fx > 0 && payEntity.amount != null ? Number(payEntity.amount) / 100 / fx : null;
     const paid = ["payment_link.paid", "payment.captured"].includes(s(event.event))
       && await amountMatches(paymentId, paidUsd);
-    return { paid, paymentId, eventKey: `razorpay:${s(payEntity.id) || s(linkEntity.id)}:${s(event.event)}`,
+    return { paid, paymentId, eventKey: `razorpay:${headers.get("x-razorpay-event-id") || `${s(payEntity.id) || s(linkEntity.id)}:${s(event.event)}`}`,
       note: s(event.event) };
   }
   if (gateway === "cryptomus") {
@@ -2493,18 +2663,19 @@ async function processGatewayEvent(
     return { paid, paymentId, eventKey: `cryptomus:${s(event.uuid)}:${s(event.status)}`, note: s(event.status) };
   }
   if (gateway === "payfast") {
-    const entries = [...new URLSearchParams(raw).entries()];
-    const posted = Object.fromEntries(entries);
-    const signature = posted.signature || "";
-    const signedFields = entries.filter(([k]) => k !== "signature") as [string, string][];
-    const expected = payfastSignature(signedFields, cfg.passphrase || "");
-    if (!signature || !safeEqualHex(expected, signature)) throw new HttpError(401, "Bad PayFast signature.");
-    const paymentId = posted.m_payment_id || "";
-    const fx = Number(cfg.fxRate) || 0;
-    const paidUsd = fx > 0 && posted.amount_gross ? Number(posted.amount_gross) / fx : null;
-    const paid = posted.payment_status === "COMPLETE" && await amountMatches(paymentId, paidUsd);
-    return { paid, paymentId, eventKey: `payfast:${posted.pf_payment_id || paymentId}:${posted.payment_status}`,
-      note: posted.payment_status || "" };
+    // PayFast Pakistan callback/IPN: basket_id, err_code, transaction_id,
+    // validation_hash = sha256(basket_id|SECURED_KEY|MERCHANT_ID|err_code).
+    const basketId = s(form.basket_id || form.BASKET_ID);
+    const errCode = s(form.err_code || form.ERR_CODE);
+    const validationHash = s(form.validation_hash || form.VALIDATION_HASH).toLowerCase();
+    if (!cfg.merchantId || !cfg.securedKey) throw new HttpError(400, "PayFast Pakistan credentials are not configured.");
+    const expected = createHash("sha256")
+      .update(`${basketId}|${cfg.securedKey}|${cfg.merchantId}|${errCode}`).digest("hex");
+    if (!basketId || !validationHash || !safeEqualHex(expected, validationHash))
+      throw new HttpError(401, "Bad PayFast Pakistan validation hash.");
+    const paid = errCode === "000";
+    return { paymentId: basketId, paid, note: paid ? "payfast-paid" : `payfast-${errCode || "failed"}`,
+      eventKey: `payfast:${s(form.transaction_id || form.TRANSACTION_ID) || basketId}:${errCode}` };
   }
   if (gateway === "jazzcash") {
     if (!cfg.integritySalt) throw new HttpError(400, "JazzCash integrity salt not saved.");
@@ -2539,20 +2710,32 @@ async function applyGatewayEvent(tenant: Row, gateway: string, result: { paid: b
   const payment = await one("SELECT * FROM payments WHERE id=$1 AND tenant_id=$2", [result.paymentId, tenant.id]);
   if (!payment || s(payment.gateway) !== gateway) return false;
   await approvePayment(s(tenant.id), result.paymentId); // idempotent: credits exactly once
+  await query("UPDATE payments SET verified_at=coalesce(verified_at,now()) WHERE id=$1", [result.paymentId]).catch(() => []);
   await query("UPDATE webhook_events SET status='processed' WHERE event_key=$1", [result.eventKey]);
   return true;
 }
 async function gatewayWebhook(req: NextRequest, gateway: string) {
+  const started = Date.now();
+  let tenant: Row | null = null; let method: Row | null = null;
   try {
     const url = new URL(req.url);
-    const tenant = await tenantBySlug(url.searchParams.get("panel") || "");
-    const method = await gatewayMethodFor(tenant, gateway, url.searchParams.get("method") || "");
+    tenant = await tenantBySlug(url.searchParams.get("panel") || "");
+    method = await gatewayMethodFor(tenant, gateway, url.searchParams.get("method") || "");
     if (!method) return json({ error: "Payment method not found." }, 404);
     const raw = await req.text();
     const result = await processGatewayEvent(gateway, tenant, method, raw, req.headers);
     const credited = await applyGatewayEvent(tenant, gateway, result, raw);
+    await logGatewayEvent(s(tenant.id), gateway, s(method.name), result.paymentId || null, "inbound",
+      `webhook.${result.note || "event"}`, `/api/webhooks/${gateway}`, 200,
+      credited ? "credited" : result.paid ? "verified" : "received",
+      credited ? "Signature verified; balance credited exactly once." : result.note, Date.now() - started);
     return json({ received: true, credited, note: result.note });
-  } catch (e) { return errorJson(e); }
+  } catch (e) {
+    if (tenant) await logGatewayEvent(s(tenant.id), gateway, s(method?.name), null, "inbound",
+      "webhook.rejected", `/api/webhooks/${gateway}`, e instanceof HttpError ? e.status : 500,
+      "failed", e instanceof Error ? e.message : "Webhook failed", Date.now() - started);
+    return errorJson(e);
+  }
 }
 /** Browser return URL: /api/gateway/callback/<gateway>?panel=slug&method=name
  *  Razorpay GET signature is verified here; form gateways POST here (or to
@@ -2593,11 +2776,19 @@ async function gatewayCallback(req: NextRequest, gateway: string) {
     const raw = await req.text();
     const result = await processGatewayEvent(gateway, tenant, method, raw, req.headers);
     const credited = await applyGatewayEvent(tenant, gateway, result, raw);
+    await logGatewayEvent(s(tenant.id), gateway, s(method.name), result.paymentId || null, "inbound",
+      `callback.${result.note || "return"}`, `/api/gateway/callback/${gateway}`, 200,
+      credited ? "credited" : result.paid ? "verified" : "received", result.note);
     if (["razorpay", "cryptomus", "stripe", "paypal", "crypto_gateway"].includes(gateway)
       && (req.headers.get("content-type") || "").includes("json"))
       return json({ received: true, credited, note: result.note });
     return back(credited ? "success" : "pending");
   } catch (e) {
+    const cbTenant = slug ? await tenantBySlug(slug).catch(() => null) : null;
+    if (cbTenant) await logGatewayEvent(s(cbTenant.id), gateway, url.searchParams.get("method") || "", null,
+      "inbound", "callback.rejected", `/api/gateway/callback/${gateway}`,
+      e instanceof HttpError ? e.status : 500, "failed",
+      e instanceof Error ? e.message : "Callback failed");
     if (e instanceof HttpError && slug) return back("verification-failed");
     return errorJson(e);
   }

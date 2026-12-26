@@ -1471,27 +1471,35 @@ export function gatewayConfig(method: Row | null | undefined): Record<string, st
 /** Supported gateways. `instant` = hosted checkout with automatic credit on
  *  verified callback/webhook. Others collect proof for admin approval unless
  *  signed-form keys are saved (jazzcash/payfast/easypaisa). */
-export const GATEWAYS: Record<string, { label: string; instant: boolean; instructions: string; configKeys: string[] }> = {
+export const GATEWAYS: Record<string, { label: string; instant: boolean; instructions: string; configKeys: string[]; docsUrl?: string; credentialFields?: { key: string; label: string; secret?: boolean; hint?: string }[] }> = {
   manual: { label: "Manual (bank / wallet transfer)", instant: false, configKeys: [],
     instructions: "Customer pays to the account details you show, then submits transaction ID / proof if you require it. You approve in Transactions." },
   custom: { label: "Custom / other", instant: false, configKeys: [],
     instructions: "Show your own payment details + instructions. Customer submits transaction ID / proof if you require it; you approve manually." },
-  stripe: { label: "Stripe (card)", instant: true, configKeys: ["secretKey", "webhookSecret"],
+  stripe: { label: "Stripe (card)", instant: true, configKeys: ["secretKey", "webhookSecret", "mode"],
+    docsUrl: "https://docs.stripe.com/api/checkout/sessions/create", credentialFields: [{key:"secretKey",label:"Secret key (sk_test_… / sk_live_…)",secret:true},{key:"webhookSecret",label:"Webhook signing secret (whsec_…)",secret:true}],
     instructions: "Paste your Stripe secret key (sk_live_…) and webhook signing secret. Customers pay by card; balance credits automatically." },
   paypal: { label: "PayPal", instant: true, configKeys: ["clientId", "clientSecret", "webhookId", "mode"],
+    docsUrl: "https://developer.paypal.com/api/orders/v2/", credentialFields: [{key:"clientId",label:"Client ID"},{key:"clientSecret",label:"Client Secret",secret:true},{key:"webhookId",label:"Webhook ID"}],
     instructions: "Paste PayPal REST client ID + secret (and webhook ID). Customers approve on PayPal; balance credits automatically." },
-  crypto_gateway: { label: "Crypto (NOWPayments)", instant: true, configKeys: ["apiKey", "ipnSecret"],
+  crypto_gateway: { label: "Crypto (NOWPayments)", instant: true, configKeys: ["apiKey", "ipnSecret", "mode"],
+    docsUrl: "https://documenter.getpostman.com/view/7907941/2s93JusNJt", credentialFields: [{key:"apiKey",label:"API key",secret:true},{key:"ipnSecret",label:"IPN secret key",secret:true}],
     instructions: "Paste your NOWPayments API key + IPN secret. Customers pay crypto on the invoice page; balance credits automatically." },
-  cryptomus: { label: "Cryptomus (crypto)", instant: true, configKeys: ["merchantId", "apiKey"],
+  cryptomus: { label: "Cryptomus (crypto)", instant: true, configKeys: ["merchantId", "apiKey", "mode"],
+    docsUrl: "https://doc.cryptomus.com/merchant-api/payments/creating-invoice", credentialFields: [{key:"merchantId",label:"Merchant UUID"},{key:"apiKey",label:"Payment API key",secret:true}],
     instructions: "Paste your Cryptomus merchant UUID (merchantId) + payment API key. Customers pay crypto; balance credits automatically on the signed callback." },
-  razorpay: { label: "Razorpay", instant: true, configKeys: ["keyId", "secretKey", "webhookSecret", "currency"],
+  razorpay: { label: "Razorpay", instant: true, configKeys: ["keyId", "secretKey", "webhookSecret", "currency", "mode"],
+    docsUrl: "https://razorpay.com/docs/payments/payment-links/", credentialFields: [{key:"keyId",label:"Key ID (rzp_test_… / rzp_live_…)"},{key:"secretKey",label:"Key Secret",secret:true},{key:"webhookSecret",label:"Webhook Secret",secret:true},{key:"currency",label:"Currency (e.g. INR, USD)"},{key:"fxRate",label:"fxRate (currency units per 1 USD)"}],
     instructions: "Paste Razorpay key ID + key secret (webhook secret recommended). A payment link opens for the customer; balance credits automatically. Currency defaults to USD — set currency (e.g. INR) + fxRate if you price in another currency." },
-  easypaisa: { label: "Easypaisa", instant: false, configKeys: ["storeId", "hashKey", "fxRate"],
+  easypaisa: { label: "Easypaisa", instant: false, configKeys: ["storeId", "hashKey", "fxRate", "mode"],
+    credentialFields: [{key:"storeId",label:"Store ID"},{key:"hashKey",label:"Hash Key (16 characters)",secret:true},{key:"fxRate",label:"fxRate (PKR per 1 USD)"}],
     instructions: "Show your Easypaisa number in details for manual proof approval, or save storeId + hashKey + fxRate (PKR per USD) to send customers to Easypaisa hosted checkout. Easypaisa returns no signed callback, so hosted payments still need your approval after checking your Easypaisa account." },
   jazzcash: { label: "JazzCash", instant: false, configKeys: ["merchantId", "password", "integritySalt", "fxRate", "mode"],
+    credentialFields: [{key:"merchantId",label:"Merchant ID (pp_MerchantID)"},{key:"password",label:"Password (pp_Password)",secret:true},{key:"integritySalt",label:"Integrity Salt",secret:true},{key:"fxRate",label:"fxRate (PKR per 1 USD)"}],
     instructions: "Show your JazzCash number in details for manual proof approval, or save merchantId + password + integritySalt + fxRate (PKR per USD) for signed JazzCash hosted checkout with automatic credit on the verified return." },
-  payfast: { label: "PayFast", instant: false, configKeys: ["merchantId", "merchantKey", "passphrase", "fxRate", "mode"],
-    instructions: "Save merchantId + merchantKey + passphrase + fxRate (ZAR per USD) for signed PayFast checkout; balance credits on the verified ITN callback. Without keys, customers submit proof for manual approval." },
+  payfast: { label: "PayFast", instant: false, configKeys: ["merchantId", "securedKey", "fxRate", "mode"],
+    docsUrl: "https://gopayfast.com/docs/", credentialFields: [{key:"merchantId",label:"MERCHANT_ID"},{key:"securedKey",label:"SECURED_KEY",secret:true},{key:"fxRate",label:"fxRate (PKR per 1 USD)"}],
+    instructions: "PayFast Pakistan (gopayfast.com): save MERCHANT_ID + SECURED_KEY + fxRate (PKR per USD). Hosted checkout via access token; balance credits on the verified validation_hash callback (err_code 000). Without keys, customers submit proof for manual approval." },
 };
 export const GATEWAY_IDS = [...Object.keys(GATEWAYS),
   // Legacy values already saved on some panels keep working as manual proof.

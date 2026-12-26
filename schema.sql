@@ -1,4 +1,4 @@
--- PanelForge SMM Panel Builder — complete idempotent schema v12 (safe to re-run, additive only)
+-- PanelForge SMM Panel Builder — complete idempotent schema v13 (safe to re-run, additive only)
 -- App also auto-creates/updates tables on first load.
 CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 1, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 1, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
@@ -225,5 +225,29 @@ CREATE POLICY tenant_isolation ON payments USING (tenant_id = current_setting('a
 DROP POLICY IF EXISTS tenant_isolation ON tickets;
 CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
 
+-- v13 payment gateway SOC operations (additive): real API/webhook event log,
+-- gateway transaction metadata, idempotency + verified-credit tracking.
+CREATE TABLE IF NOT EXISTS gateway_events (
+  id text PRIMARY KEY, tenant_id text NOT NULL, gateway text NOT NULL DEFAULT '',
+  method_name text NOT NULL DEFAULT '', payment_id text,
+  direction text NOT NULL DEFAULT 'inbound', event_type text NOT NULL DEFAULT '',
+  endpoint text NOT NULL DEFAULT '', http_status int, status text NOT NULL DEFAULT 'received',
+  detail text NOT NULL DEFAULT '', duration_ms int, created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_gateway_events_tenant ON gateway_events(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gateway_events_payment ON gateway_events(payment_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gateway_events_status ON gateway_events(tenant_id, status, created_at DESC);
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS gateway_mode text NOT NULL DEFAULT '';
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS gateway_currency text NOT NULL DEFAULT '';
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS gateway_amount numeric(18,6);
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS idempotency_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_idempotency ON payments(tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS checkout_url text NOT NULL DEFAULT '';
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS verified_at timestamptz;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS failure_reason text NOT NULL DEFAULT '';
+ALTER TABLE webhook_events ADD COLUMN IF NOT EXISTS signature_valid boolean;
+ALTER TABLE webhook_events ADD COLUMN IF NOT EXISTS payment_id text;
+CREATE INDEX IF NOT EXISTS idx_payments_gateway_status ON payments(tenant_id, gateway, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payments_external_unique ON payments(tenant_id, gateway, external_id) WHERE external_id IS NOT NULL AND external_id <> '';
+
 CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,12) ON CONFLICT(id) DO UPDATE SET version=12;
+INSERT INTO pf_schema_meta(id,version) VALUES(1,13) ON CONFLICT(id) DO UPDATE SET version=13;

@@ -67,6 +67,12 @@ export const PAYMENT_LOGO_PRESETS: { key: string; label: string; gateway: string
   { key: "payeer", label: "Payeer", gateway: "payeer", bg: "#2f7fc4", text: "Payeer" },
   { key: "binance", label: "Binance Pay", gateway: "binance_pay", bg: "#1e2329", text: "BNB", fg: "#f0b90b" },
   { key: "cashapp", label: "Cash App", gateway: "cashapp", bg: "#00d632", text: "$" },
+  { key: "razorpay", label: "Razorpay", gateway: "razorpay", bg: "#0c2451", text: "Razorpay" },
+  { key: "easypaisa", label: "easypaisa", gateway: "easypaisa", bg: "#4fb848", text: "easypaisa" },
+  { key: "jazzcash", label: "JazzCash", gateway: "jazzcash", bg: "#8a1538", text: "JazzCash" },
+  { key: "payfast", label: "PayFast", gateway: "payfast", bg: "#0b3d5c", text: "PayFast" },
+  { key: "cryptomus", label: "Cryptomus", gateway: "cryptomus", bg: "#1b1f2a", text: "Cryptomus" },
+  { key: "nowpayments", label: "NOWPayments", gateway: "crypto_gateway", bg: "#1e293b", text: "NOWPayments" },
   { key: "wallet", label: "Wallet / local", gateway: "manual", bg: "#475569", text: "PAY" },
 ];
 export function paymentLogoPreset(name = "", gateway = "", logoUrl = "") {
@@ -75,7 +81,8 @@ export function paymentLogoPreset(name = "", gateway = "", logoUrl = "") {
     if (found) return found;
   }
   const n = `${name} ${gateway}`.toLowerCase();
-  const match = PAYMENT_LOGO_PRESETS.find((x) => n.includes(x.key) || n.includes(x.label.toLowerCase()))
+  const byGateway = PAYMENT_LOGO_PRESETS.find((x) => x.gateway === gateway && !["manual", "custom"].includes(gateway));
+  const match = byGateway || PAYMENT_LOGO_PRESETS.find((x) => n.includes(x.key) || n.includes(x.label.toLowerCase()))
     || (/bank|iban|wire|transfer/.test(n) ? PAYMENT_LOGO_PRESETS.find((x) => x.key === "bank") : undefined)
     || (/bitcoin|btc/.test(n) ? PAYMENT_LOGO_PRESETS.find((x) => x.key === "btc") : undefined)
     || (/usdt|tether/.test(n) ? PAYMENT_LOGO_PRESETS.find((x) => x.key === "usdt") : undefined)
