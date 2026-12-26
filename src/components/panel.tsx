@@ -7,7 +7,7 @@ import {
   Bell, Copy, Repeat, Code2, Search, ShieldCheck, Zap, BadgePercent, MessageCircle, Send,
   Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, Store, AtSign, MessagesSquare,
 } from "lucide-react";
-import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, themeStyle, PopupModal, BusyBtn, Processing, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, PaymentLogo, type R } from "./ui";
+import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, themeStyle, PopupModal, BusyBtn, Processing, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, PaymentLogo, type R } from "./ui";
 import { CURRENCIES, themeBySlug } from "@/lib/themes";
 
 export function Panel({ slug, initialName }: { slug: string; initialName?: string }) {
@@ -597,7 +597,7 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
   const activeTab = nav.some((n) => n.key === tab) ? tab : "dashboard";
   return (
     <Shell title={tenant.name} subtitle={`Welcome, ${user.name} · ${tenant.address}`} tenant={tenant} logoutSlug={slug}
-      balance={`${money(data.balance)}${converted ? ` ${converted}` : ""}`}
+      balance={money(data.balance)}
       nav={nav} tab={activeTab} setTab={setTab}
       headerRight={<><button className="btn btn-sm btn-primary hdr-btn" aria-label="Add funds" onClick={() => setTab("funds")}><Wallet size={16} aria-hidden /><span className="hdr-label">Add funds</span></button><button className="btn btn-sm" onClick={async () => { setTab("dashboard"); await run({ action: "c.notif-read" }); }}>
         <Bell size={16} aria-hidden /><span className="hdr-label">{unread > 0 ? `${unread} new` : "Alerts"}</span>{unread > 0 && <span className="hdr-badge">{unread}</span>}</button></>}>
@@ -711,12 +711,16 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
   const cfg = svcSettings(data.tenant);
   const services: R[] = useMemo(() => data.services ?? [], [data.services]);
   const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [link, setLink] = useState(""); const [qty, setQty] = useState(String(cfg.defaultQuantity)); const [note, setNote] = useState("");
   const [mass, setMass] = useState(""); const [massResults, setMassResults] = useState<R[]>([]);
   const [busy, setBusy] = useState(false);
   const [idem, setIdem] = useState(() => newIdem());
-  const filtered = useMemo(() => services.filter((s) => `${s.name} ${s.category}`.toLowerCase().includes(search.toLowerCase())), [services, search]);
+  const categories = useMemo(() => [...new Set(services.map((s) => String(s.category || "General")))], [services]);
+  const filtered = useMemo(() => services.filter((s) =>
+    (!category || String(s.category || "General") === category) &&
+    `${s.name} ${s.category} ${s.provider_service_id ?? ""}`.toLowerCase().includes(search.toLowerCase())), [services, search, category]);
   const svc = services.find((s) => s.id === serviceId) ?? filtered[0];
   const rawTotal = svc ? (svc.kind === "custom" ? Number(svc.rate_per_1000) : Number(svc.rate_per_1000) * (Number(qty) || 0) / 1000) : 0;
   const svcPackages = String(svc?.packages ?? "").match(/\d[\d,]*/g)?.map((x) => Number(x.replace(/,/g, ""))).filter((x) => x > 0) ?? [];
@@ -736,19 +740,38 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
       } catch (ex) { err(ex); } finally { setBusy(false); }
     }}>
       <h2 style={{ fontSize: "1.35rem", marginBottom: 14 }}>New order</h2>
+      <Field label="Category">
+        <select className="input" name="category" value={category} onChange={(e) => { setCategory(e.target.value); setServiceId(""); }}>
+          <option value="">All categories</option>
+          {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+      </Field>
       <Field label="Search services"><input className="input" name="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Followers, views…" /></Field>
       <Field label="Service">
         <select className="input" name="service" value={svc?.id ?? ""} onChange={(e) => setServiceId(e.target.value)}>
           {filtered.map((s) => { const price = priceParts(s, cfg); return <option key={s.id} value={s.id}>{isPopular(s, cfg) ? "Popular · " : ""}{s.category} — {s.name} ({money(price.amount)}{price.suffix})</option>; })}
         </select>
       </Field>
-      {svc && <div className="toast" style={{ marginBottom: 14 }}>
-        <strong>{svc.name}</strong>{isPopular(svc, cfg) && <span className="chip chip-ok" style={{ marginInlineStart: 8 }}><Star size={13} aria-hidden /> Popular</span>}
-        <span className="small muted" style={{ marginInlineStart: 8 }}>{money(priceParts(svc, cfg).amount)}{priceParts(svc, cfg).suffix}</span>
-        <div className="small muted">{svc.description || "No description."}{svc.packages ? ` Packages: ${svc.packages}` : ""}</div>
-        <div className="small tnum" style={{ marginTop: 6 }}>Min {svc.min_qty} · Max {svc.max_qty}{svc.avg_time ? ` · Average start ${svc.avg_time}` : ""} · Service ID <code>{svc.id}</code>
-          {svc.refill_enabled ? " · refill" : ""}{svc.cancel_enabled ? " · cancel" : ""}{svc.drip_enabled ? " · drip-feed" : " · no drip-feed"}</div>
-        <button type="button" className="btn btn-sm" style={{ marginTop: 8 }} onClick={async () => {
+      {svc && <div className="svc-info">
+        <div className="svc-info-head">
+          <strong className="svc-info-name">{svc.name}</strong>
+          {isPopular(svc, cfg) && <span className="chip chip-ok"><Star size={13} aria-hidden /> Popular</span>}
+        </div>
+        <div className="svc-rate"><strong>{money(priceParts(svc, cfg).amount)}</strong><span>{priceParts(svc, cfg).suffix}</span></div>
+        {svc.description && <p className="small muted svc-desc">{svc.description}</p>}
+        <div className="svc-meta">
+          <span>Min <strong>{Number(svc.min_qty).toLocaleString()}</strong></span>
+          <span>Max <strong>{Number(svc.max_qty).toLocaleString()}</strong></span>
+          {svc.avg_time && <span>Average start <strong>{svc.avg_time}</strong></span>}
+          <span>ID <code title={svc.id}>{shortId(svc.id, svc.provider_service_id)}</code></span>
+        </div>
+        <div className="svc-chips">
+          {svc.refill_enabled && <span className="chip chip-ok">Refill</span>}
+          {svc.cancel_enabled && <span className="chip">Cancel</span>}
+          {svc.drip_enabled && <span className="chip">Drip-feed</span>}
+          {svc.packages && <span className="chip">Packages: {svc.packages}</span>}
+        </div>
+        <button type="button" className="btn btn-sm" onClick={async () => {
           try { await run({ action: "c.favorite", serviceId: svc.id, favorite: !(data.favorites ?? []).includes(svc.id) },
             (data.favorites ?? []).includes(svc.id) ? "Removed from favourites." : "Added to favourites."); }
           catch (e) { err(e); }
@@ -766,12 +789,15 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
         </div>
       )}
       <Field label="Note for admin (optional)"><input className="input" name="note" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-      <div className="spread" style={{ marginBottom: 14 }}>
-        <span className="muted">Total (server confirms){discountPct > 0 ? ` · your ${discountPct}% discount applied` : ""}</span>
-        <strong className="tnum" style={{ fontSize: "1.25rem" }}>{money(total)}</strong>
+      <div className="order-foot">
+        <div className="spread">
+          <span className="muted">Total charge{discountPct > 0 ? ` · ${discountPct}% discount applied` : ""}</span>
+          <strong className="tnum order-total">{money(total)}</strong>
+        </div>
+        <p className="small muted" style={{ margin: "4px 0 10px" }}>Your balance: {money(data.balance)}
+          {total > Number(data.balance) && <> — not enough. <button type="button" className="btn btn-sm" onClick={() => go("funds")}>Add funds first</button></>}</p>
+        <button className="btn btn-primary" style={{ width: "100%", minHeight: 50 }} disabled={busy} aria-busy={busy}>{busy ? "Placing order…" : "Place order"}</button>
       </div>
-      <p className="small muted">Balance: {money(data.balance)}. {total > Number(data.balance) && <button type="button" className="btn btn-sm" onClick={() => go("funds")}>Add funds first</button>}</p>
-      <button className="btn btn-primary" style={{ width: "100%" }} disabled={busy}>{busy ? "Placing order…" : "Place order"}</button>
     </form>
     {cfg.multipleOrderEnabled && <form className="card" onSubmit={async (e) => {
       e.preventDefault(); setBusy(true);
@@ -821,7 +847,7 @@ function Orders({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => Pr
         <tbody>{orders.slice(page * 10, page * 10 + 10).map((o) => {
           const svc = svcById.get(String(o.service_id));
           return <tr key={o.id}>
-          <td className="small">{dateStr(o.created_at)}<div className="muted"><code>{String(o.id).slice(0, 8)}</code></div>
+          <td className="small">{dateStr(o.created_at)}<div className="muted"><code title={o.id}>{shortId(o.id)}</code></div>
             {o.drip_id && <span className="chip">drip-feed</span>}</td>
           <td><strong>{o.service_name}</strong><div className="small muted" style={{ overflowWrap: "anywhere" }}>{o.link}</div>
             {o.start_count != null && <div className="small muted tnum">Start {o.start_count} · Remains {o.remains ?? "—"}</div>}
@@ -868,7 +894,7 @@ function Services({ data, go, run, err }: { data: R; go: (t: string) => void; ru
                 favorites.includes(s.id) ? "Removed from favourites." : "Added to favourites."); }
               catch (e) { err(e); }
             }}><Heart size={15} aria-hidden fill={favorites.includes(s.id) ? "currentColor" : "none"} /></button></td>
-          <td><code>{s.id}</code></td>
+          <td><code title={s.id}>{shortId(s.id, s.provider_service_id)}</code></td>
           <td><strong>{s.name}</strong>{isPopular(s, cfg) && <span className="chip chip-ok" style={{ marginInlineStart: 8 }}><Star size={13} aria-hidden /> Popular</span>}<div className="small muted">{s.category}{s.avg_time ? ` · ${s.avg_time}` : ""}
             {s.refill_enabled ? " · refill" : ""}{s.cancel_enabled ? " · cancel" : ""}{s.drip_enabled ? " · drip" : ""}</div>
             {s.description && <div className="small muted">{s.description}</div>}</td>
@@ -1004,7 +1030,7 @@ function Tickets({ data, run, err }: { data: R; run: (b: R, m?: string) => Promi
       </div>
       <Field label="Order (optional)"><select className="input" name="orderId" value={form.orderId} onChange={(e) => setForm({ ...form, orderId: e.target.value })}>
         <option value="">No specific order</option>
-        {(data.orders ?? []).map((o: R) => <option key={o.id} value={o.id}>{o.service_name} · {String(o.id).slice(0, 8)} · {o.status}</option>)}
+        {(data.orders ?? []).map((o: R) => <option key={o.id} value={o.id}>{o.service_name} · {shortId(o.id)} · {o.status}</option>)}
       </select></Field>
       <Field label="Message"><textarea className="input" name="message" required value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} /></Field>
       <button className="btn btn-primary">Send ticket</button>

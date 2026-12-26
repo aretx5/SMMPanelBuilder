@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal } from "lucide-react";
-import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, ActionMenu, askConfirm, notify, type R } from "./ui";
+import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, ActionMenu, askConfirm, notify, type R } from "./ui";
 import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, TIMEZONES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 export function Admin({ slug }: { slug: string }) {
@@ -305,7 +305,7 @@ function Orders({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
           const events: R[] = (data.orderEvents ?? []).filter((e: R) => e.order_id === o.id);
           const c = counts[o.id] ?? { start: o.start_count ?? "", remains: o.remains ?? "" };
           return <tr key={o.id}>
-          <td className="small">{dateStr(o.created_at)}<div className="muted"><code>{String(o.id).slice(0, 8)}</code>{o.provider_order_id ? ` · provider #${o.provider_order_id}` : ""}</div>
+          <td className="small">{dateStr(o.created_at)}<div className="muted"><code title={o.id}>{shortId(o.id)}</code>{o.provider_order_id ? ` · provider #${o.provider_order_id}` : ""}</div>
             {o.drip_id && <span className="chip">drip-feed</span>}</td>
           <td><strong>{o.service_name}</strong><div className="small muted">{o.customer_email} · qty {o.quantity}</div>
             <div className="small muted" style={{ overflowWrap: "anywhere" }}>{o.link}</div>

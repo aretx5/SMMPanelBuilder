@@ -816,3 +816,45 @@ img,svg,video{max-width:100%}
 .provider-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .provider-rank{width:38px;height:38px;flex:none;display:grid;place-items:center;border-radius:12px;background:var(--ink);color:var(--paper);font-weight:850}
 .steps-list{margin:12px 0 0;padding-inline-start:22px;display:grid;gap:8px;color:var(--muted)}
+
+/* ===== v12: user-row overlap, short IDs, New Order redesign (Anas screenshots) =====
+   Root cause: .user-main/.user-sub were inline spans, so nowrap+ellipsis never
+   applied and the sub-line ran under balance/badge/menu off the right edge. */
+.user-main{display:block;flex:1 1 auto;min-width:0;overflow:hidden}
+.user-name{display:flex;align-items:center;gap:8px;min-width:0}
+.user-name>*{min-width:0}
+.user-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.user-row>*{flex:none}
+.user-row>.user-main{flex:1 1 auto}
+.user-row input[type="checkbox"]{width:18px;height:18px}
+@media(max-width:560px){
+  .user-row{flex-wrap:wrap;align-items:center;row-gap:4px}
+  .user-avatar{width:36px;height:36px}
+  .user-main{flex:1 1 calc(100% - 130px)}
+  .user-money{order:5;flex:1 1 100%;text-align:start;padding-inline-start:86px}
+  .user-money strong{display:inline}
+  .user-money .user-spent{display:inline;margin-inline-start:8px}
+}
+/* shared list rows: never merge/overlap */
+.spread{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;flex-wrap:wrap}
+.spread>*{min-width:0}
+.tbl td strong{overflow-wrap:break-word}
+/* balance pill: USD only in header, never cut */
+.balance-pill{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:99px;font-weight:800;flex:none;white-space:nowrap;max-width:none;overflow:visible}
+@media(max-width:700px){.balance-pill{padding:7px 10px;font-size:.92rem;max-width:none}}
+/* New Order service info card */
+.svc-info{display:grid;gap:10px;border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px;background:var(--surface2)}
+.svc-info-head{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.svc-info-name{flex:1;min-width:0;font-size:1rem;line-height:1.4;overflow-wrap:break-word}
+.svc-rate{display:flex;align-items:baseline;gap:4px}
+.svc-rate strong{font-size:1.5rem;font-variant-numeric:tabular-nums}
+.svc-rate span{color:var(--muted);font-weight:650}
+.svc-desc{margin:0;line-height:1.55;overflow-wrap:break-word}
+.svc-meta{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:.88rem;color:var(--muted)}
+.svc-meta strong{color:var(--ink)}
+.svc-chips{display:flex;flex-wrap:wrap;gap:6px}
+.svc-info .btn{justify-self:start}
+.order-foot{position:sticky;bottom:86px;background:var(--surface);border-top:1px solid var(--line);padding:12px 0 4px;margin-top:6px;z-index:5}
+@media(min-width:960px){.order-foot{bottom:16px}}
+.order-total{font-size:1.4rem}
+select.input{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}

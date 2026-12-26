@@ -238,6 +238,10 @@ export function Loading(_props: { label?: string } = {}) {
     </div>
   );
 }
+/** Short human ID for display: provider numeric id if present, else first 8 chars.
+    Never show raw long hash IDs to users (full id stays in title/copy where needed). */
+export const shortId = (id: unknown, providerId?: unknown) =>
+  providerId ? `#${providerId}` : `#${String(id ?? "").slice(0, 8)}`;
 export const money = (v: unknown) => {
   const n = Number(v ?? 0);
   const sign = n < 0 ? "-" : "";
