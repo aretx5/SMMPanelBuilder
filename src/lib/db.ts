@@ -1,0 +1,110 @@
+import { SCHEMA_SQL } from "./schema";
+import { hashPassword, id } from "./crypto";
+
+export type Row = Record<string, unknown>;
+export type QueryFn = (sql: string, params?: unknown[]) => Promise<Row[]>;
+
+type GlobalDb = { ready?: Promise<void>; query?: QueryFn; tx?: <T>(fn: (q: QueryFn) => Promise<T>) => Promise<T> };
+const g = globalThis as unknown as { __pfDb?: GlobalDb };
+g.__pfDb ??= {};
+const state = g.__pfDb;
+
+export const isDemo = () => !process.env.DATABASE_URL;
+
+async function init(): Promise<void> {
+  if (process.env.DATABASE_URL) {
+    const { Pool, neonConfig } = await import("@neondatabase/serverless");
+    const ws = await import("ws"); neonConfig.webSocketConstructor = ws.default;
+    const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    state.query = async (sql, params = []) => (await pool.query(sql, params as never[])).rows as Row[];
+    state.tx = async (fn) => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const q: QueryFn = async (sql, params = []) => (await client.query(sql, params as never[])).rows as Row[];
+        const out = await fn(q);
+        await client.query("COMMIT");
+        return out;
+      } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; }
+      finally { client.release(); }
+    };
+  } else {
+    // Demo mode: embedded Postgres (PGlite), same SQL as Neon, seeded, in-memory.
+    const { PGlite } = await import("@electric-sql/pglite");
+    const db = new PGlite();
+    let queue: Promise<unknown> = Promise.resolve();
+    const run = <T>(fn: () => Promise<T>): Promise<T> => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; };
+    const raw: QueryFn = async (sql, params = []) => (await db.query(sql, params as never[])).rows as Row[];
+    state.query = (sql, params) => run(() => raw(sql, params));
+    state.tx = (fn) => run(async () => {
+      await raw("BEGIN");
+      try { const out = await fn(raw); await raw("COMMIT"); return out; }
+      catch (e) { await raw("ROLLBACK").catch(() => {}); throw e; }
+    });
+  }
+  for (const stmt of SCHEMA_SQL.split(";\n").map((s) => s.trim()).filter(Boolean)) {
+    await state.query!(stmt);
+  }
+  await seed(state.query!);
+}
+
+export async function ensureDb(): Promise<void> {
+  state.ready ??= init().catch((e) => { state.ready = undefined; throw e; });
+  return state.ready;
+}
+export async function query(sql: string, params?: unknown[]): Promise<Row[]> {
+  await ensureDb(); return state.query!(sql, params);
+}
+export async function tx<T>(fn: (q: QueryFn) => Promise<T>): Promise<T> {
+  await ensureDb(); return state.tx!(fn);
+}
+export const one = async (sql: string, params?: unknown[]): Promise<Row | null> => (await query(sql, params))[0] ?? null;
+
+async function seed(q: QueryFn): Promise<void> {
+  const plans: [string, string, string, string, string, number, string][] = [
+    ["free", "Free", "free", "0", "5", 1, "1 panel, subdomain, all themes, manual payments, 5% commission on completed orders"],
+    ["growth", "Growth", "monthly", "19", "0", 3, "3 panels, custom domain, 0% commission, priority support"],
+    ["scale", "Scale", "monthly", "49", "0", 10, "10 panels, custom domains, 0% commission, API + webhooks"],
+  ];
+  for (const p of plans) await q("INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING", p);
+  const existing = await q("SELECT id FROM users LIMIT 1");
+  if (existing.length) return;
+  const demo = isDemo() || process.env.SEED_DEMO === "true";
+  const ownerEmail = process.env.OWNER_EMAIL || (demo ? "owner@panelforge.local" : "");
+  const ownerPw = process.env.OWNER_PASSWORD || (demo ? "Owner123!" : "");
+  if (!ownerEmail || !ownerPw) return;
+  const ownerId = id();
+  await q("INSERT INTO users(id,email,scope_key,name,password_hash,role,panel_limit,referral_code) VALUES($1,$2,'platform',$3,$4,'owner',99,$5)",
+    [ownerId, ownerEmail.toLowerCase(), process.env.OWNER_NAME || "Platform Owner", hashPassword(ownerPw), "OWNER" + ownerId.slice(0, 6).toUpperCase()]);
+  await q("INSERT INTO wallets(user_id,balance) VALUES($1,0)", [ownerId]);
+  if (!demo) return;
+  // Seeded demo panel so every screen can be tried without setup.
+  const tenantUserId = id(); const tenantId = id(); const customerId = id();
+  await q("INSERT INTO users(id,email,scope_key,name,password_hash,role,referral_code) VALUES($1,'tenant@demo.local','platform','Demo Tenant',$2,'tenant','TENANT01')", [tenantUserId, hashPassword("Tenant123!")]);
+  await q("INSERT INTO wallets(user_id,balance) VALUES($1,0)", [tenantUserId]);
+  await q(`INSERT INTO tenants(id,owner_user_id,name,slug,theme,accent,announcement,payment_details,markup_pct)
+    VALUES($1,$2,'DemoBoost','demo','harbour','#0f766e','Welcome to DemoBoost. Orders usually start within a few minutes.','Easypaisa: 0300-0000000 (Demo) | JazzCash: 0300-0000000 (Demo) | Bank: Demo Bank IBAN PK00DEMO0000000000000000',40)`, [tenantId, tenantUserId]);
+  await q("INSERT INTO users(id,email,scope_key,tenant_id,name,password_hash,role,referral_code,currency) VALUES($1,'customer@demo.local',$2,$2,'Demo Customer',$3,'customer','CUST0001','PKR')", [customerId, tenantId, hashPassword("Customer123!")]);
+  await q("INSERT INTO wallets(user_id,tenant_id,balance) VALUES($1,$2,25)", [customerId, tenantId]);
+  await q("INSERT INTO ledger(id,tenant_id,user_id,amount,balance_before,balance_after,type,reference,reason) VALUES($1,$2,$3,25,0,25,'seed',$4,'Demo starting balance')", [id(), tenantId, customerId, "seed:" + customerId]);
+  const cats: Record<string, string> = {};
+  for (const name of ["Instagram", "TikTok", "YouTube", "Custom services"]) {
+    cats[name] = id();
+    await q("INSERT INTO categories(id,tenant_id,name) VALUES($1,$2,$3)", [cats[name], tenantId, name]);
+  }
+  const services: [string, string, string, number, number, string, string][] = [
+    ["Instagram", "Instagram Followers — Real-looking", "2.80", 100, 50000, "0–1 hour", "standard"],
+    ["Instagram", "Instagram Likes — Fast", "0.90", 50, 100000, "0–15 min", "standard"],
+    ["TikTok", "TikTok Views", "0.35", 100, 1000000, "0–30 min", "standard"],
+    ["TikTok", "TikTok Followers", "3.40", 100, 20000, "1–6 hours", "standard"],
+    ["YouTube", "YouTube Views — Retention", "4.20", 500, 100000, "6–24 hours", "standard"],
+    ["YouTube", "YouTube Subscribers", "18.00", 50, 5000, "1–3 days", "standard"],
+    ["Custom services", "Logo Design (manual delivery)", "25.00", 1, 1, "2 days", "custom"],
+  ];
+  for (const [cat, name, rate, min, max, avg, kind] of services) {
+    await q(`INSERT INTO services(id,tenant_id,category_id,name,description,rate_per_1000,cost_per_1000,min_qty,max_qty,avg_time,kind,packages)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [id(), tenantId, cats[cat], name, kind === "custom" ? "Tell us your brand name and style in the order link field. Delivered by our designer with one revision." : "Demo catalogue entry. Connect a provider in admin to import live services.", rate, (Number(rate) / 1.4).toFixed(6), min, max, avg, kind, kind === "custom" ? "Basic: 1 concept | Standard: 3 concepts | Premium: 3 concepts + source files" : ""]);
+  }
+  await q("INSERT INTO coupons(id,tenant_id,code,amount) VALUES($1,$2,'WELCOME1',1)", [id(), tenantId]);
+}
