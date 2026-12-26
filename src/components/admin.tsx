@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare } from "lucide-react";
+import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal } from "lucide-react";
 import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, Modal, Collapsible, PageHead, askConfirm, notify, type R } from "./ui";
 import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, TIMEZONES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
@@ -12,7 +12,9 @@ export function Admin({ slug }: { slug: string }) {
     try {
       const t = new URLSearchParams(location.search).get("tab") || "dashboard";
       return ({ users: "customers", support: "tickets", general: "settings", design: "appearance",
-        "payment-methods": "payments", language: "language" } as Record<string, string>)[t] || t;
+        "payment-methods": "payments", language: "language", pages: "extra-pages",
+        "notify-users": "announce", "promo-codes": "coupons", ads: "popups", profile: "wallet",
+        blog: "seo-blog", "meta-seo-blog": "seo-blog" } as Record<string, string>)[t] || t;
     } catch { return "dashboard"; }
   });
   const setTab = (t: string) => {
@@ -39,27 +41,29 @@ export function Admin({ slug }: { slug: string }) {
     { key: "customers", label: "Users", icon: <Users size={20} aria-hidden /> },
     { key: "tickets", label: "Support Tickets", icon: <LifeBuoy size={20} aria-hidden />, badge: openTickets },
     { key: "statistics", label: "Statistics", icon: <BarChart3 size={20} aria-hidden /> },
-    { key: "services", label: "Services", icon: <Layers size={20} aria-hidden />, group: "Sell" },
+    { key: "settings", label: "General", icon: <Settings2 size={20} aria-hidden />, group: "Setup" },
     { key: "providers", label: "Providers", icon: <Plug size={20} aria-hidden /> },
-    { key: "top-providers", label: "Top Providers", icon: <Trophy size={20} aria-hidden /> },
-    { key: "drip", label: "Drip-feed", icon: <Repeat size={20} aria-hidden /> },
-    { key: "coupons", label: "Promocodes", icon: <TicketPercent size={20} aria-hidden /> },
-    { key: "payments", label: "Payment Methods", icon: <Wallet size={20} aria-hidden />, group: "Money" },
-    { key: "transactions", label: "Transactions", icon: <ListOrdered size={20} aria-hidden />, badge: pendingTx },
-    { key: "wallet", label: "My Wallet / Commission", icon: <Wallet size={20} aria-hidden /> },
-    { key: "settings", label: "General", icon: <Settings2 size={20} aria-hidden />, group: "Panel setup" },
+    { key: "payments", label: "Payment methods", icon: <Wallet size={20} aria-hidden /> },
     { key: "appearance", label: "Design", icon: <Palette size={20} aria-hidden /> },
-    { key: "domain", label: "Domain", icon: <Globe size={20} aria-hidden /> },
-    { key: "language", label: "Language & Currency", icon: <Languages size={20} aria-hidden /> },
-    { key: "pages", label: "Pages", icon: <FileText size={20} aria-hidden /> },
-    { key: "announce", label: "Announcements", icon: <Megaphone size={20} aria-hidden /> },
-    { key: "popups", label: "Pop-ups", icon: <Megaphone size={20} aria-hidden /> },
-    { key: "support-faq", label: "Support & FAQ", icon: <MessageSquare size={20} aria-hidden /> },
-    { key: "integrations", label: "Integrations", icon: <Blocks size={20} aria-hidden />, group: "Connect" },
-    { key: "notifications", label: "Notifications", icon: <BellRing size={20} aria-hidden /> },
-    { key: "api", label: "API Settings", icon: <Code2 size={20} aria-hidden /> },
     { key: "managers", label: "Managers", icon: <UserCog size={20} aria-hidden /> },
-    { key: "child-panels", label: "Child Panels", icon: <Store size={20} aria-hidden /> },
+    { key: "language", label: "Languages", icon: <Languages size={20} aria-hidden /> },
+    { key: "support-faq", label: "Support & FAQ", icon: <MessageSquare size={20} aria-hidden /> },
+    { key: "integrations", label: "Integrations", icon: <Blocks size={20} aria-hidden /> },
+    { key: "notifications", label: "Notifications", icon: <BellRing size={20} aria-hidden /> },
+    { key: "services", label: "Services", icon: <Layers size={20} aria-hidden /> },
+    { key: "services-settings", label: "Services settings", icon: <SlidersHorizontal size={20} aria-hidden /> },
+    { key: "domain", label: "Domain", icon: <Globe size={20} aria-hidden /> },
+    { key: "announce", label: "Notify users", icon: <Megaphone size={20} aria-hidden />, group: "Create" },
+    { key: "coupons", label: "Promo codes", icon: <TicketPercent size={20} aria-hidden /> },
+    { key: "extra-pages", label: "Extra pages", icon: <FileText size={20} aria-hidden /> },
+    { key: "seo-blog", label: "Meta SEO Blog", icon: <Newspaper size={20} aria-hidden /> },
+    { key: "api", label: "API", icon: <Code2 size={20} aria-hidden />, group: "Other" },
+    { key: "popups", label: "Ads / Pop-ups", icon: <Megaphone size={20} aria-hidden /> },
+    { key: "wallet", label: "Profile / Wallet", icon: <Wallet size={20} aria-hidden /> },
+    { key: "child-panels", label: "Child panels", icon: <Store size={20} aria-hidden /> },
+    { key: "transactions", label: "Transactions", icon: <ListOrdered size={20} aria-hidden />, badge: pendingTx },
+    { key: "drip", label: "Drip-feed", icon: <Repeat size={20} aria-hidden /> },
+    { key: "top-providers", label: "Top Providers", icon: <Trophy size={20} aria-hidden /> },
   ];  return (
     <div>
       <Shell title={`${tenant.name} admin`} tenant={tenant}
@@ -90,7 +94,9 @@ export function Admin({ slug }: { slug: string }) {
         {tab === "notifications" && <NotificationSettings data={data} run={run} err={err} />}
         {tab === "popups" && <Popups data={data} run={run} err={err} />}
         {tab === "child-panels" && <ChildPanelsAdmin data={data} run={run} err={err} />}
-        {tab === "pages" && <PagesAdmin data={data} run={run} err={err} slug={slug} />}
+        {(tab === "extra-pages" || tab === "pages") && <PagesAdmin data={data} run={run} err={err} slug={slug} mode="pages" go={setTab} />}
+        {tab === "seo-blog" && <PagesAdmin data={data} run={run} err={err} slug={slug} mode="blog" go={setTab} />}
+        {tab === "services-settings" && <ServicesSettings data={data} run={run} err={err} />}
         {tab === "wallet" && <WalletCommission data={data} run={run} err={err} slug={slug} />}
         {tab === "api" && <ApiDocs data={data} slug={slug} run={run} err={err} ok={ok} />}
         {tab === "settings" && <Settings data={data} run={run} err={err} ok={ok} />}
@@ -99,6 +105,14 @@ export function Admin({ slug }: { slug: string }) {
   );
 }
 type Run = (b: R, m?: string) => Promise<R>;
+
+/** Tenant JSON columns may arrive as a JSON string or already-parsed value. */
+function parseJsonish<T>(v: unknown, fallback: T): T {
+  if (v == null || v === "") return fallback;
+  if (typeof v === "string") { try { return JSON.parse(v) as T; } catch { return fallback; } }
+  return v as T;
+}
+const slugify = (v: string) => v.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 /** Add/Edit gate: nothing open by default; button opens popup form. */
 function AddGate({ label, title, forceOpen, openSignal, children }: {
@@ -136,7 +150,11 @@ const SEARCH_INDEX: [string, string, string][] = [
   ["announcement banner", "announce", "Announcements"], ["popup pop-up", "popups", "Pop-ups"],
   ["faq canned replies support", "support-faq", "Support & FAQ"], ["language currency", "language", "Language & Currency"],
   ["api key reseller", "api", "API Settings"], ["notifications matrix", "notifications", "Notifications"],
-  ["pages refund policy", "pages", "Pages"], ["statistics revenue profit", "statistics", "Statistics"],
+  ["pages refund policy terms privacy contact extra pages", "extra-pages", "Extra pages"],
+  ["blog seo meta article post", "seo-blog", "Meta SEO Blog"],
+  ["services settings packages drip feed average completion price per 1000", "services-settings", "Services settings"],
+  ["registration fields signup custom fields", "settings", "Custom registration fields"],
+  ["statistics revenue profit", "statistics", "Statistics"],
 ];
 function AdminSearch({ go }: { go: (t: string) => void }) {
   const [q, setQ] = useState("");
@@ -353,8 +371,12 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
   const [add, setAdd] = useState({ name: "", email: "", password: "", balance: "0", discountPct: "0" });
   const [bulkMsg, setBulkMsg] = useState({ title: "", body: "" });
   const all: R[] = data.customers ?? [];
+  const isOnline = (c: R) => Boolean(c.is_online ?? c.online) ||
+    Boolean(c.last_seen_at && Date.now() - new Date(c.last_seen_at).getTime() < 5 * 60 * 1000);
+  const inTab = (c: R) => tab === "all" ? true : tab === "online" ? isOnline(c)
+    : tab === "suspended" ? ["suspended", "banned"].includes(c.status) : c.status === tab;
   const customers = all.filter((c: R) =>
-    (tab === "all" || c.status === tab) && `${c.name} ${c.email}`.toLowerCase().includes(search.toLowerCase()));
+    inTab(c) && `${c.name} ${c.email}`.toLowerCase().includes(search.toLowerCase()));
   const pageRows = customers.slice(page * 10, page * 10 + 10);
   const act = async (b: R, m: string) => { try { const r = await run(b, m); return r; } catch (e) { err(e); } };
   const toggle = (id: string) => setSelected(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
@@ -377,9 +399,12 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
     </form></AddGate>} />
     <div className="card">
       <div className="row" role="tablist" aria-label="User status" style={{ marginBottom: 12 }}>
-        {[["all", "All users"], ["active", "Active"], ["suspended", "Banned"]].map(([v, label]) => (
+        {[["all", "All users"], ["active", "Active"], ["online", "Online"], ["suspended", "Banned"]].map(([v, label]) => (
           <button key={v} role="tab" aria-selected={tab === v} className={`btn btn-sm${tab === v ? " btn-primary" : ""}`}
-            onClick={() => { setTab(v); setPage(0); }}>{label} ({v === "all" ? all.length : all.filter((c) => c.status === v).length})</button>
+            onClick={() => { setTab(v); setPage(0); }}>{label} ({v === "all" ? all.length
+              : v === "online" ? all.filter(isOnline).length
+              : v === "suspended" ? all.filter((c) => ["suspended", "banned"].includes(c.status)).length
+              : all.filter((c) => c.status === v).length})</button>
         ))}
         <button className="btn btn-sm" onClick={() => downloadCsv("users.csv",
           [["name", "email", "balance", "discount_pct", "orders", "spent", "status", "joined"],
@@ -408,9 +433,19 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
             const f = forms[c.id] ?? { amount: "", reason: "", discount: String(c.discount_pct ?? 0) };
             return <tr key={c.id}>
               <td><input type="checkbox" aria-label={`Select ${c.email}`} checked={selected.includes(c.id)} onChange={() => toggle(c.id)} /></td>
-              <td><strong>{c.name}</strong><div className="small muted">{c.email} · joined {dateStr(c.created_at)}</div>
-                <div className="small muted tnum">{c.orders_count ?? 0} orders · referral {c.referral_code || "—"}{c.totp_enabled ? " · 2FA on" : ""}</div></td>
-              <td className="tnum">{money(c.balance ?? 0)}<div className="small muted">spent {money(c.spent ?? 0)}</div></td>
+              <td><div className="row" style={{ alignItems: "center", gap: 10, flexWrap: "nowrap" }}>
+                <span aria-hidden style={{ width: 38, height: 38, borderRadius: "50%", flex: "0 0 auto",
+                  display: "grid", placeItems: "center", fontWeight: 800, color: "var(--on-accent, #fff)",
+                  background: "var(--accent, #6d28d9)" }}>
+                  {String(c.name || c.email || "?").trim().split(/\s+/).slice(0, 2).map((w: string) => w[0]?.toUpperCase()).join("")}</span>
+                <span><strong>{c.name || c.email}</strong>{isOnline(c) && <span className="chip chip-ok" style={{ marginLeft: 6 }}>online</span>}
+                  <span className="small muted" style={{ display: "block" }}>{c.email} · joined {dateStr(c.created_at)}</span>
+                  <span className="small tnum" style={{ display: "block" }}>
+                    Balance <strong>{money(c.balance ?? 0)}</strong> · Spent <strong>{money(c.spent ?? 0)}</strong></span>
+                  <span className="small muted tnum" style={{ display: "block" }}>{c.orders_count ?? 0} orders · referral {c.referral_code || "—"}{c.totp_enabled ? " · 2FA on" : ""}</span>
+                </span></div></td>
+              <td className="tnum"><div className="small muted">Balance</div><strong>{money(c.balance ?? 0)}</strong>
+                <div className="small muted" style={{ marginTop: 4 }}>Spent</div><strong>{money(c.spent ?? 0)}</strong></td>
               <td><StatusChip status={c.status} /></td>
               <td><div className="row">
                 <input className="input" style={{ width: 90, minHeight: 36 }} name="amount" aria-label="Amount" inputMode="decimal" value={f.amount}
@@ -846,7 +881,7 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
       <span><strong>{label}</strong><span className="small muted" style={{ display: "block" }}>{hint}</span></span>
     </label>
   );
-  return (<form onSubmit={save} style={{ display: "grid", gap: 14 }}>
+  return (<div style={{ display: "grid", gap: 14 }}><form onSubmit={save} style={{ display: "grid", gap: 14 }}>
     <PageHead title="General" desc="Panel name, logo, meta (SEO), selling rules, registration and currency. Tap a group to open it — then Save at the bottom." />
     <Collapsible title="Panel identity" summary={`${form.name} · ${t.address}`}>
       <div className="grid grid-2">
@@ -899,7 +934,9 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
       <p className="small muted" style={{ margin: 0 }}>{LANGUAGES.length} languages · {CURRENCY_OPTIONS.length} currencies with live rates. Wallet accounting stays in USD; customers can pick their own display currency in Account.</p>
     </Collapsible>
     <div className="save-bar"><BusyBtn busy={busy} busyLabel="Saving…">Save general settings</BusyBtn></div>
-  </form>);
+  </form>
+  <RegistrationFields data={data} run={run} err={err} />
+  </div>);
 }
 
 
@@ -1798,43 +1835,321 @@ function ChildPanelsAdmin({ data, run, err }: { data: R; run: Run; err: (e: unkn
   </div>);
 }
 
-function PagesAdmin({ data, run, err, slug }: { data: R; run: Run; err: (e: unknown) => void; slug: string }) {
-  const empty = { pageId: "", pageSlug: "", title: "", body: "", status: "published", sort: "0" };
-  const [form, setForm] = useState<R>(empty);
-  const act = async (b: R, m: string) => { try { await run(b, m); return true; } catch (e) { err(e); return false; } };
-  const [page, setPage] = useState(0);
-  return (<div style={{ display: "grid", gap: 16 }}>
-    <PageHead title="Pages" desc="Custom pages like refund policy, shown in your landing footer."
-      action={<AddGate label="+ Create page" title={form.pageId ? "Edit page" : "Create page"} forceOpen={Boolean(form.pageId)}>
-    <form onSubmit={async (e) => {
-      e.preventDefault();
-      if (await act({ action: "a.page-save", ...form, sort: Number(form.sort) }, "Page saved.")) setForm(empty);
-    }}>
-      <p className="muted small">Published pages appear in your landing footer and open at <code>/panel/{slug}/page/your-slug</code> (subdomain: <code>/page/your-slug</code> via preview path).</p>
-      <Field label="Title"><input className="input" name="title" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Refund policy…" /></Field>
-      <Field label="Slug"><input className="input" name="pageSlug" spellCheck={false} required value={form.pageSlug} onChange={(e) => setForm({ ...form, pageSlug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })} placeholder="refund-policy…" /></Field>
-      <Field label="Body (plain text, blank line = new paragraph)"><textarea className="input" name="body" rows={9} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} /></Field>
-      <div className="grid grid-2">
-        <Field label="Status"><select className="input" name="status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-          <option value="published">Published</option><option value="draft">Draft</option></select></Field>
-        <Field label="Sort order"><input className="input" name="sort" inputMode="numeric" value={form.sort} onChange={(e) => setForm({ ...form, sort: e.target.value })} /></Field>
+function ServicesSettings({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
+  const raw = parseJsonish<R>(data.tenant.service_settings, {});
+  const bool = (...keys: string[]) => keys.some((k) => raw[k] === true || raw[k] === "true" || raw[k] === 1);
+  const rawPackages = parseJsonish<unknown[]>(raw.packages ?? raw.packageQuantities ?? raw.package_quantities, []);
+  const [form, setForm] = useState(() => ({
+    cancelFailedAuto: bool("cancelFailedAuto", "cancel_failed_auto"),
+    dripFeedEnabled: bool("dripFeedEnabled", "drip_feed_enabled", "dripFeed"),
+    showAvgCompletion: bool("showAvgCompletion", "show_avg_completion", "avgCompletion"),
+    showApiPage: raw.showApiPage !== false && raw.show_api_page !== false,
+    multipleOrderPage: bool("multipleOrderPage", "multiple_order_page"),
+    formPackagesAuto: bool("formPackagesAuto", "form_packages_auto"),
+    packages: [0, 1, 2, 3, 4].map((i) => String(rawPackages[i] ?? [100, 500, 1000, 5000, 10000][i])),
+    defaultPackage: String(raw.defaultPackage ?? raw.default_package ?? 3),
+    priceDisplay: (raw.priceDisplay ?? raw.price_display) === "per1" ? "per1" : "per1000",
+    showPopularMark: bool("showPopularMark", "show_popular_mark", "popularMark", "markPopular"),
+  }));
+  const [busy, setBusy] = useState(false);
+  const set = (k: string, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
+  const toggle = (label: string, k: string, hint: string) => (
+    <label className="row" style={{ alignItems: "flex-start", gap: 10 }}>
+      <input type="checkbox" checked={Boolean((form as R)[k])} onChange={(e) => set(k, e.target.checked)} style={{ marginTop: 4 }} />
+      <span><strong>{label}</strong><span className="small muted" style={{ display: "block" }}>{hint}</span></span>
+    </label>
+  );
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true);
+    try {
+      const packages = form.packages.map((q) => Math.max(1, Math.round(Number(q) || 0)));
+      const defaultPackage = Math.min(5, Math.max(1, Math.round(Number(form.defaultPackage) || 3)));
+      await run({ action: "a.service-settings", settings: {
+        cancelFailedAuto: form.cancelFailedAuto, dripFeedEnabled: form.dripFeedEnabled,
+        showAvgCompletion: form.showAvgCompletion, showApiPage: form.showApiPage,
+        multipleOrderPage: form.multipleOrderPage, formPackagesAuto: form.formPackagesAuto,
+        packages, defaultPackage, defaultPackageQuantity: packages[defaultPackage - 1],
+        priceDisplay: form.priceDisplay, showPopularMark: form.showPopularMark,
+      } }, "Services settings saved.");
+    } catch (ex) { err(ex); } finally { setBusy(false); }
+  };
+  return (<form onSubmit={save} style={{ display: "grid", gap: 14 }}>
+    <PageHead title="Services settings" desc="How ordering behaves for customers: auto-cancel, drip-feed, packages and price display. Tap a group to open it — then Save at the bottom." />
+    <Collapsible title="Order behaviour" summary={[
+      form.cancelFailedAuto && "auto-cancel failed", form.dripFeedEnabled && "drip-feed",
+      form.multipleOrderPage && "multiple orders"].filter(Boolean).join(" · ") || "Defaults"}>
+      <div style={{ display: "grid", gap: 12 }}>
+        {toggle("Cancel failed orders automatically", "cancelFailedAuto", "When a provider rejects/fails an order, cancel it and refund the customer without waiting for you.")}
+        {toggle("Drip-feed orders", "dripFeedEnabled", "Customers can split an order into runs over time (e.g. 100 per day).")}
+        {toggle("Show average completion time", "showAvgCompletion", "Show each service's average completion time on the order form.")}
+        {toggle("Show API page", "showApiPage", "Customers see the API page with their key and docs. Turn off to hide reseller API access.")}
+        {toggle("Multiple order page", "multipleOrderPage", "Customers can place several orders at once, one per line.")}
       </div>
-      <div className="row"><button className="btn btn-primary">Save page</button>
-        {form.pageId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
-    </form></AddGate>} />
-    <div className="card">
-      {(data.pages ?? []).length === 0 ? <Empty title="No custom pages yet." body="Tap + Create page for refund policy, terms or FAQs." /> : (data.pages as R[]).slice(page * 10, page * 10 + 10).map((p: R) => (
-        <div key={p.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
-          <div><strong>{p.title}</strong> <StatusChip status={p.status} />
-            <div className="small muted">/page/{p.slug}</div></div>
-          <div className="row">
-            <Link className="btn btn-sm" href={`/panel/${slug}/page/${p.slug}`}>Open</Link>
-            <button className="btn btn-sm" onClick={() => setForm({ pageId: p.id, pageSlug: p.slug, title: p.title, body: p.body, status: p.status, sort: String(p.sort) })}>Edit</button>
-            <button className="btn btn-sm btn-danger" onClick={() => void askConfirm("Delete this page?").then(ok => { if (ok) void act({ action: "a.page-delete", pageId: p.id }, "Page deleted."); })}>Delete</button>
-          </div>
-        </div>))}
-      <Pager page={page} setPage={setPage} total={(data.pages ?? []).length} />
+    </Collapsible>
+    <Collapsible title="Quantity packages" summary={`Default: package ${form.defaultPackage} (${form.packages[Number(form.defaultPackage) - 1] ?? ""})`}>
+      <div style={{ display: "grid", gap: 12 }}>
+        {toggle("Form packages automatically", "formPackagesAuto", "Show the five quantity packages below as quick-pick buttons on the order form.")}
+        <div className="grid grid-3">
+          {form.packages.map((q, i) => (
+            <Field key={i} label={`Package ${i + 1} quantity`}>
+              <input className="input" name={`package${i + 1}`} inputMode="numeric" value={q}
+                onChange={(e) => setForm((f) => ({ ...f, packages: f.packages.map((x, j) => j === i ? e.target.value : x) }))} />
+            </Field>
+          ))}
+          <Field label="Default package">
+            <select className="input" name="defaultPackage" value={form.defaultPackage} onChange={(e) => set("defaultPackage", e.target.value)}>
+              {form.packages.map((q, i) => <option key={i} value={i + 1}>Package {i + 1} — {q || "?"}</option>)}
+            </select>
+          </Field>
+        </div>
+        {toggle("Mark popular package", "showPopularMark", "Show a “Popular” mark on the default package so customers pick it faster.")}
+      </div>
+    </Collapsible>
+    <Collapsible title="Price display" summary={form.priceDisplay === "per1" ? "Price per 1" : "Price per 1000"}>
+      <Field label="Show service prices as">
+        <select className="input" name="priceDisplay" value={form.priceDisplay} onChange={(e) => set("priceDisplay", e.target.value)}>
+          <option value="per1000">Per 1000 (standard SMM)</option>
+          <option value="per1">Per 1 (single unit)</option>
+        </select>
+      </Field>
+      <p className="small muted" style={{ margin: 0 }}>Display only — order charges are calculated the same either way.</p>
+    </Collapsible>
+    <div className="save-bar"><BusyBtn busy={busy} busyLabel="Saving…">Save services settings</BusyBtn></div>
+  </form>);
+}
+
+const REG_FIELD_TYPES: [string, string][] = [
+  ["text", "Text"], ["email", "Email"], ["phone", "Phone"], ["number", "Number"],
+  ["select", "Select (dropdown)"], ["checkbox", "Checkbox"],
+];
+function RegistrationFields({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
+  const parsed = parseJsonish<R[]>(data.tenant.registration_fields, []);
+  const [fields, setFields] = useState<R[]>(Array.isArray(parsed) ? parsed : []);
+  const [page, setPage] = useState(0);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ label: "", type: "text", required: false, options: "" });
+  const rawKey = typeof data.tenant.registration_fields === "string"
+    ? data.tenant.registration_fields : JSON.stringify(data.tenant.registration_fields ?? []);
+  useEffect(() => {
+    const next = parseJsonish<R[]>(data.tenant.registration_fields, []);
+    setFields(Array.isArray(next) ? next : []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawKey]);
+  const saveAll = async (next: R[], message: string) => {
+    try { await run({ action: "a.registration-fields", fields: next }, message); setFields(next); return true; }
+    catch (e) { err(e); return false; }
+  };
+  const openAdd = () => { setEditing(null); setForm({ label: "", type: "text", required: false, options: "" }); setOpen(true); };
+  const openEdit = (i: number) => {
+    const f = fields[i];
+    setEditing(i);
+    setForm({ label: f.label || "", type: f.type || "text", required: Boolean(f.required),
+      options: Array.isArray(f.options) ? f.options.join("\n") : String(f.options || "") });
+    setOpen(true);
+  };
+  return (<Collapsible title="Custom registration fields"
+    summary={fields.length ? `${fields.length} extra field${fields.length === 1 ? "" : "s"} on signup` : "None — name, email, password only"}>
+    <div style={{ display: "grid", gap: 12 }}>
+      <div className="spread">
+        <p className="muted small" style={{ margin: 0 }}>Extra questions customers answer when they register (e.g. WhatsApp number, city).</p>
+        <button type="button" className="btn btn-primary" onClick={openAdd}>+ Add field</button>
+      </div>
+      {fields.length === 0 ? <Empty title="No custom fields yet." body="Tap + Add field to ask for a phone number, city or anything else at signup." />
+        : fields.slice(page * 10, page * 10 + 10).map((f, i) => {
+          const idx = page * 10 + i;
+          return <div key={String(f.id ?? f.key ?? idx)} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
+            <div><strong>{f.label}</strong> <span className="chip">{f.type || "text"}</span>
+              {f.required && <span className="chip chip-warn" style={{ marginLeft: 6 }}>required</span>}
+              {Array.isArray(f.options) && f.options.length > 0 &&
+                <div className="small muted">{f.options.join(" · ")}</div>}</div>
+            <div className="row">
+              <button type="button" className="btn btn-sm" onClick={() => openEdit(idx)}>Edit</button>
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete the “${f.label}” registration field?`)
+                .then((ok) => { if (ok) void saveAll(fields.filter((_, j) => j !== idx), "Registration field deleted."); })}>Delete</button>
+            </div>
+          </div>;
+        })}
+      <Pager page={page} setPage={setPage} total={fields.length} />
     </div>
+    {open && <Modal title={editing == null ? "Add registration field" : "Edit registration field"} onClose={() => setOpen(false)}
+      footer={<button type="button" className="btn" onClick={() => setOpen(false)}>Close</button>}>
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        const prev = editing == null ? {} : fields[editing];
+        const field: R = { ...prev, id: prev.id ?? prev.key ?? (slugify(form.label) || `field-${Date.now()}`),
+          key: prev.key ?? prev.id ?? (slugify(form.label) || `field-${Date.now()}`),
+          label: form.label.trim(), type: form.type, required: form.required,
+          options: form.type === "select"
+            ? form.options.split(/[\n,]/).map((o) => o.trim()).filter(Boolean) : [] };
+        const next = editing == null ? [...fields, field] : fields.map((f, j) => j === editing ? field : f);
+        if (await saveAll(next, editing == null ? "Registration field added." : "Registration field saved.")) setOpen(false);
+      }}>
+        <Field label="Label"><input className="input" name="label" required value={form.label}
+          onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="WhatsApp number…" /></Field>
+        <div className="grid grid-2">
+          <Field label="Type"><select className="input" name="type" value={form.type}
+            onChange={(e) => setForm({ ...form, type: e.target.value })}>
+            {REG_FIELD_TYPES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></Field>
+          <label className="row" style={{ alignItems: "center", gap: 10, alignSelf: "end", marginBottom: 14 }}>
+            <input type="checkbox" checked={form.required} onChange={(e) => setForm({ ...form, required: e.target.checked })} />
+            <strong>Required</strong></label>
+        </div>
+        {form.type === "select" && <Field label="Options (one per line)">
+          <textarea className="input" name="options" rows={4} value={form.options}
+            onChange={(e) => setForm({ ...form, options: e.target.value })} placeholder={"Lahore\nKarachi\nFaisalabad"} /></Field>}
+        <button className="btn btn-primary">{editing == null ? "Add field" : "Save field"}</button>
+      </form>
+    </Modal>}
+  </Collapsible>);
+}
+
+const SYSTEM_PAGES: [string, string, string][] = [
+  ["terms", "Terms of Service", "By using this panel you agree to these terms.\n\nWrite your terms of service here — what customers can order, delivery times, and what happens if a service drops."],
+  ["privacy", "Privacy Policy", "We collect only the information needed to run your account and orders.\n\nWrite your privacy policy here — what you collect, why, and how customers can contact you about their data."],
+  ["contact", "Contact", "Questions about an order or payment? Contact us and we will reply as soon as we can.\n\nAdd your WhatsApp number, Telegram or support email here."],
+];
+function PagesAdmin({ data, run, err, slug, mode, go }: {
+  data: R; run: Run; err: (e: unknown) => void; slug: string; mode: "pages" | "blog"; go: (t: string) => void;
+}) {
+  const blog = mode === "blog";
+  const empty: R = { pageId: "", pageSlug: "", title: "", body: "", status: "published", sort: "0",
+    kind: blog ? "blog" : "page", metaTitle: "", metaDescription: "", excerpt: "", coverUrl: "", showInFooter: !blog };
+  const [form, setForm] = useState<R>(empty);
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const act = async (b: R, m: string) => { try { await run(b, m); return true; } catch (e) { err(e); return false; } };
+  const all: R[] = data.pages ?? [];
+  const rows = all.filter((p: R) => blog ? p.kind === "blog" : (p.kind ?? "page") !== "blog")
+    .filter((p: R) => `${p.title} ${p.slug}`.toLowerCase().includes(search.toLowerCase()));
+  const missingSystem = blog ? [] : SYSTEM_PAGES.filter(([s]) => !all.some((p: R) => p.slug === s));
+  const openAdd = () => { setForm(empty); setOpen(true); };
+  const openEdit = (p: R) => {
+    setForm({ pageId: p.id, pageSlug: p.slug, title: p.title, body: p.body || "", status: p.status || "published",
+      sort: String(p.sort ?? 0), kind: p.kind || (blog ? "blog" : "page"),
+      metaTitle: p.meta_title || "", metaDescription: p.meta_description || "",
+      excerpt: p.excerpt || "", coverUrl: p.cover_url || "",
+      showInFooter: p.show_in_footer == null ? !blog : Boolean(p.show_in_footer) });
+    setOpen(true);
+  };
+  const t = data.tenant;
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title={blog ? "Meta SEO Blog" : "Extra pages"}
+      desc={blog ? "Blog posts that bring Google traffic to your panel. Each post has its own meta title and description."
+        : "Custom pages like refund policy, plus your Terms, Privacy and Contact pages — shown in the landing footer."}
+      action={<button type="button" className="btn btn-primary" onClick={openAdd}>{blog ? "+ New blog post" : "+ Create page"}</button>} />
+    {blog && <Collapsible title="Meta settings (SEO)" summary={t.seo_title || "Smart defaults from panel name"}>
+      <div style={{ display: "grid", gap: 8 }}>
+        <div className="small"><span className="muted">Meta title:</span> <strong>{t.seo_title || `${t.name} — Cheap SMM Panel | Followers, Likes, Views`}</strong></div>
+        <div className="small"><span className="muted">Meta description:</span> {t.seo_description || "Smart default from your panel name and services."}</div>
+        {t.seo_keywords && <div className="small"><span className="muted">Keywords:</span> {t.seo_keywords}</div>}
+        <p className="small muted" style={{ margin: 0 }}>These cover your whole panel on Google/WhatsApp. Each blog post below can override them with its own meta title and description.</p>
+        <div><button type="button" className="btn" onClick={() => go("settings")}>Edit meta settings in General</button></div>
+      </div>
+    </Collapsible>}
+    {!blog && missingSystem.length > 0 && <div className="card">
+      <h3 style={{ fontSize: "1.1rem", marginBottom: 6 }}>System pages</h3>
+      <p className="muted small">Every panel needs these. Create one and it appears below, ready to edit — it starts as a draft.</p>
+      <div className="row">
+        {missingSystem.map(([pageSlug, title, body]) => (
+          <button key={pageSlug} type="button" className="btn"
+            onClick={() => void act({ action: "a.page-save", pageSlug, title, body, status: "draft", sort: 0,
+              kind: "system", showInFooter: true, metaTitle: "", metaDescription: "", excerpt: "", coverUrl: "" },
+              `${title} created as a draft — edit it below, then publish.`)}>+ Create {title}</button>
+        ))}
+      </div>
+    </div>}
+    <div className="card">
+      <Field label={blog ? "Search blog posts" : "Search pages"}>
+        <input className="input" name="search" value={search} placeholder="Title or slug…"
+          onChange={(e) => { setSearch(e.target.value); setPage(0); }} /></Field>
+      {rows.length === 0 ? <Empty title={blog ? "No blog posts yet." : "No pages here."}
+          body={blog ? "Tap + New blog post — write about cheap followers, payment methods, anything customers Google."
+            : "Tap + Create page for a refund policy or FAQ, or create the system pages above."} />
+        : rows.slice(page * 10, page * 10 + 10).map((p: R) => (
+          <div key={p.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
+            <div className="row" style={{ alignItems: "center", gap: 12 }}>
+              {blog && p.cover_url && <img src={p.cover_url} alt="" style={{ width: 56, height: 40, objectFit: "cover", borderRadius: 8 }} />}
+              <div><strong>{p.title}</strong> <StatusChip status={p.status} />
+                {!blog && <span className="chip" style={{ marginLeft: 6 }}>{p.kind === "system" ? "system" : "custom"}</span>}
+                {!blog && Boolean(p.show_in_footer) && <span className="chip" style={{ marginLeft: 6 }}>in footer</span>}
+                <div className="small muted">/page/{p.slug}</div>
+                {blog && p.excerpt && <div className="small muted">{String(p.excerpt).slice(0, 140)}</div>}
+                {blog && (p.meta_title || p.meta_description) &&
+                  <div className="small muted">Meta: {p.meta_title || "—"}</div>}
+              </div>
+            </div>
+            <div className="row">
+              <Link className="btn btn-sm" href={`/panel/${slug}/page/${p.slug}`}>Open</Link>
+              <button type="button" className="btn btn-sm" onClick={() => openEdit(p)}>Edit</button>
+              {p.kind !== "system" && <button type="button" className="btn btn-sm btn-danger"
+                onClick={() => void askConfirm(`Delete “${p.title}”?`).then((ok) => { if (ok) void act({ action: "a.page-delete", pageId: p.id }, blog ? "Blog post deleted." : "Page deleted."); })}>Delete</button>}
+            </div>
+          </div>))}
+      <Pager page={page} setPage={setPage} total={rows.length} />
+    </div>
+    {open && <Modal title={form.pageId ? (blog ? "Edit blog post" : "Edit page") : (blog ? "New blog post" : "Create page")}
+      onClose={() => setOpen(false)}
+      footer={<button type="button" className="btn" onClick={() => setOpen(false)}>Close</button>}>
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        const payload: R = { action: "a.page-save", pageId: form.pageId,
+          pageSlug: slugify(form.pageSlug || form.title), title: form.title.trim(), body: form.body,
+          status: form.status, sort: Number(form.sort) || 0, kind: blog ? "blog" : form.kind,
+          metaTitle: form.metaTitle, metaDescription: form.metaDescription,
+          excerpt: blog ? form.excerpt : "", coverUrl: blog ? form.coverUrl : "",
+          showInFooter: blog ? false : Boolean(form.showInFooter) };
+        if (await act(payload, blog ? "Blog post saved." : "Page saved.")) { setForm(empty); setOpen(false); }
+      }}>
+        <p className="muted small">{blog
+          ? "Published posts open at " : "Published pages open at "}
+          <code>/panel/{slug}/page/{slugify(form.pageSlug || form.title) || "your-slug"}</code>
+          {!blog && " and can show in your landing footer."}</p>
+        <Field label="Title"><input className="input" name="title" required value={form.title}
+          onChange={(e) => setForm((f: R) => ({ ...f, title: e.target.value,
+            pageSlug: f.pageId ? f.pageSlug : slugify(e.target.value) }))}
+          placeholder={blog ? "How to buy Instagram followers safely…" : "Refund policy…"} /></Field>
+        <div className="grid grid-2">
+          <Field label="Slug"><input className="input" name="pageSlug" spellCheck={false} required value={form.pageSlug}
+            onChange={(e) => setForm({ ...form, pageSlug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })}
+            placeholder={blog ? "buy-instagram-followers…" : "refund-policy…"} /></Field>
+          <Field label="Status"><select className="input" name="status" value={form.status}
+            onChange={(e) => setForm({ ...form, status: e.target.value })}>
+            <option value="published">Published</option><option value="draft">Draft</option></select></Field>
+        </div>
+        {blog && <>
+          <Field label="Excerpt (short summary shown in the blog list)">
+            <textarea className="input" name="excerpt" rows={2} value={form.excerpt}
+              onChange={(e) => setForm({ ...form, excerpt: e.target.value })} /></Field>
+          <Field label="Cover image"><ImageUpload slug={slug} value={form.coverUrl}
+            onChange={(url) => setForm({ ...form, coverUrl: url })} label="Upload cover" /></Field>
+        </>}
+        <Field label="Body (plain text, blank line = new paragraph)">
+          <textarea className="input" name="body" rows={9} value={form.body}
+            onChange={(e) => setForm({ ...form, body: e.target.value })} /></Field>
+        <div className="grid grid-2">
+          <Field label="Meta title (Google)"><input className="input" name="metaTitle" value={form.metaTitle}
+            onChange={(e) => setForm({ ...form, metaTitle: e.target.value })}
+            placeholder={form.title || "Blank = page title"} /></Field>
+          <Field label="Sort order"><input className="input" name="sort" inputMode="numeric" value={form.sort}
+            onChange={(e) => setForm({ ...form, sort: e.target.value })} /></Field>
+        </div>
+        <Field label="Meta description (Google)"><textarea className="input" name="metaDescription" rows={2}
+          value={form.metaDescription} onChange={(e) => setForm({ ...form, metaDescription: e.target.value })}
+          placeholder="One or two lines that make people click your result…" /></Field>
+        {!blog && <div className="grid grid-2">
+          <Field label="Page type"><select className="input" name="kind" value={form.kind}
+            onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+            <option value="page">Custom page</option><option value="system">System page</option></select></Field>
+          <label className="row" style={{ alignItems: "center", gap: 10, alignSelf: "end", marginBottom: 14 }}>
+            <input type="checkbox" checked={Boolean(form.showInFooter)}
+              onChange={(e) => setForm({ ...form, showInFooter: e.target.checked })} />
+            <strong>Show in footer</strong></label>
+        </div>}
+        <button className="btn btn-primary">{blog ? "Save blog post" : "Save page"}</button>
+      </form>
+    </Modal>}
   </div>);
 }
 

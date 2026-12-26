@@ -8,6 +8,191 @@ export class HttpError extends Error { constructor(public status: number, messag
 export const s = (v: unknown) => (v == null ? "" : String(v));
 export const cleanEmail = (e: unknown) => s(e).trim().toLowerCase();
 
+// ---- Service settings + custom registration fields (v5) ----
+// Canonical service_settings shape (aliases accepted on save, normalised here):
+// { dripFeedEnabled, multipleOrderEnabled, apiEnabled, showApiPage,
+//   packagesEnabled, packageQuantities:number[], defaultQuantity:number,
+//   showPricePer1000:boolean, priceDisplay:'per1000'|'per100'|'per10000',
+//   showPopularBadge:boolean, popularServiceIds:string[] }
+// Unknown JSON-safe keys are preserved (size-capped) so admin UI additions
+// never silently lose data.
+export type ServiceSettings = Record<string, unknown> & {
+  dripFeedEnabled: boolean; multipleOrderEnabled: boolean; apiEnabled: boolean;
+  showApiPage: boolean; packagesEnabled: boolean; packageQuantities: number[];
+  defaultQuantity: number; showPricePer1000: boolean;
+  priceDisplay: "per1000" | "per100" | "per10000";
+  showPopularBadge: boolean; popularServiceIds: string[];
+};
+export const DEFAULT_SERVICE_SETTINGS: ServiceSettings = {
+  dripFeedEnabled: true, multipleOrderEnabled: true, apiEnabled: true,
+  showApiPage: true, packagesEnabled: true, packageQuantities: [100, 500, 1000, 5000, 10000],
+  defaultQuantity: 1000, showPricePer1000: true, priceDisplay: "per1000",
+  showPopularBadge: true, popularServiceIds: [],
+};
+const asRecord = (v: unknown): Record<string, unknown> | null => {
+  if (typeof v === "string") { try { v = JSON.parse(v); } catch { return null; } }
+  return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
+};
+const pickBool = (o: Record<string, unknown>, keys: string[]): boolean | undefined => {
+  for (const k of keys) if (o[k] !== undefined) return o[k] === true || o[k] === "true" || o[k] === 1 || o[k] === "1";
+  return undefined;
+};
+const pickNum = (o: Record<string, unknown>, keys: string[]): number | undefined => {
+  for (const k of keys) if (o[k] !== undefined && Number.isFinite(Number(o[k]))) return Number(o[k]);
+  return undefined;
+};
+const pickList = (o: Record<string, unknown>, keys: string[]): unknown[] | undefined => {
+  for (const k of keys) {
+    if (Array.isArray(o[k])) return o[k] as unknown[];
+    if (typeof o[k] === "string" && (o[k] as string).trim()) return (o[k] as string).split(/[,\n]/);
+  }
+  return undefined;
+};
+export function normalizeServiceSettings(input: unknown): ServiceSettings {
+  const o = asRecord(input);
+  if (!o) throw new HttpError(400, "Service settings must be an object.");
+  if (JSON.stringify(o).length > 20000) throw new HttpError(400, "Service settings are too large.");
+  const out: Record<string, unknown> = { ...o };
+  const drip = pickBool(o, ["dripFeedEnabled", "drip_feed_enabled", "dripEnabled", "drip_enabled", "showDripFeed", "dripFeed"]);
+  const multi = pickBool(o, ["multipleOrderEnabled", "multiple_order_enabled", "massOrderEnabled", "mass_order_enabled", "multipleOrdersEnabled", "showMultipleOrder", "multipleOrder", "massOrder", "multipleOrderPage", "multiple_order_page"]);
+  const api = pickBool(o, ["apiEnabled", "api_enabled", "showApiPage", "show_api_page", "apiPageEnabled", "customerApiEnabled"]);
+  const pkgs = pickBool(o, ["packagesEnabled", "packages_enabled", "showPackages", "packageQuantitiesEnabled", "formPackagesAuto", "form_packages_auto"]);
+  const showPer1000 = pickBool(o, ["showPricePer1000", "show_price_per_1000", "pricePer1000", "showPer1000"]);
+  const popular = pickBool(o, ["showPopularBadge", "show_popular_badge", "popularMarkEnabled", "markPopular", "showPopular", "showPopularMark", "show_popular_mark"]);
+  let priceDisplay = s(o.priceDisplay ?? o.price_display).trim().toLowerCase().replace(/[\s_-]/g, "");
+  if (priceDisplay === "1000" || priceDisplay === "per1000") priceDisplay = "per1000";
+  else if (priceDisplay === "100" || priceDisplay === "per100") priceDisplay = "per100";
+  else if (priceDisplay === "10000" || priceDisplay === "per10000") priceDisplay = "per10000";
+  else if (priceDisplay) throw new HttpError(400, "priceDisplay must be per1000, per100 or per10000.");
+  else priceDisplay = showPer1000 === false ? "per100" : "per1000";
+  const quantities = pickList(o, ["packageQuantities", "package_quantities", "packages", "quantities", "packageSizes"]);
+  const packageQuantities = quantities === undefined ? [...DEFAULT_SERVICE_SETTINGS.packageQuantities]
+    : [...new Set(quantities.map((x) => Math.floor(Number(x))).filter((x) => Number.isFinite(x) && x > 0 && x <= 100000000))].slice(0, 20);
+  const defaultQuantityRaw = pickNum(o, ["defaultQuantity", "default_quantity", "defaultPackageQuantity", "defaultQty"]);
+  const defaultQuantity = defaultQuantityRaw === undefined ? DEFAULT_SERVICE_SETTINGS.defaultQuantity
+    : Math.min(100000000, Math.max(1, Math.floor(defaultQuantityRaw)));
+  const popularIds = pickList(o, ["popularServiceIds", "popular_service_ids", "popularServices", "popularIds"]);
+  const popularServiceIds = popularIds === undefined ? []
+    : [...new Set(popularIds.map((x) => s(x).trim()).filter(Boolean))].slice(0, 200);
+  Object.assign(out, {
+    dripFeedEnabled: drip ?? true, multipleOrderEnabled: multi ?? true,
+    apiEnabled: api ?? true, showApiPage: api ?? true,
+    packagesEnabled: pkgs ?? true, packageQuantities, defaultQuantity,
+    showPricePer1000: priceDisplay === "per1000", priceDisplay,
+    showPopularBadge: popular ?? true, popularServiceIds,
+  });
+  return out as ServiceSettings;
+}
+export function parseServiceSettings(raw: unknown): ServiceSettings {
+  try { return normalizeServiceSettings(asRecord(raw) ?? {}); }
+  catch { return { ...DEFAULT_SERVICE_SETTINGS }; }
+}
+
+export type RegistrationField = {
+  key: string; label: string;
+  type: "text" | "textarea" | "number" | "tel" | "email" | "url" | "date" | "select" | "radio" | "checkbox";
+  required: boolean; options: string[]; placeholder: string; helpText: string;
+};
+const REG_FIELD_TYPES = ["text", "textarea", "number", "tel", "phone", "email", "url", "date", "select", "radio", "checkbox"];
+export function normalizeRegistrationFields(input: unknown): RegistrationField[] {
+  let list: unknown = input;
+  if (typeof list === "string") { try { list = JSON.parse(list); } catch { throw new HttpError(400, "Registration fields must be a JSON array."); } }
+  if (!Array.isArray(list)) throw new HttpError(400, "Registration fields must be an array.");
+  if (list.length > 20) throw new HttpError(400, "At most 20 custom registration fields are allowed.");
+  const seen = new Set<string>();
+  return list.map((raw, i) => {
+    const o = asRecord(raw);
+    if (!o) throw new HttpError(400, `Registration field ${i + 1} must be an object.`);
+    const label = s(o.label ?? o.name ?? o.title).trim().slice(0, 120);
+    if (!label) throw new HttpError(400, `Registration field ${i + 1} needs a label.`);
+    let type = s(o.type ?? "text").trim().toLowerCase();
+    if (!REG_FIELD_TYPES.includes(type)) throw new HttpError(400, `Registration field "${label}" has an unsupported type "${type}".`);
+    if (type === "phone") type = "tel";
+    let key = s(o.key ?? o.id ?? o.name).trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+    if (!key) key = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || `field_${i + 1}`;
+    if (seen.has(key)) throw new HttpError(400, `Duplicate registration field key "${key}".`);
+    seen.add(key);
+    const rawOptions = Array.isArray(o.options) ? o.options
+      : typeof o.options === "string" ? o.options.split(/[,\n]/) : [];
+    const options = [...new Set(rawOptions.map((x) => s(x).trim().slice(0, 120)).filter(Boolean))].slice(0, 50);
+    if ((type === "select" || type === "radio") && !options.length)
+      throw new HttpError(400, `Registration field "${label}" needs at least one option.`);
+    return {
+      key, label, type: type as RegistrationField["type"],
+      required: o.required === true || o.required === "true" || o.required === 1,
+      options, placeholder: s(o.placeholder).trim().slice(0, 160),
+      helpText: s(o.helpText ?? o.help_text ?? o.help).trim().slice(0, 240),
+    };
+  });
+}
+export function parseRegistrationFields(raw: unknown): RegistrationField[] {
+  try { return normalizeRegistrationFields(typeof raw === "string" && !raw.trim() ? [] : raw ?? []); }
+  catch { return []; }
+}
+export function parseCustomFields(raw: unknown): Record<string, string | boolean> {
+  const o = asRecord(raw);
+  if (!o) return {};
+  const out: Record<string, string | boolean> = {};
+  for (const [k, v] of Object.entries(o).slice(0, 50)) {
+    if (typeof v === "boolean") out[k] = v;
+    else if (v != null) out[k] = s(v).slice(0, 2000);
+  }
+  return out;
+}
+// Validates submitted values against the tenant's field definitions; returns
+// only defined keys. Required checkbox must be ticked; select/radio values
+// must be one of the configured options.
+export function validateCustomFields(fields: RegistrationField[], input: unknown): Record<string, string | boolean> {
+  const submitted = asRecord(input) ?? {};
+  const out: Record<string, string | boolean> = {};
+  for (const f of fields) {
+    const raw = submitted[f.key] ?? submitted[f.label];
+    if (f.type === "checkbox") {
+      const val = raw === true || raw === "true" || raw === "on" || raw === 1;
+      if (f.required && !val) throw new HttpError(400, `${f.label} is required.`);
+      out[f.key] = val;
+      continue;
+    }
+    const val = s(raw).trim().slice(0, 2000);
+    if (!val) {
+      if (f.required) throw new HttpError(400, `${f.label} is required.`);
+      continue;
+    }
+    if ((f.type === "select" || f.type === "radio") && f.options.length && !f.options.includes(val))
+      throw new HttpError(400, `Pick a valid option for ${f.label}.`);
+    if (f.type === "number" && !Number.isFinite(Number(val))) throw new HttpError(400, `${f.label} must be a number.`);
+    if (f.type === "email" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(val)) throw new HttpError(400, `${f.label} must be a valid email address.`);
+    if (f.type === "url" && !/^https?:\/\/[^\s]+$/i.test(val)) throw new HttpError(400, `${f.label} must be a valid http(s) URL.`);
+    if (f.type === "tel" && val.replace(/[^0-9]/g, "").length < 7) throw new HttpError(400, `${f.label} must be a valid phone number.`);
+    if (f.type === "date" && Number.isNaN(Date.parse(val))) throw new HttpError(400, `${f.label} must be a valid date.`);
+    out[f.key] = val;
+  }
+  return out;
+}
+
+// System pages every panel ships with. UNIQUE(tenant_id, slug) makes seeding
+// idempotent: existing (possibly edited) pages are never overwritten.
+export const SYSTEM_PAGES: { slug: string; title: string; sort: number; body: (name: string) => string }[] = [
+  { slug: "terms", title: "Terms of Service", sort: 90, body: (name) =>
+    `By registering on ${name} you agree to these terms.\n\nOrders are delivered as described on each service. Prices are shown before you order and charged from your wallet balance. Canceled or partially delivered orders are refunded to your wallet for the undelivered part.\n\nDo not use ${name} for unlawful content or to mislead others. Accounts that abuse the panel may be suspended.` },
+  { slug: "privacy", title: "Privacy Policy", sort: 91, body: (name) =>
+    `${name} collects only what is needed to run your account: your name, email, order links and payment proof.\n\nWe never sell your data. Order links are shared only with the provider fulfilling your order. You can ask support to delete your account and personal data at any time.` },
+  { slug: "contact", title: "Contact Us", sort: 92, body: (name) =>
+    `Need help with an order or payment on ${name}?\n\nRegister or log in and open a support ticket from your dashboard — that is the fastest way to reach us. Include your order ID so we can check it right away.` },
+];
+export async function ensureSystemPages(tenant: Row | string, q: QueryFn = query): Promise<void> {
+  const tenantId = typeof tenant === "string" ? tenant : s(tenant.id);
+  const name = typeof tenant === "string" ? "this panel" : s(tenant.name) || "this panel";
+  if (!tenantId) return;
+  for (const pg of SYSTEM_PAGES) {
+    await q(`INSERT INTO tenant_pages(id,tenant_id,slug,title,body,status,sort,kind,show_in_footer)
+      VALUES($1,$2,$3,$4,$5,'published',$6,'page',true)
+      ON CONFLICT(tenant_id,slug) DO NOTHING`,
+      [id(), tenantId, pg.slug, pg.title, pg.body(name), pg.sort]).catch(() => []);
+  }
+}
+
+
 export async function audit(actorId: string | null, tenantId: string | null, action: string, detail = "") {
   await query("INSERT INTO audit_logs(id,actor_id,tenant_id,action,detail) VALUES($1,$2,$3,$4,$5)", [id(), actorId, tenantId, action, detail]).catch(() => {});
 }
@@ -26,9 +211,9 @@ async function makeSession(userId: string): Promise<string> {
   await query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2, now() + interval '30 days')", [sha256(raw), userId]);
   return raw;
 }
-export const publicUser = (u: Row) => ({ id: u.id, email: u.email, name: u.name, role: u.role, tenant_id: u.tenant_id, panel_limit: u.panel_limit, referral_code: u.referral_code, currency: u.currency, language: u.language, status: u.status, discount_pct: u.discount_pct ?? 0, totp_enabled: Boolean(u.totp_enabled) });
+export const publicUser = (u: Row) => ({ id: u.id, email: u.email, name: u.name, role: u.role, tenant_id: u.tenant_id, panel_limit: u.panel_limit, referral_code: u.referral_code, currency: u.currency, language: u.language, status: u.status, discount_pct: u.discount_pct ?? 0, totp_enabled: Boolean(u.totp_enabled), custom_fields: parseCustomFields(u.custom_fields_json) });
 
-async function createUser(email: string, name: string, password: string, role: string, scope: string, tenantId: string | null, refCode?: string): Promise<Row> {
+async function createUser(email: string, name: string, password: string, role: string, scope: string, tenantId: string | null, refCode?: string, customFields: Record<string, string | boolean> = {}): Promise<Row> {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Enter a valid email address.");
   if (password.length < 8) throw new HttpError(400, "Password must be at least 8 characters.");
   if (!name.trim()) throw new HttpError(400, "Enter your name.");
@@ -42,9 +227,9 @@ async function createUser(email: string, name: string, password: string, role: s
   }
   const userId = id();
   try {
-    await query(`INSERT INTO users(id,email,scope_key,tenant_id,name,password_hash,role,referral_code,referred_by)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [userId, email, scope, tenantId, name.trim(), hashPassword(password), role, userId.slice(0, 8).toUpperCase(), referredBy]);
+    await query(`INSERT INTO users(id,email,scope_key,tenant_id,name,password_hash,role,referral_code,referred_by,custom_fields_json)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [userId, email, scope, tenantId, name.trim(), hashPassword(password), role, userId.slice(0, 8).toUpperCase(), referredBy, JSON.stringify(customFields)]);
   } catch { throw new HttpError(409, "An account with this email already exists here. Log in instead."); }
   await query("INSERT INTO wallets(user_id,tenant_id,balance) VALUES($1,$2,0)", [userId, tenantId]);
   return (await one("SELECT * FROM users WHERE id=$1", [userId]))!;
@@ -54,12 +239,18 @@ export async function signupPlatform(email: string, name: string, password: stri
   const user = await createUser(cleanEmail(email), name, password, "tenant", "platform", null);
   return { user: publicUser(user), session: await makeSession(s(user.id)) };
 }
-export async function signupCustomer(slug: string, email: string, name: string, password: string, refCode?: string) {
+export async function signupCustomer(slug: string, email: string, name: string, password: string, refCode?: string,
+  opts: { customFields?: unknown; skipCustomFieldValidation?: boolean } = {}) {
   const tenant = await tenantBySlug(slug);
   if (tenant.status !== "active") throw new HttpError(403, "This panel is currently suspended.");
   if (tenant.maintenance_mode) throw new HttpError(403, s(tenant.maintenance_message) || "This panel is under maintenance. Please try again soon.");
   if (tenant.registration_enabled === false) throw new HttpError(403, "Registration is closed on this panel. Contact support.");
-  const user = await createUser(cleanEmail(email), name, password, "customer", s(tenant.id), s(tenant.id), refCode);
+  // Admin-created and guest-order accounts skip required-field checks (they
+  // never saw the registration form); submitted values are still validated.
+  const customFields = opts.skipCustomFieldValidation
+    ? parseCustomFields(opts.customFields)
+    : validateCustomFields(parseRegistrationFields(tenant.registration_fields_json), opts.customFields);
+  const user = await createUser(cleanEmail(email), name, password, "customer", s(tenant.id), s(tenant.id), refCode, customFields);
   return { user: publicUser(user), session: await makeSession(s(user.id)), tenant: publicTenant(tenant) };
 }
 export async function login(scopeSlug: string | null, email: string, password: string, totpCode = "") {
@@ -105,6 +296,10 @@ export const publicTenant = (t: Row) => ({
   maintenance_message: t.maintenance_message || "", timezone: t.timezone || "Asia/Karachi", favicon_url: t.favicon_url || "",
   logo_url: t.logo_url || "", seo_title: t.seo_title || "", seo_description: t.seo_description || "",
   seo_keywords: t.seo_keywords || "", og_image_url: t.og_image_url || "",
+  service_settings: parseServiceSettings(t.service_settings_json),
+  serviceSettings: parseServiceSettings(t.service_settings_json),
+  registration_fields: parseRegistrationFields(t.registration_fields_json),
+  registrationFields: parseRegistrationFields(t.registration_fields_json),
   address: panelAddress(s(t.slug), baseDomain(), s(t.custom_domain) || null, s(t.domain_status)),
   base_domain: baseDomain(),
 });
@@ -226,7 +421,9 @@ export async function createPanel(user: Row, input: Record<string, unknown>): Pr
   } catch { throw new HttpError(409, "That subdomain was just taken. Pick another."); }
   const cats = ["Instagram", "TikTok", "YouTube", "Custom services"];
   for (const c of cats) await query("INSERT INTO categories(id,tenant_id,name) VALUES($1,$2,$3)", [id(), tenantId, c]);
-  await ensurePaymentMethods(await tenantBySlug(slug));
+  const createdTenant = await tenantBySlug(slug);
+  await ensurePaymentMethods(createdTenant);
+  await ensureSystemPages(createdTenant);
   await audit(s(user.id), tenantId, "panel.created", slug);
   return publicTenant(await tenantBySlug(slug));
 }
@@ -769,6 +966,7 @@ export async function createChildPanel(opts: {
         [id(), childId, m.name, "", m.instructions, m.min_amount, m.bonus_pct, m.sort ?? 0, m.fee_pct ?? 0, m.max_amount ?? 0, m.countries ?? ""]);
     }
   });
+  await ensureSystemPages({ id: childId, name } as Row).catch(() => {});
   await audit(s(buyer.id), childId, "child_panel.created", `${slug} from parent ${s(parent.slug)}`);
   return publicTenant(await tenantBySlug(slug));
 }

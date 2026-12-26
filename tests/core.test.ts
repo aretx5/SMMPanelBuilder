@@ -7,6 +7,7 @@ import {
   refundOrder, completeOrder, approvePayment, adjustBalance, walletBalance, providerCall, s,
   splitDrip, createDripOrder, processDripRun, isPopupActive, ensurePaymentMethods,
   platformWalletState, createChildPanel, activePopup, login,
+  normalizeServiceSettings, normalizeRegistrationFields, validateCustomFields, ensureSystemPages,
 } from "../src/lib/core";
 import { parseTenantHost, panelAddress } from "../src/lib/host";
 import { THEMES, LANDING_LAYOUTS } from "../src/lib/themes";
@@ -330,6 +331,69 @@ async function main() {
     adminData.data.integrationsConfigured.slackWebhook === true &&
     adminData.data.integrationsConfigured.gtm === true &&
     !JSON.stringify(adminData.data).includes("hooks.slack.com"));
+
+
+  // ---- V5: service settings, registration fields, pages/blog ----
+  const normSettings = normalizeServiceSettings({ drip_feed_enabled: false, massOrder: false,
+    showApiPage: false, packageQuantities: "250, 1000, 1000", defaultQuantity: 500,
+    priceDisplay: "per100", popularServiceIds: [svcId] });
+  check("service settings aliases normalised", normSettings.dripFeedEnabled === false &&
+    normSettings.multipleOrderEnabled === false && normSettings.apiEnabled === false &&
+    normSettings.showApiPage === false && JSON.stringify(normSettings.packageQuantities) === "[250,1000]" &&
+    normSettings.defaultQuantity === 500 && normSettings.priceDisplay === "per100" &&
+    normSettings.showPricePer1000 === false && normSettings.popularServiceIds[0] === svcId);
+  assert.throws(() => normalizeServiceSettings({ priceDisplay: "per7" }), /priceDisplay/);
+  check("bad priceDisplay rejected", true);
+  const regFieldsNorm = normalizeRegistrationFields([
+    { label: "WhatsApp number", type: "phone", required: true },
+    { label: "Country", type: "select", required: true, options: ["Pakistan", "India"] },
+    { label: "Agree to rules", type: "checkbox", required: true }]);
+  check("registration fields normalised (phone->tel, keys derived)",
+    regFieldsNorm[0].type === "tel" && regFieldsNorm[0].key === "whatsapp_number" && regFieldsNorm[1].options.length === 2);
+  assert.throws(() => normalizeRegistrationFields(Array.from({ length: 21 }, (_, i) => ({ label: `F${i}` }))), /20/);
+  check("more than 20 registration fields rejected", true);
+  assert.throws(() => validateCustomFields(regFieldsNorm, { whatsapp_number: "03001234567", country: "Mars", agree_to_rules: true }), /valid option/);
+  check("select value outside options rejected", true);
+
+  const settingsSaved = await act({ action: "a.service-settings", settings: { dripFeedEnabled: false, defaultQuantity: 250 } });
+  check("a.service-settings saves + returns parsed", settingsSaved.status === 200 &&
+    settingsSaved.data.service_settings.dripFeedEnabled === false && settingsSaved.data.service_settings.defaultQuantity === 250);
+  const fieldsSaved = await act({ action: "a.registration-fields", fields: regFieldsNorm });
+  check("a.registration-fields saves + returns parsed", fieldsSaved.status === 200 &&
+    fieldsSaved.data.registration_fields.length === 3);
+  const pubV5 = await getApi(["panel", s(panelA.slug)]);
+  check("publicTenant exposes parsed settings + fields", pubV5.data.tenant.service_settings.dripFeedEnabled === false &&
+    pubV5.data.tenant.registration_fields.length === 3);
+  check("system pages seeded on panel creation", ["terms", "privacy", "contact"].every((slug) =>
+    pubV5.data.pages.some((pg: Record<string, unknown>) => pg.slug === slug && pg.kind === "page" && pg.show_in_footer === true)));
+
+  await assert.rejects(() => signupCustomer(s(panelA.slug), `nocustom-${suffix}@test.local`, "No Custom", "Password123!"),
+    /WhatsApp number is required/);
+  check("signup without required custom fields rejected", true);
+  const withCustom = await signupCustomer(s(panelA.slug), `custom-${suffix}@test.local`, "Custom", "Password123!", undefined,
+    { customFields: { whatsapp_number: "03001234567", country: "Pakistan", agree_to_rules: true, injected: "x" } });
+  const customRow = await one("SELECT custom_fields_json FROM users WHERE id=$1", [withCustom.user.id]);
+  const storedCustom = JSON.parse(String(customRow?.custom_fields_json || "{}"));
+  check("custom fields stored, unknown keys dropped", storedCustom.country === "Pakistan" &&
+    storedCustom.agree_to_rules === true && !("injected" in storedCustom) &&
+    (withCustom.user as unknown as { custom_fields: Record<string, unknown> }).custom_fields.country === "Pakistan");
+
+  const blogSaved = await act({ action: "a.page-save", pageSlug: "first-post", title: "First Post",
+    body: "Hello blog", kind: "blog", metaTitle: "First Post | Panel A", metaDescription: "Intro",
+    excerpt: "Short intro", coverUrl: "https://example.com/cover.png", showInFooter: false });
+  check("a.page-save blog with meta/excerpt/cover", blogSaved.status === 200);
+  const pubBlog = await getApi(["panel", s(panelA.slug)]);
+  const blogRow = pubBlog.data.pages.find((pg: Record<string, unknown>) => pg.slug === "first-post");
+  check("pages query exposes kind/meta/excerpt/cover/show_in_footer", blogRow?.kind === "blog" &&
+    blogRow?.meta_title === "First Post | Panel A" && blogRow?.excerpt === "Short intro" &&
+    blogRow?.cover_url === "https://example.com/cover.png" && blogRow?.show_in_footer === false);
+  check("bad page kind rejected", (await act({ action: "a.page-save", pageSlug: "x1", title: "X", kind: "wiki" })).status === 400);
+  await ensureSystemPages(await tenantBySlug(s(panelA.slug)));
+  const systemCount = await one("SELECT count(*)::int AS c FROM tenant_pages WHERE tenant_id=$1 AND slug IN ('terms','privacy','contact')", [tenantA.id]);
+  check("ensureSystemPages idempotent (no duplicates)", Number(systemCount?.c) === 3);
+  // Reset so later/manual checks see defaults again
+  await act({ action: "a.registration-fields", fields: [] });
+  await act({ action: "a.service-settings", settings: {} });
 
   console.log(`\n${passed}/${passed} tests passed`);
 }

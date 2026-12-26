@@ -4,7 +4,7 @@ import { useState } from "react";
 import {
   Store, Wallet, Plug, Palette, Globe, ShieldCheck, Ticket, Code2, ArrowRight, Check, Zap,
   Megaphone, Repeat, Blocks, ListOrdered, CreditCard, Languages, Gauge, LayoutDashboard,
-  Users, LifeBuoy, BadgePercent, MonitorSmartphone, Search,
+  Users, LifeBuoy, BadgePercent, MonitorSmartphone, Search, Play, TrendingUp, MousePointerClick,
 } from "lucide-react";
 import { Header, Footer, api, useLoad, useMsg, Field, Loading, money, ThemePreview, BusyBtn, SocialBadge, navColor, type R } from "./ui";
 import { THEMES } from "@/lib/themes";
@@ -24,36 +24,53 @@ const FEATURES = [
   [ShieldCheck, "Isolated by design", "Each panel's customers, orders and money are scoped on the server. The same email can join different panels separately."],
 ] as const;
 
+const PF6_SOCIALS = ["Instagram", "TikTok", "YouTube", "Telegram", "Facebook", "WhatsApp", "X / Twitter", "Spotify", "Discord", "Twitch", "Snapchat", "LinkedIn"];
+const PF6_PAYMENTS = ["Easypaisa", "JazzCash", "Raast", "Bank / IBAN", "UPI", "Paytm", "bKash", "Nagad", "USDT", "Binance Pay", "Stripe", "PayPal", "Perfect Money", "Payeer", "Skrill", "Neteller", "Razorpay", "Paystack", "Flutterwave", "Mercado Pago", "Coinbase Commerce", "NOWPayments", "Cash App", "Venmo", "Zelle", "Wise"];
+
 function DashboardMock() {
   return (
-    <div className="preview" aria-label="Preview of a PanelForge panel dashboard">
-      <div className="preview-bar"><span className="dot" /><span className="dot" /><span className="dot" />
-        <span style={{ marginInlineStart: 8 }}>smm-panel-builder.vercel.app/panel/yourpanel</span>
-        <span className="chip chip-ok" style={{ marginInlineStart: "auto" }}>Live</span></div>
-      <div className="mock">
-        <div className="mock-side">
-          <strong style={{ padding: "2px 10px 12px" }}>YourPanel</strong>
-          {["Dashboard", "New order", "Drip-feed", "Orders", "Services", "Add funds", "Support"].map((l, i) => (
-            <span key={l} className={`mlink ${i === 1 ? "on" : ""}`}>{l}</span>
+    <div className="pf6-mock" aria-label="Preview of a PanelForge demo panel">
+      <div className="pf6-mock-bar">
+        <span className="pf6-dot pf6-dot-r" aria-hidden /><span className="pf6-dot pf6-dot-y" aria-hidden /><span className="pf6-dot pf6-dot-g" aria-hidden />
+        <span className="pf6-mock-url">yourpanel · PanelForge demo</span>
+        <span className="pf6-live"><i aria-hidden /> Live demo</span>
+      </div>
+      <div className="pf6-mock-body">
+        <aside className="pf6-mock-side" aria-hidden>
+          <strong className="pf6-mock-brand"><span className="pf6-mock-mark">P</span> YourPanel</strong>
+          {[["Dashboard", false], ["New order", true], ["Drip-feed", false], ["Orders", false], ["Services", false], ["Add funds", false], ["Support", false]].map(([l, on]) => (
+            <span key={String(l)} className={`pf6-mock-link${on ? " pf6-on" : ""}`}>{String(l)}</span>
           ))}
-          <span className="mlink" style={{ marginTop: "auto" }}>Balance $24.50</span>
-        </div>
-        <div className="mock-main">
-          <div className="spread"><strong>New order</strong><span className="chip chip-accent">API connected</span></div>
-          <div className="grid grid-3" style={{ gap: 10 }}>
+          <span className="pf6-mock-balance"><small>Balance</small><strong>$24.50</strong></span>
+        </aside>
+        <div className="pf6-mock-main">
+          <div className="pf6-mock-head">
+            <div style={{ minWidth: 0 }}><strong>New order</strong><span>Pick a service, paste a link, done.</span></div>
+            <span className="pf6-chip pf6-chip-ok">API connected</span>
+          </div>
+          <div className="pf6-social-row" aria-label="Sell services for">
+            {PF6_SOCIALS.slice(0, 8).map((x) => <span key={x} className="pf6-social" title={x}><SocialBadge name={x} size={34} /></span>)}
+          </div>
+          <div className="pf6-mock-stats">
             {[["Balance", "$24.50"], ["Spent", "$131.20"], ["Orders", "48"]].map(([k, v]) => (
-              <div key={k} className="card card-flat" style={{ padding: 12 }}><div className="small muted">{k}</div><div className="stat-num" style={{ fontSize: "1.25rem" }}>{v}</div></div>
+              <div key={k} className="pf6-mock-stat"><span>{k}</span><strong>{v}</strong></div>
             ))}
           </div>
-          {[["Instagram Followers — Real-looking", "1,000 × $2.80 / 1000", "completed", "chip-ok"],
-            ["TikTok Views — drip-feed 10 runs", "10,000 × $0.35 / 1000", "in progress", "chip-warn"],
-            ["YouTube Views — Retention", "2,000 × $4.20 / 1000", "pending", "chip-warn"]].map(([name, detail, st, cls]) => (
-            <div key={name} className="spread card card-flat" style={{ padding: "12px 14px" }}>
-              <div style={{ minWidth: 0 }}><strong className="small">{name}</strong><div className="small muted tnum">{detail}</div></div>
-              <span className={`chip ${cls}`}>{st}</span>
+          <div className="pf6-mock-form" aria-hidden>
+            <span className="pf6-mock-field pf6-grow">Instagram Followers — Real-looking</span>
+            <span className="pf6-mock-field">Qty 1,000</span>
+            <span className="pf6-mock-charge">$2.80</span>
+          </div>
+          {([["Instagram", "Instagram Followers", "1,000 · $2.80", "Completed", "pf6-chip-ok"],
+            ["TikTok", "TikTok Views · drip-feed 10 runs", "10,000 · $3.50", "In progress", "pf6-chip-warn"],
+            ["YouTube", "YouTube Views — Retention", "2,000 · $8.40", "Pending", "pf6-chip-warn"]] as const).map(([soc, name, detail, st, cls]) => (
+            <div key={name} className="pf6-mock-order">
+              <SocialBadge name={soc} size={34} />
+              <span className="pf6-grow" style={{ minWidth: 0 }}><strong>{name}</strong><small>{detail}</small></span>
+              <span className={`pf6-chip ${cls}`}>{st}</span>
             </div>
           ))}
-          <Link className="btn btn-primary" href="/signup">This could be your panel <ArrowRight size={16} aria-hidden /></Link>
+          <Link className="pf6-btn pf6-btn-primary pf6-mock-cta" href="/panel/demo">Open the live demo panel <ArrowRight size={16} aria-hidden /></Link>
         </div>
       </div>
     </div>
@@ -61,87 +78,143 @@ function DashboardMock() {
 }
 
 export function Home() {
-  const stats = useLoad("/api/platform-stats");
   const plans = useLoad("/api/plans");
-  const st = stats.data?.stats ?? {};
-  const fee = stats.data?.activationFee ?? "10";
   return (<>
     <Header />
-    <main>
-      <section className="hero"><div className="wrap-wide grid grid-2" style={{ alignItems: "center", gap: 36 }}>
-        <div>
-          <span className="eyebrow"><Zap size={15} aria-hidden /> No coding · Panel ready in minutes</span>
-          <h1 style={{ marginTop: 16 }}>Create your own SMM panel. Start selling today.</h1>
-          <p className="lead">Pick a name, choose a layout theme, connect a provider and open for business on your own subdomain. Customers, wallet, drip-feed, promocodes, payments and support are built in — you just set prices and collect money.</p>
-          <div className="row" style={{ marginTop: 24 }}>
-            <Link className="btn btn-primary btn-lg" href="/signup">Create my panel <ArrowRight size={18} aria-hidden /></Link>
-            <Link className="btn btn-lg" href="/panel/demo">See a live demo panel</Link>
+    <main className="pf6-home">
+      {/* ---------- Dark premium hero ---------- */}
+      <section className="pf6-hero">
+        <div className="wrap-wide pf6-hero-grid">
+          <div className="pf6-hero-copy">
+            <span className="pf6-eyebrow"><Zap size={14} aria-hidden /> No coding · Your panel ready in minutes</span>
+            <h1>Launch your own <span className="pf6-grad">SMM panel</span> and start selling today.</h1>
+            <p className="pf6-lead">Pick a name, choose a layout theme, connect a provider and open for business on your own subdomain. Customers, wallet, drip-feed, promocodes, payments and support are built in — you set the prices and collect the money.</p>
+            <div className="pf6-cta-row">
+              <Link className="pf6-btn pf6-btn-primary pf6-btn-lg" href="/signup">Start now — it&apos;s free <ArrowRight size={18} aria-hidden /></Link>
+              <Link className="pf6-btn pf6-btn-ghost pf6-btn-lg" href="/panel/demo"><Play size={17} aria-hidden /> View demo</Link>
+            </div>
+            <ul className="pf6-ticks">
+              <li><Check size={16} aria-hidden /> Free to start, no activation fee</li>
+              <li><Check size={16} aria-hidden /> 5% only on completed orders</li>
+              <li><Check size={16} aria-hidden /> No sale, no fee</li>
+            </ul>
+            <div className="pf6-hero-stats">
+              {[["6", "Layout themes, light + dark"], ["20+", "Payment methods to enable"], ["API v2", "Reseller + admin API"], ["60+", "Currencies · 40 languages"]].map(([v, k]) => (
+                <div key={k} className="pf6-hero-stat"><strong>{v}</strong><span>{k}</span></div>
+              ))}
+            </div>
           </div>
-          <div className="row small muted" style={{ marginTop: 16, gap: 18 }}>
-            <span className="tick"><Check size={16} aria-hidden /> Free to start</span>
-            <span className="tick"><Check size={16} aria-hidden /> 5% only on completed orders</span>
-            <span className="tick"><Check size={16} aria-hidden /> No sale, no fee</span>
-          </div>
-          <div className="trust-grid">
-            {[["6", "Layout themes, light + dark"], ["20+", "Payment methods built in"], ["60+", "Currencies · 40 languages"], ["API v2", "Reseller + admin API"]].map(([v, k]) => (
-              <div key={k} className="trust-card"><div className="stat-num">{v}</div><div className="small muted">{k}</div></div>
+          <DashboardMock />
+        </div>
+        <div className="wrap-wide pf6-hero-socials">
+          <p>Sell services for every platform your customers already use</p>
+          <div className="pf6-social-row pf6-social-row-wrap">
+            {PF6_SOCIALS.map((x) => (
+              <span key={x} className="pf6-social-pill"><SocialBadge name={x} size={30} />{x}</span>
             ))}
           </div>
         </div>
-        <DashboardMock />
-      </div></section>
+      </section>
 
-      <section className="section" style={{ paddingTop: 10 }}><div className="wrap-wide">
-        <p className="small muted" style={{ textAlign: "center", fontWeight: 700, marginBottom: 12 }}>Sell services for every platform your customers use</p>
-        <div className="social-marquee" aria-label="What panels sell"><div className="social-track">
-          {[0, 1].map((copy) => ["YouTube", "TikTok", "Instagram", "Telegram", "Facebook", "WhatsApp", "X / Twitter", "Spotify", "Discord", "Twitch", "Snapchat", "LinkedIn", "Pinterest"].map((x) => (
-            <span key={`${copy}-${x}`} className="social-item"><SocialBadge name={x} />{x}</span>
-          )))}
-        </div></div>
-      </div></section>
-
-      <section className="section band"><div className="wrap-wide">
-        <span className="eyebrow">Speed</span>
-        <h2 style={{ marginTop: 14 }}>From signup to first sale, same evening</h2>
-        <p className="sub">The wizard publishes your panel instantly. Import a provider catalogue in one click, add your Easypaisa or JazzCash details, share your subdomain link — customers can register and order straight away.</p>
-        <div className="grid grid-4" style={{ marginTop: 28 }}>
-          {[[Gauge, "Instant publish", "Your landing page, customer panel and admin exist the moment you press Publish."],
-            [Plug, "One-click import", "Thousands of provider services imported with your markup already applied."],
-            [Repeat, "Automatic delivery", "Orders submit to your provider, statuses sync, refunds happen exactly once."],
-            [MonitorSmartphone, "Phone-first", "Full admin and customer panels on mobile, with bottom navigation and large touch targets."]].map(([Icon, t, b]) => (
-            <article key={String(t)} className="card">
-              <span className="feature-ic"><Icon size={20} aria-hidden /></span>
-              <h3 style={{ margin: "12px 0 6px", fontSize: "1.12rem" }}>{String(t)}</h3>
-              <p className="muted" style={{ margin: 0 }}>{String(b)}</p>
-            </article>
-          ))}
-        </div>
-      </div></section>
-
+      {/* ---------- Ecosystem / direct providers / price comparison ---------- */}
       <section className="section"><div className="wrap-wide">
-        <span className="eyebrow">Features</span>
-        <h2 style={{ marginTop: 14 }}>Everything a serious panel needs</h2>
-        <p className="sub">The full management set: orders, services, providers, users, payments, promocodes, pop-ups, drip-feed, integrations, appearance and tickets — every option working, nothing decorative.</p>
-        <div className="grid grid-3" style={{ marginTop: 28 }}>
-          {FEATURES.map(([Icon, title, body], i) => (
-            <article key={title} className="card">
-              <span className="feature-ic" style={{ background: navColor(i) + "1f", color: navColor(i) }}><Icon size={20} aria-hidden /></span>
-              <h3 style={{ margin: "12px 0 6px", fontSize: "1.12rem" }}>{title}</h3>
-              <p className="muted" style={{ margin: 0 }}>{body}</p>
+        <span className="eyebrow">Ecosystem</span>
+        <h2 style={{ marginTop: 14 }}>Buy direct from providers. Sell at your price.</h2>
+        <p className="sub">PanelForge is your storefront, not a middleman. Connect any standard SMM API v2 provider with your own key, import its catalogue with your markup, and orders submit automatically. Then expose your own API so other panels buy from you — your provider and cost stay hidden.</p>
+        <div className="pf6-price-grid">
+          {([["Instagram", "Instagram Followers", "$0.90", "$1.80", "+100%"],
+            ["TikTok", "TikTok Views", "$0.12", "$0.35", "+192%"],
+            ["YouTube", "YouTube Views", "$2.10", "$4.20", "+100%"],
+            ["Telegram", "Telegram Members", "$3.40", "$6.50", "+91%"]] as const).map(([soc, name, cost, price, margin]) => (
+            <article key={name} className="pf6-price-card">
+              <div className="pf6-price-top"><SocialBadge name={soc} size={38} /><strong>{name}</strong><span className="pf6-chip pf6-chip-ok">{margin}</span></div>
+              <div className="pf6-price-row"><span>Provider cost <small>/ 1,000</small></span><strong>{cost}</strong></div>
+              <div className="pf6-price-row pf6-price-you"><span>Your selling price <small>/ 1,000</small></span><strong>{price}</strong></div>
+              <div className="pf6-margin-bar" aria-hidden><i /></div>
             </article>
           ))}
         </div>
-        <p style={{ marginTop: 22 }}><Link className="btn" href="/features">See every feature <ArrowRight size={16} aria-hidden /></Link></p>
+        <p className="small muted" style={{ marginTop: 12 }}>Illustrative example only — your real cost depends on the provider you connect, and your markup is always yours to set, per service or in bulk.</p>
+        <div className="grid grid-3" style={{ marginTop: 26 }}>
+          {([[Plug, "Any provider, one paste", "Paste a provider API URL and key, test the connection, and import thousands of services with your markup already applied. Priority, low-balance alerts and an API error log included."],
+            [TrendingUp, "Profit you can see", "A built-in profit calculator on every service, price-rise warnings when a provider changes rates, and statistics that show exactly what each order earned you."],
+            [Repeat, "Resellers buy from you", "Your panel exposes SMM API v2 — services, balance, add, drip-feed, multi-status, cancel and refill — so other panels become your customers."]] as const).map(([Icon, t, b]) => (
+            <article key={t} className="card pf6-card">
+              <span className="feature-ic"><Icon size={20} aria-hidden /></span>
+              <h3>{t}</h3><p className="muted">{b}</p>
+            </article>
+          ))}
+        </div>
       </div></section>
 
+      {/* ---------- Powerful admin ---------- */}
+      <section className="section pf6-dark-band"><div className="wrap-wide">
+        <span className="pf6-eyebrow">Powerful admin</span>
+        <h2 style={{ marginTop: 14 }}>One admin that runs the whole business</h2>
+        <p className="pf6-band-sub">Everything is grouped, collapsible and phone-friendly — add and edit in popups, exactly 10 records per page, nothing cut off on mobile or desktop.</p>
+        <div className="pf6-admin-grid">
+          {([[ListOrdered, "Orders", "Resend, change provider, partial or cancel with refund and reason, order log timeline, mass order and drip-feed runs."],
+            [Users, "Users", "Balances, per-user discounts, login-as-user with audit banner, 2FA for customers, affiliate referrals and child panels."],
+            [Store, "Services & providers", "Categories, bulk edit, refill/cancel toggles per service, provider sync, priority routing and low-balance alerts."],
+            [Code2, "API", "SMM API v2 for resellers plus a separate Tenant Admin API key for stats, wallet, orders and users. Keys hashed, shown once."],
+            [LifeBuoy, "Support", "Tickets with statuses, FAQ manager, announcements and scheduled pop-ups targeted at guests or customers, with view stats."],
+            [MousePointerClick, "Interactions & growth", "Promocodes, deposit bonuses, drip-feed subscriptions, favourites, WhatsApp/Telegram links, GA, Meta Pixel and webhook alerts."]] as const).map(([Icon, t, b]) => (
+            <article key={t} className="pf6-admin-card">
+              <span className="pf6-admin-ic"><Icon size={21} aria-hidden /></span>
+              <h3>{t}</h3><p>{b}</p>
+            </article>
+          ))}
+        </div>
+        <p style={{ marginTop: 24 }}><Link className="pf6-btn pf6-btn-ghost" href="/features">See every feature <ArrowRight size={16} aria-hidden /></Link></p>
+      </div></section>
+
+      {/* ---------- Payments ---------- */}
+      <section className="section"><div className="wrap-wide pf6-pay-grid">
+        <div>
+          <span className="eyebrow">Payments</span>
+          <h2 style={{ marginTop: 14 }}>20+ payment methods your customers already use</h2>
+          <p className="sub">Money goes to you directly — never through us. Enable the methods your market trusts, set fee, bonus and min/max per method, and balance credits exactly once.</p>
+          <div className="pf6-pay-notes">
+            <span className="tick"><Check size={17} aria-hidden /> Instant gateways with your own keys: Stripe, PayPal and NOWPayments, credited by verified webhook.</span>
+            <span className="tick"><Check size={17} aria-hidden /> Local methods like Easypaisa, JazzCash, UPI, bKash and USDT run on proof submission with your one-tap approval.</span>
+            <span className="tick"><Check size={17} aria-hidden /> Promocodes and deposit bonuses apply automatically at checkout.</span>
+          </div>
+          <div className="pf6-cta-row" style={{ marginTop: 22 }}>
+            <Link className="pf6-btn pf6-btn-primary" href="/signup">Start now <ArrowRight size={16} aria-hidden /></Link>
+            <Link className="btn" href="/pricing">See pricing</Link>
+          </div>
+        </div>
+        <div className="pf6-pay-card" aria-label="Payment methods you can enable">
+          <div className="pf6-pay-head"><CreditCard size={20} aria-hidden /><strong>Enable what your customers use</strong><span className="pf6-chip pf6-chip-ok">20+</span></div>
+          <div className="pf6-pay-chips">
+            {PF6_PAYMENTS.map((x) => <span key={x} className="pf6-pay-chip">{x}</span>)}
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>Availability depends on your own merchant accounts and country. Manual methods need your approval of payment proof; gateway methods credit automatically.</p>
+        </div>
+      </div></section>
+
+      {/* ---------- No-code easy start + themes ---------- */}
       <section className="section" style={{ background: "var(--surface)", borderBlock: "1px solid var(--line)" }}><div className="wrap-wide">
-        <div className="spread">
-          <div><span className="eyebrow">Design</span>
-            <h2 style={{ marginTop: 14 }}>Themes that change the layout, not just the colour</h2>
-            <p className="sub">Sidebar, icon rail, top-bar, compact or wide dashboards. Six landing-page layouts. Light and dark everywhere. Preview live, apply instantly.</p></div>
+        <span className="eyebrow">No code · Easy start</span>
+        <h2 style={{ marginTop: 14 }}>Live the same evening, in three steps</h2>
+        <div className="grid grid-3" style={{ marginTop: 26 }}>
+          {([["1", "Name your panel", "Choose your subdomain, layout theme and landing style in the wizard. Your landing page, customer panel and admin publish instantly."],
+            ["2", "Add services & payments", "Connect a provider and import services with your markup, or add custom services you deliver yourself. Add Easypaisa, JazzCash or bank details."],
+            ["3", "Share your link & earn", "Customers register on your subdomain, add funds and order. You approve payments, watch profit and answer tickets from one admin."]] as const).map(([n, t, b]) => (
+            <article key={n} className="card pf6-card">
+              <span className="step-num">{n}</span>
+              <h3>{t}</h3><p className="muted">{b}</p>
+            </article>
+          ))}
+        </div>
+        <div className="spread" style={{ marginTop: 40 }}>
+          <div>
+            <h3 className="pf6-h3">Themes that change the layout, not just the colour</h3>
+            <p className="muted" style={{ margin: "6px 0 0", maxWidth: "62ch" }}>Sidebar, icon rail, top-bar, compact or wide dashboards and six landing layouts — light and dark in every theme.</p>
+          </div>
           <Link className="btn btn-primary" href="/themes">Browse themes</Link>
         </div>
-        <div className="grid grid-3" style={{ marginTop: 26 }}>
+        <div className="grid grid-3" style={{ marginTop: 22 }}>
           {THEMES.map((t) => (
             <article key={t.slug} className="theme-card">
               <ThemePreview theme={t} compact />
@@ -155,81 +228,36 @@ export function Home() {
         </div>
       </div></section>
 
-      <section className="section"><div className="wrap-wide">
-        <span className="eyebrow">How it works</span>
-        <h2 style={{ marginTop: 14 }}>Three steps to your own panel business</h2>
-        <div className="grid grid-3" style={{ marginTop: 26 }}>
-          {[["1", "Name your panel", "Choose your subdomain, layout theme and landing style in the wizard. Your panel publishes instantly with its own landing page."],
-            ["2", "Add services & payments", "Connect a provider and import services with your markup, or add custom services. Set Easypaisa, JazzCash or bank details and your minimum deposit."],
-            ["3", "Share your link & earn", "Customers register on your subdomain, add funds and order. You approve payments, watch profit and answer tickets from one admin."]].map(([n, t, b]) => (
-            <article key={n} className="card">
-              <span className="step-num">{n}</span>
-              <h3 style={{ margin: "14px 0 6px", fontSize: "1.2rem" }}>{t}</h3>
-              <p className="muted" style={{ margin: 0 }}>{b}</p>
-            </article>
-          ))}
-        </div>
-      </div></section>
-
-      <section className="section band"><div className="wrap-wide grid grid-2" style={{ alignItems: "center", gap: 32 }}>
+      {/* ---------- Pricing (live plans) ---------- */}
+      <section className="section"><div className="wrap-wide pf6-pay-grid">
         <div>
-          <span className="eyebrow">Ecosystem</span>
-          <h2 style={{ marginTop: 14 }}>Providers, payments and resellers — connected</h2>
-          <p className="sub">Bring any standard SMM API v2 provider. Take money the way your customers already pay. Then expose your own API so other panels buy from you, while your provider and cost stay hidden.</p>
-          <div style={{ display: "grid", gap: 10, marginTop: 20 }}>
-            {["Any SMM API v2 provider: import/sync, balance, priority, low-balance alerts, resend/change provider",
-              "Easypaisa, JazzCash, bank, crypto — plus Stripe/PayPal/NOWPayments with your own keys",
-              "Reseller API v2 + Tenant Admin API, keys hashed and shown once",
-              "Child panels, managers with permissions, statistics, top-provider directory",
-              "WhatsApp, Telegram, GA, Meta Pixel, SMTP and webhook integrations"].map((x) => (
-              <span key={x} className="tick"><Check size={17} aria-hidden /> {x}</span>
-            ))}
+          <span className="eyebrow">Honest pricing</span>
+          <h2 style={{ marginTop: 14 }}>Start free. Pay only when you earn.</h2>
+          <p className="sub">Create free and sell from day one — no trial, no activation fee. The free plan takes <strong>5% commission only on completed orders</strong>, recorded in your wallet ledger. Canceled or refunded orders cost you nothing.</p>
+          <div className="pf6-pay-notes">
+            <span className="tick"><Check size={17} aria-hidden /> Your customers pay you directly; we never hold your sales money.</span>
+            <span className="tick"><Check size={17} aria-hidden /> Upgrade any time for lower commission; export history as CSV whenever you like.</span>
           </div>
-        </div>
-        <div className="card">
-          <h3 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Honest pricing</h3>
-          <p className="muted">Create free and sell from day one — no trial, no activation fee. The free plan takes <strong>5% commission only on completed orders</strong>, recorded in your wallet ledger. Canceled or refunded orders cost you nothing.</p>
-          <div className="grid grid-3" style={{ marginTop: 16, gap: 10 }}>
-            {(plans.data?.plans ?? []).map((p: R) => (
-              <div key={p.id} className="card card-flat" style={{ padding: 14 }}>
-                <strong>{p.name}</strong>
-                <div className="stat-num" style={{ fontSize: "1.3rem", margin: "4px 0" }}>{Number(p.price_usd) === 0 ? "Free" : `${money(p.price_usd)}/mo`}</div>
-                <div className="small muted">{Number(p.commission_pct) > 0 ? `${Number(p.commission_pct)}% commission` : "0% commission"}</div>
-              </div>
-            ))}
-          </div>
-          <div className="row" style={{ marginTop: 18 }}>
-            <Link className="btn btn-primary" href="/signup">Start free</Link>
+          <div className="pf6-cta-row" style={{ marginTop: 22 }}>
+            <Link className="pf6-btn pf6-btn-primary" href="/signup">Start free <ArrowRight size={16} aria-hidden /></Link>
             <Link className="btn" href="/pricing">Full pricing</Link>
           </div>
         </div>
-      </div></section>
-
-      <section className="section"><div className="wrap-wide">
-        <span className="eyebrow">Who it is for</span>
-        <h2 style={{ marginTop: 14 }}>Built for real panel owners</h2>
-        <div className="grid grid-3" style={{ marginTop: 26 }}>
-          {[[Users, "Resellers going independent", "Stop renting someone else's panel. Own your customers, prices and brand, and keep the margin on every order."],
-            [Store, "Agencies & shops", "Sell followers, views and custom services like design or editing from one storefront, with tickets and order tracking included."],
-            [LayoutDashboard, "First-time founders", "No code, no hosting, no developer. If you can use WhatsApp, you can run this admin panel from your phone."]].map(([Icon, t, b]) => (
-            <article key={String(t)} className="card">
-              <span className="feature-ic"><Icon size={20} aria-hidden /></span>
-              <h3 style={{ margin: "12px 0 6px", fontSize: "1.15rem" }}>{String(t)}</h3>
-              <p className="muted" style={{ margin: 0 }}>{String(b)}</p>
-            </article>
-          ))}
-        </div>
-        <div className="card" style={{ marginTop: 22 }}>
-          <div className="spread">
-            <div>
-              <h3 style={{ fontSize: "1.35rem" }}>Try the demo panel before you sign up</h3>
-              <p className="muted" style={{ margin: "6px 0 0" }}>Real services, real prices, working order flow. Log in as the demo customer and place a test order.</p>
+        <div className="pf6-plan-grid">
+          {(plans.data?.plans ?? []).map((p: R) => (
+            <div key={p.id} className="pf6-plan-card">
+              <strong>{p.name}</strong>
+              <span className="pf6-plan-price">{Number(p.price_usd) === 0 ? "Free" : `${money(p.price_usd)}/mo`}</span>
+              <span className="small muted">{Number(p.commission_pct) > 0 ? `${Number(p.commission_pct)}% commission on completed orders` : "0% commission — keep it all"}</span>
             </div>
-            <Link className="btn btn-primary btn-lg" href="/panel/demo">Open demo panel</Link>
-          </div>
+          ))}
+          {(plans.data?.plans ?? []).length === 0 && (
+            <div className="pf6-plan-card"><strong>Free plan</strong><span className="pf6-plan-price">Free</span><span className="small muted">5% commission on completed orders only.</span></div>
+          )}
         </div>
       </div></section>
 
+      {/* ---------- FAQ + CTA ---------- */}
       <section className="section" style={{ paddingTop: 0 }}><div className="wrap" style={{ maxWidth: 860 }}>
         <h2 style={{ textAlign: "center" }}>Questions, answered plainly</h2>
         <div style={{ display: "grid", gap: 12, marginTop: 24 }}>
@@ -240,10 +268,14 @@ export function Home() {
         <p style={{ textAlign: "center", marginTop: 20 }}><Link className="btn" href="/faq">All questions</Link></p>
       </div></section>
 
-      <section className="section band" style={{ textAlign: "center" }}><div className="wrap">
+      <section className="pf6-final-cta"><div className="wrap pf6-final-in">
+        <span className="pf6-eyebrow"><Gauge size={14} aria-hidden /> Free to start · Live in minutes</span>
         <h2>Your panel could be live before dinner.</h2>
-        <p className="sub" style={{ margin: "10px auto 24px" }}>Free to start, 5% only when an order completes. Create your account and publish your panel now.</p>
-        <Link className="btn btn-primary btn-lg" href="/signup">Create my panel <ArrowRight size={18} aria-hidden /></Link>
+        <p>Free to start, 5% only when an order completes. Create your account, publish your panel, and share your link.</p>
+        <div className="pf6-cta-row pf6-cta-center">
+          <Link className="pf6-btn pf6-btn-primary pf6-btn-lg" href="/signup">Start now <ArrowRight size={18} aria-hidden /></Link>
+          <Link className="pf6-btn pf6-btn-ghost pf6-btn-lg" href="/panel/demo">View demo</Link>
+        </div>
       </div></section>
     </main>
     <Footer />

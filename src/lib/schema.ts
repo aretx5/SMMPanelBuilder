@@ -159,6 +159,18 @@ ALTER TABLE tenants ADD COLUMN IF NOT EXISTS maintenance_mode boolean NOT NULL D
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS maintenance_message text NOT NULL DEFAULT '';
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS timezone text NOT NULL DEFAULT 'Asia/Karachi';
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS favicon_url text NOT NULL DEFAULT '';
+
+-- v5 service settings / registration fields / pages+blog additions (idempotent, additive)
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS service_settings_json text NOT NULL DEFAULT '{}';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS registration_fields_json text NOT NULL DEFAULT '[]';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_fields_json text NOT NULL DEFAULT '{}';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'page';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS meta_title text NOT NULL DEFAULT '';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS meta_description text NOT NULL DEFAULT '';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS excerpt text NOT NULL DEFAULT '';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS cover_url text NOT NULL DEFAULT '';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS show_in_footer boolean NOT NULL DEFAULT true;
+CREATE INDEX IF NOT EXISTS idx_tenant_pages_kind ON tenant_pages(tenant_id, kind, status, sort);
 `;
 export const RLS_SQL = `
 -- Row-level security policies for a least-privilege (non-owner) app role.

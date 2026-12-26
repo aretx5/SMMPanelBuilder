@@ -41,6 +41,69 @@ export function Panel({ slug, initialName }: { slug: string; initialName?: strin
 const cleanId = (v: unknown, re: RegExp) => { const s = String(v ?? "").trim(); return re.test(s) ? s : ""; };
 const firstField = (tenant: R, keys: string[]) => keys.map((k) => tenant[k]).find((v) => String(v ?? "").trim()) ?? "";
 
+// ---- Service settings + registration fields (tenant.service_settings /
+// tenant.registration_fields, parsed objects from the API; raw JSON tolerated)
+type SvcSettings = {
+  dripFeedEnabled: boolean; multipleOrderEnabled: boolean; apiEnabled: boolean;
+  packagesEnabled: boolean; packageQuantities: number[]; defaultQuantity: number;
+  priceDisplay: string; showPopularBadge: boolean; popularServiceIds: string[];
+};
+function svcSettings(tenant: R): SvcSettings {
+  let raw: R = tenant?.service_settings ?? tenant?.serviceSettings ?? {};
+  if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch { raw = {}; } }
+  const bool = (keys: string[], dflt: boolean) => {
+    for (const k of keys) if (raw[k] !== undefined) return raw[k] === true || raw[k] === "true";
+    return dflt;
+  };
+  const list = (keys: string[]): unknown[] => {
+    for (const k of keys) {
+      if (Array.isArray(raw[k])) return raw[k];
+      if (typeof raw[k] === "string" && raw[k].trim()) return raw[k].split(/[,\n]/);
+    }
+    return [];
+  };
+  const quantities = list(["packageQuantities", "package_quantities", "packages", "quantities"])
+    .map((x) => Math.floor(Number(x))).filter((x) => x > 0);
+  const priceDisplay = String(raw.priceDisplay ?? raw.price_display ?? (raw.showPricePer1000 === false ? "per100" : "per1000"))
+    .toLowerCase().replace(/[\s_-]/g, "");
+  return {
+    dripFeedEnabled: bool(["dripFeedEnabled", "drip_feed_enabled", "dripEnabled", "showDripFeed"], true),
+    multipleOrderEnabled: bool(["multipleOrderEnabled", "multiple_order_enabled", "massOrderEnabled", "mass_order_enabled", "multipleOrder"], true),
+    apiEnabled: bool(["apiEnabled", "api_enabled", "showApiPage", "show_api_page", "apiPageEnabled"], true),
+    packagesEnabled: bool(["packagesEnabled", "packages_enabled", "showPackages"], true),
+    packageQuantities: quantities.length ? [...new Set(quantities)].slice(0, 20) : [100, 500, 1000, 5000, 10000],
+    defaultQuantity: Math.max(1, Math.floor(Number(raw.defaultQuantity ?? raw.default_quantity ?? raw.defaultQty) || 1000)),
+    priceDisplay: ["per100", "per10000"].includes(priceDisplay) ? priceDisplay : "per1000",
+    showPopularBadge: bool(["showPopularBadge", "show_popular_badge", "markPopular", "showPopular"], true),
+    popularServiceIds: list(["popularServiceIds", "popular_service_ids", "popularServices"]).map(String),
+  };
+}
+const isPopular = (svc: R, cfg: SvcSettings) =>
+  cfg.showPopularBadge && (cfg.popularServiceIds.includes(String(svc.id)) || svc.popular === true || svc.is_popular === true);
+// Price display honours the tenant setting: per 1000 (default), per 100 or per 10000.
+function priceParts(svc: R, cfg: SvcSettings): { amount: number; suffix: string } {
+  const rate = Number(svc.rate_per_1000) || 0;
+  if (svc.kind === "custom") return { amount: rate, suffix: " flat" };
+  if (cfg.priceDisplay === "per100") return { amount: rate / 10, suffix: " /100" };
+  if (cfg.priceDisplay === "per10000") return { amount: rate * 10, suffix: " /10000" };
+  return { amount: rate, suffix: " /1000" };
+}
+type RegField = { key: string; label: string; type: string; required: boolean; options: string[]; placeholder?: string; helpText?: string };
+function regFields(tenant: R): RegField[] {
+  let raw: unknown = tenant?.registration_fields ?? tenant?.registrationFields ?? [];
+  if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch { raw = []; } }
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((f) => f && typeof f === "object" && String(f.label ?? "").trim()).slice(0, 20)
+    .map((f: R, i: number) => ({
+      key: String(f.key ?? f.id ?? `field_${i + 1}`), label: String(f.label),
+      type: String(f.type ?? "text"), required: f.required === true,
+      options: Array.isArray(f.options) ? f.options.map(String) : [],
+      placeholder: f.placeholder ? String(f.placeholder) : undefined,
+      helpText: f.helpText || f.help_text ? String(f.helpText ?? f.help_text) : undefined,
+    }));
+}
+
+
 // Owner's own custom head/footer snippet for their panel only. Nodes are
 // appended to <head>/<body> and removed on unmount; <script> nodes are
 // re-created so pasted snippets actually run (innerHTML scripts do not).
@@ -105,12 +168,14 @@ function AuthForm({ slug, tenant, compact = false }: { slug: string; tenant: R; 
   const { err, node } = useMsg();
   const [mode, setMode] = useState<"login" | "signup">("signup");
   const [form, setForm] = useState({ name: "", email: "", password: "", ref: "", totpCode: "" });
+  const [customFields, setCustomFields] = useState<Record<string, string | boolean>>({});
+  const fields = regFields(tenant);
   const [busy, setBusy] = useState(false);
   return (
     <form className="card" id="join" onSubmit={async (e) => {
       e.preventDefault(); setBusy(true);
       try {
-        if (mode === "signup") await api("/api/auth/signup-customer", { slug, ...form });
+        if (mode === "signup") await api("/api/auth/signup-customer", { slug, ...form, customFields });
         else await api("/api/auth/login", { slug, email: form.email, password: form.password, totpCode: form.totpCode });
         location.reload();
       } catch (ex) { err(ex); setBusy(false); }
@@ -122,6 +187,51 @@ function AuthForm({ slug, tenant, compact = false }: { slug: string; tenant: R; 
       <Field label="Email"><input className="input" type="email" name="email" autoComplete="email" spellCheck={false} required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@example.com…" /></Field>
       <Field label="Password"><input className="input" type="password" name="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} required minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
       {mode === "login" && <Field label="Authenticator code (only if 2FA is on)"><input className="input" name="totpCode" inputMode="numeric" autoComplete="one-time-code" value={form.totpCode} onChange={(e) => setForm({ ...form, totpCode: e.target.value })} placeholder="123456…" /></Field>}
+      {mode === "signup" && fields.map((f) => {
+        const value = customFields[f.key];
+        const set = (v: string | boolean) => setCustomFields({ ...customFields, [f.key]: v });
+        const label = `${f.label}${f.required ? " *" : ""}`;
+        if (f.type === "checkbox") return (
+          <label key={f.key} className="row" style={{ marginBottom: 14, alignItems: "flex-start" }}>
+            <input type="checkbox" name={`custom_${f.key}`} required={f.required} checked={value === true}
+              onChange={(e) => set(e.target.checked)} style={{ marginTop: 3 }} />
+            <span>{label}{f.helpText && <span className="small muted" style={{ display: "block" }}>{f.helpText}</span>}</span>
+          </label>);
+        if (f.type === "select") return (
+          <Field key={f.key} label={label}>
+            <select className="input" name={`custom_${f.key}`} required={f.required} value={String(value ?? "")}
+              onChange={(e) => set(e.target.value)}>
+              <option value="">Select…</option>
+              {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+            </select>
+            {f.helpText && <span className="small muted">{f.helpText}</span>}
+          </Field>);
+        if (f.type === "radio") return (
+          <Field key={f.key} label={label}>
+            <div style={{ display: "grid", gap: 6 }}>
+              {f.options.map((o) => (
+                <label key={o} className="row">
+                  <input type="radio" name={`custom_${f.key}`} required={f.required} checked={value === o}
+                    onChange={() => set(o)} /> {o}
+                </label>))}
+            </div>
+            {f.helpText && <span className="small muted">{f.helpText}</span>}
+          </Field>);
+        if (f.type === "textarea") return (
+          <Field key={f.key} label={label}>
+            <textarea className="input" name={`custom_${f.key}`} required={f.required} rows={3}
+              value={String(value ?? "")} placeholder={f.placeholder} onChange={(e) => set(e.target.value)} />
+            {f.helpText && <span className="small muted">{f.helpText}</span>}
+          </Field>);
+        return (
+          <Field key={f.key} label={label}>
+            <input className="input" name={`custom_${f.key}`} required={f.required}
+              type={["number", "tel", "email", "url", "date"].includes(f.type) ? f.type : "text"}
+              inputMode={f.type === "number" ? "numeric" : f.type === "tel" ? "tel" : undefined}
+              value={String(value ?? "")} placeholder={f.placeholder} onChange={(e) => set(e.target.value)} />
+            {f.helpText && <span className="small muted">{f.helpText}</span>}
+          </Field>);
+      })}
       {mode === "signup" && !compact && <Field label="Referral / coupon friend code (optional)"><input className="input" name="ref" spellCheck={false} value={form.ref} onChange={(e) => setForm({ ...form, ref: e.target.value })} /></Field>}
       <BusyBtn busy={busy} busyLabel={mode === "signup" ? "Creating account…" : "Logging in…"} className="btn btn-primary btn-lg">
         {mode === "signup" ? <>Create my account <ArrowRight size={17} aria-hidden /></> : "Log in"}
@@ -135,26 +245,30 @@ function AuthForm({ slug, tenant, compact = false }: { slug: string; tenant: R; 
   );
 }
 
-function ServiceCards({ services, limit = 9 }: { services: R[]; limit?: number }) {
+function ServiceCards({ services, limit = 9, cfg }: { services: R[]; limit?: number; cfg?: SvcSettings }) {
+  const settings = cfg ?? svcSettings({});
+  const ordered = [...services].sort((a, b) => Number(isPopular(b, settings)) - Number(isPopular(a, settings)));
   if (!services.length) return <Empty title="Services coming soon." body="The owner is setting up the catalogue. Register free and check back shortly." />;
   return (
     <div className="grid grid-3">
-      {services.slice(0, limit).map((s) => (
+      {ordered.slice(0, limit).map((s) => { const price = priceParts(s, settings); return (
         <article key={s.id} className="card svc-card">
           <span className="row" style={{ gap: 10 }}><SocialBadge name={`${s.category || ""} ${s.name}`} iconUrl={s.icon_url} />
-            <span className="chip chip-accent">{s.category || "Service"}</span></span>
+            <span className="chip chip-accent">{s.category || "Service"}</span>
+            {isPopular(s, settings) && <span className="chip chip-ok"><Star size={13} aria-hidden /> Popular</span>}</span>
           <strong>{s.name}</strong>
           <span className="muted small">{s.description || "Fast start, tracked delivery, refund if it does not complete."}</span>
-          <span className="svc-price">{money(s.rate_per_1000)}<span className="muted small" style={{ fontWeight: 600 }}>{s.kind === "custom" ? " flat" : " / 1000"}</span></span>
+          <span className="svc-price">{money(price.amount)}<span className="muted small" style={{ fontWeight: 600 }}>{price.suffix}</span></span>
           <span className="small muted tnum">Min {s.min_qty} · Max {s.max_qty}{s.avg_time ? ` · starts ${s.avg_time}` : ""}</span>
           <a className="btn btn-primary btn-sm" href="#join">Order now</a>
         </article>
-      ))}
+      ); })}
     </div>
   );
 }
 
-function PriceTable({ services }: { services: R[] }) {
+function PriceTable({ services, cfg }: { services: R[]; cfg?: SvcSettings }) {
+  const settings = cfg ?? svcSettings({});
   const [search, setSearch] = useState(""); const [page, setPage] = useState(0);
   const filtered = services.filter((s) => `${s.name} ${s.category}`.toLowerCase().includes(search.toLowerCase()));
   return (
@@ -165,11 +279,11 @@ function PriceTable({ services }: { services: R[] }) {
       </div>
       {filtered.length === 0 ? <Empty title="No services match." body="Try another search." /> : (
         <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Service</th><th>Price</th><th>Min–Max</th><th>Start</th><th></th></tr></thead>
-          <tbody>{filtered.slice(page * 10, page * 10 + 10).map((s) => <tr key={s.id}>
-            <td><span className="row" style={{ gap: 10, flexWrap: "nowrap" }}><SocialBadge name={`${s.category || ""} ${s.name}`} iconUrl={s.icon_url} size={38} /><span><strong>{s.name}</strong><div className="small muted">{s.category}</div></span></span></td>
-            <td className="tnum"><strong>{money(s.rate_per_1000)}</strong>{s.kind === "custom" ? " flat" : " /1000"}</td>
+          <tbody>{filtered.slice(page * 10, page * 10 + 10).map((s) => { const price = priceParts(s, settings); return <tr key={s.id}>
+            <td><span className="row" style={{ gap: 10, flexWrap: "nowrap" }}><SocialBadge name={`${s.category || ""} ${s.name}`} iconUrl={s.icon_url} size={38} /><span><strong>{s.name}</strong>{isPopular(s, settings) && <span className="chip chip-ok" style={{ marginInlineStart: 8 }}><Star size={13} aria-hidden /> Popular</span>}<div className="small muted">{s.category}</div></span></span></td>
+            <td className="tnum"><strong>{money(price.amount)}</strong>{price.suffix}</td>
             <td className="tnum">{s.min_qty}–{s.max_qty}</td><td>{s.avg_time || "—"}</td>
-            <td><a className="btn btn-sm btn-primary" href="#join">Order</a></td></tr>)}</tbody></table></div>)}
+            <td><a className="btn btn-sm btn-primary" href="#join">Order</a></td></tr>; })}</tbody></table></div>)}
       <Pager page={page} setPage={setPage} total={filtered.length} />
     </div>
   );
@@ -179,6 +293,9 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
   slug: string; tenant: R; services: R[]; stats: R; categories: R[]; paymentMethods: R[]; popup: R | null; pages: R[];
 }) {
   const theme = themeBySlug(tenant.theme);
+  const cfg = svcSettings(tenant);
+  const blogPosts = pages.filter((pg) => pg.kind === "blog");
+  const footerPages = pages.filter((pg) => pg.show_in_footer !== false);
   const layout = tenant.landing_layout || theme.landing;
   const title = tenant.hero_title || `Grow your accounts with ${tenant.name}`;
   const subtitle = tenant.hero_subtitle || "Followers, likes and views at honest prices. Register, add funds with Easypaisa, JazzCash or bank transfer, and order in minutes.";
@@ -233,7 +350,7 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
       </div>
       <div className="row small muted" style={{ marginTop: 16, gap: 16, justifyContent: centered ? "center" : undefined }}>
         <span className="tick"><Check size={15} aria-hidden /> Easypaisa &amp; JazzCash</span>
-        <span className="tick"><Check size={15} aria-hidden /> Drip-feed available</span>
+        {cfg.dripFeedEnabled && <span className="tick"><Check size={15} aria-hidden /> Drip-feed available</span>}
         <span className="tick"><Check size={15} aria-hidden /> Support tickets</span>
       </div>
       {categories.length > 0 && <div className="logo-strip" style={{ marginTop: 20, justifyContent: centered ? "center" : undefined }}>
@@ -247,7 +364,7 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
     <header className="header"><div className="wrap-wide header-in">
       <Logo name={tenant.logo_text || tenant.name} href={`/panel/${slug}`} mark={tenant.name} logoUrl={tenant.logo_url} />
       <nav className="nav-links" aria-label="Panel">
-        <a href="#services">Services</a><a href="#why">Why us</a><a href="#faq">FAQ</a>
+        <a href="#services">Services</a><a href="#why">Why us</a>{blogPosts.length > 0 && <a href="#blog">Blog</a>}<a href="#faq">FAQ</a>
         {tenant.whatsapp && <a href={`https://wa.me/${String(tenant.whatsapp).replace(/[^0-9]/g, "")}`} target="_blank" rel="noreferrer">WhatsApp</a>}
       </nav>
       <div style={{ marginInlineStart: "auto" }} className="row">
@@ -266,13 +383,13 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
           <div style={{ maxWidth: 460, margin: "34px auto 0", textAlign: "start" }}><AuthForm slug={slug} tenant={tenant} /></div>
         </div></section>
         <section className="section" style={{ paddingTop: 6 }}><div className="wrap-wide">{statRow}
-          <h2 style={{ margin: "36px 0 18px" }}>Popular services</h2><ServiceCards services={services} /></div></section>
+          <h2 style={{ margin: "36px 0 18px" }}>Popular services</h2><ServiceCards services={services} cfg={cfg} /></div></section>
       </>}
       {layout === "shop" && <>
         <section className="land-hero" style={{ paddingBottom: 26 }}><div className="wrap-wide">{heroCopy()}</div></section>
         <section className="section" style={{ paddingTop: 0 }}><div className="wrap-wide">
           <div className="spread" style={{ marginBottom: 18 }}><h2>Shop services</h2><span className="chip">{services.length} live</span></div>
-          <ServiceCards services={services} limit={12} />
+          <ServiceCards services={services} limit={12} cfg={cfg} />
           <div className="grid grid-2" style={{ marginTop: 26, alignItems: "start" }}>
             <div>{statRow}<div style={{ height: 16 }} />{why}</div>
             <AuthForm slug={slug} tenant={tenant} />
@@ -294,18 +411,18 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
           <AuthForm slug={slug} tenant={tenant} />
         </div></section>
         <section className="section"><div className="wrap-wide">{statRow}
-          <h2 style={{ margin: "36px 0 18px" }}>Best sellers</h2><ServiceCards services={services} limit={6} /></div></section>
+          <h2 style={{ margin: "36px 0 18px" }}>Best sellers</h2><ServiceCards services={services} limit={6} cfg={cfg} /></div></section>
       </>}
       {layout === "minimal" && <>
         <section className="land-hero"><div className="wrap" style={{ maxWidth: 860 }}>
           {heroCopy()}
-          <div style={{ marginTop: 30 }}><PriceTable services={services} /></div>
+          <div style={{ marginTop: 30 }}><PriceTable services={services} cfg={cfg} /></div>
           <div style={{ maxWidth: 480, marginTop: 26 }}><AuthForm slug={slug} tenant={tenant} /></div>
         </div></section>
       </>}
       {layout === "split" && <>
         <section className="land-hero"><div className="wrap-wide grid grid-2" style={{ alignItems: "start", gap: 30 }}>
-          <div>{heroCopy()}<div style={{ height: 22 }} /><PriceTable services={services} /></div>
+          <div>{heroCopy()}<div style={{ height: 22 }} /><PriceTable services={services} cfg={cfg} /></div>
           <div style={{ display: "grid", gap: 16 }}><AuthForm slug={slug} tenant={tenant} />{statRow}</div>
         </div></section>
       </>}
@@ -315,12 +432,12 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
           <AuthForm slug={slug} tenant={tenant} />
         </div></section>
         <section className="section" style={{ paddingTop: 6 }}><div className="wrap-wide">
-          <h2 style={{ marginBottom: 18 }}>Popular services</h2><ServiceCards services={services} limit={6} />
+          <h2 style={{ marginBottom: 18 }}>Popular services</h2><ServiceCards services={services} limit={6} cfg={cfg} />
         </div></section>
       </>}
 
       {layout !== "minimal" && layout !== "split" && (
-        <section className="section" style={{ paddingTop: 6 }}><div className="wrap-wide"><PriceTable services={services} /></div></section>
+        <section className="section" style={{ paddingTop: 6 }}><div className="wrap-wide"><PriceTable services={services} cfg={cfg} /></div></section>
       )}
       <section className="section" id="why" style={{ paddingTop: 6 }}><div className="wrap-wide">
         <h2 style={{ marginBottom: 18 }}>Why order from {tenant.name}?</h2>{why}
@@ -348,6 +465,22 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
           </div>
         </div></section>
       )}
+      {blogPosts.length > 0 && (
+        <section className="section" id="blog" style={{ paddingTop: 6 }}><div className="wrap-wide">
+          <h2 style={{ marginBottom: 18 }}>Blog</h2>
+          <div className="grid grid-3">
+            {blogPosts.slice(0, 9).map((pg) => (
+              <article key={pg.id} className="card" style={{ display: "grid", gap: 10, alignContent: "start" }}>
+                {pg.cover_url && <img src={pg.cover_url} alt="" style={{ width: "100%", aspectRatio: "16/9", objectFit: "cover", borderRadius: 10 }} />}
+                <strong>{pg.title}</strong>
+                <span className="muted small">{pg.excerpt || pg.meta_description || String(pg.body ?? "").slice(0, 160)}</span>
+                {pg.created_at && <span className="small muted">{dateStr(pg.created_at)}</span>}
+                <Link className="btn btn-sm" href={`/panel/${slug}/page/${pg.slug}`}>Read more</Link>
+              </article>
+            ))}
+          </div>
+        </div></section>
+      )}
       <section className="section" id="faq" style={{ paddingTop: 6 }}><div className="wrap" style={{ maxWidth: 860 }}>
         <h2 style={{ marginBottom: 18 }}>Frequently asked questions</h2>
         <div style={{ display: "grid", gap: 12 }}>
@@ -362,9 +495,8 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
         {socials.map(([Icon, label, href]) => (
           <a key={label} className="btn btn-sm" href={href} target="_blank" rel="noreferrer" aria-label={label}><Icon size={16} aria-hidden /> {label}</a>
         ))}
-        {pages.map((pg) => <Link key={pg.id} className="btn btn-sm" href={`/panel/${slug}/page/${pg.slug}`}>{pg.title}</Link>)}
-        <Link className="btn btn-sm" href="/legal/terms">Terms</Link>
-        <Link className="btn btn-sm" href="/legal/refund">Refunds</Link>
+        {footerPages.map((pg) => <Link key={pg.id} className="btn btn-sm" href={`/panel/${slug}/page/${pg.slug}`}>{pg.title}</Link>)}
+        {!footerPages.some((pg) => pg.slug === "terms") && <Link className="btn btn-sm" href="/legal/terms">Terms</Link>}
         <Link className="btn btn-sm" href={`/panel/${slug}/admin`}>Panel admin</Link>
       </div>
     </div></footer>
@@ -393,25 +525,29 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
     await reload();
     return r;
   };
+  const cfg = svcSettings(tenant);
   const nav = [
     { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} aria-hidden />, group: "Panel" },
     { key: "order", label: "New order", icon: <ShoppingCart size={18} aria-hidden /> },
-    { key: "drip", label: "Drip-feed", icon: <Repeat size={18} aria-hidden /> },
+    ...(cfg.dripFeedEnabled ? [{ key: "drip", label: "Drip-feed", icon: <Repeat size={18} aria-hidden /> }] : []),
     { key: "orders", label: "Orders", icon: <ListOrdered size={18} aria-hidden /> },
     { key: "services", label: "Services", icon: <Layers size={18} aria-hidden /> },
     { key: "funds", label: "Add funds", icon: <Wallet size={18} aria-hidden />, group: "Money" },
     { key: "history", label: "History", icon: <History size={18} aria-hidden /> },
     { key: "affiliate", label: "Affiliate", icon: <Users size={18} aria-hidden />, group: "Grow" },
     { key: "child", label: "Child Panel", icon: <Store size={18} aria-hidden /> },
-    { key: "api", label: "API", icon: <Code2 size={18} aria-hidden />, group: "Account" },
+    ...(cfg.apiEnabled ? [{ key: "api", label: "API", icon: <Code2 size={18} aria-hidden />, group: "Account" }] : []),
+    ...((data.pages ?? []).some((pg: R) => pg.kind === "blog")
+      ? [{ key: "blog", label: "Blog", icon: <Layers size={18} aria-hidden /> }] : []),
     { key: "tickets", label: "Support", icon: <LifeBuoy size={18} aria-hidden /> },
     { key: "account", label: "Settings", icon: <UserRound size={18} aria-hidden /> },
   ];
   const unread = (data.notifications ?? []).filter((n: R) => !n.is_read).length;
+  const activeTab = nav.some((n) => n.key === tab) ? tab : "dashboard";
   return (
     <Shell title={tenant.name} subtitle={`Welcome, ${user.name} · ${tenant.address}`} tenant={tenant}
       balance={`${money(data.balance)}${converted ? ` ${converted}` : ""}`}
-      nav={nav} tab={tab} setTab={setTab}
+      nav={nav} tab={activeTab} setTab={setTab}
       headerRight={<button className="btn btn-sm" onClick={async () => { setTab("dashboard"); await run({ action: "c.notif-read" }); }}>
         <Bell size={16} aria-hidden /> {unread > 0 ? `${unread} new` : "Alerts"}</button>}>
       <Integrations tenant={tenant} />
@@ -419,23 +555,53 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
       <PopupModal popup={data.popup} slug={slug} storageKey={`pf-popup-${slug}-${data.popup?.title ?? ""}`} />
       {tenant.announcement && <div className="toast">{tenant.announcement}</div>}
       {node}
-      {tab === "dashboard" && <Dashboard data={data} converted={converted} go={setTab} run={run} err={err} ok={ok} />}
-      {tab === "order" && <NewOrder data={data} run={run} err={err} go={setTab} />}
-      {tab === "drip" && <DripFeed data={data} run={run} err={err} ok={ok} />}
-      {tab === "api" && <ApiTab data={data} run={run} err={err} ok={ok} slug={slug} />}
-      {tab === "orders" && <Orders data={data} run={run} err={err} ok={ok} />}
-      {tab === "services" && <Services data={data} go={setTab} run={run} err={err} />}
-      {tab === "affiliate" && <Affiliate data={data} slug={slug} />}
-      {tab === "child" && <ChildPanelTab data={data} run={run} err={err} ok={ok} />}
-      {tab === "funds" && <Funds data={data} run={run} err={err} />}
-      {tab === "history" && <HistoryView data={data} />}
-      {tab === "tickets" && <Tickets data={data} run={run} err={err} />}
-      {tab === "account" && <Account data={data} run={run} err={err} ok={ok} slug={slug} />}
+      {activeTab === "dashboard" && <Dashboard data={data} converted={converted} go={setTab} run={run} err={err} ok={ok} />}
+      {activeTab === "order" && <NewOrder data={data} run={run} err={err} go={setTab} />}
+      {activeTab === "drip" && <DripFeed data={data} run={run} err={err} ok={ok} />}
+      {activeTab === "api" && <ApiTab data={data} run={run} err={err} ok={ok} slug={slug} />}
+      {activeTab === "orders" && <Orders data={data} run={run} err={err} ok={ok} />}
+      {activeTab === "services" && <Services data={data} go={setTab} run={run} err={err} />}
+      {activeTab === "affiliate" && <Affiliate data={data} slug={slug} />}
+      {activeTab === "child" && <ChildPanelTab data={data} run={run} err={err} ok={ok} />}
+      {activeTab === "funds" && <Funds data={data} run={run} err={err} />}
+      {activeTab === "history" && <HistoryView data={data} />}
+      {activeTab === "tickets" && <Tickets data={data} run={run} err={err} />}
+      {activeTab === "blog" && <BlogList data={data} slug={slug} />}
+      {activeTab === "account" && <Account data={data} run={run} err={err} ok={ok} slug={slug} />}
+      {(data.pages ?? []).some((pg: R) => pg.show_in_footer !== false) && (
+        <footer className="row" style={{ marginTop: 22 }}>
+          {(data.pages ?? []).filter((pg: R) => pg.show_in_footer !== false).map((pg: R) => (
+            <Link key={pg.id} className="btn btn-sm" href={`/panel/${slug}/page/${pg.slug}`}>{pg.title}</Link>
+          ))}
+        </footer>
+      )}
     </Shell>
   );
 }
 
+function BlogList({ data, slug }: { data: R; slug: string }) {
+  const posts: R[] = (data.pages ?? []).filter((pg: R) => pg.kind === "blog");
+  const [page, setPage] = useState(0);
+  if (!posts.length) return <div className="card"><Empty title="No blog posts yet." /></div>;
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <h2 style={{ fontSize: "1.35rem" }}>Blog</h2>
+    <div className="grid grid-3">
+      {posts.slice(page * 10, page * 10 + 10).map((pg) => (
+        <article key={pg.id} className="card" style={{ display: "grid", gap: 10, alignContent: "start" }}>
+          {pg.cover_url && <img src={pg.cover_url} alt="" style={{ width: "100%", aspectRatio: "16/9", objectFit: "cover", borderRadius: 10 }} />}
+          <strong>{pg.title}</strong>
+          <span className="muted small">{pg.excerpt || pg.meta_description || String(pg.body ?? "").slice(0, 160)}</span>
+          {pg.created_at && <span className="small muted">{dateStr(pg.created_at)}</span>}
+          <Link className="btn btn-sm" href={`/panel/${slug}/page/${pg.slug}`}>Read more</Link>
+        </article>
+      ))}
+    </div>
+    <Pager page={page} setPage={setPage} total={posts.length} />
+  </div>);
+}
+
 function Dashboard({ data, converted, go, run, err, ok }: { data: R; converted: string; go: (t: string) => void; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void; ok: (t: string) => void }) {
+  const cfg = svcSettings(data.tenant);
   const orders: R[] = data.orders ?? [];
   const byStatus = (st: string) => orders.filter((o) => o.status === st).length;
   return (<div style={{ display: "grid", gap: 16 }}>
@@ -458,7 +624,7 @@ function Dashboard({ data, converted, go, run, err, ok }: { data: R; converted: 
     ))}
     <div className="row">
       <button className="btn btn-primary" onClick={() => go("order")}>Place a new order</button>
-      <button className="btn" onClick={() => go("drip")}>Drip-feed order</button>
+      {cfg.dripFeedEnabled && <button className="btn" onClick={() => go("drip")}>Drip-feed order</button>}
       <button className="btn" onClick={() => go("funds")}>Add funds</button>
       <button className="btn" onClick={() => go("tickets")}>Open a ticket</button>
       <button className="btn" onClick={() => go("affiliate")}>Affiliate earnings</button>
@@ -468,7 +634,7 @@ function Dashboard({ data, converted, go, run, err, ok }: { data: R; converted: 
       <div className="card"><h2 style={{ fontSize: "1.25rem", marginBottom: 10 }}>Favourite services</h2>
         <div className="row">{(data.services ?? []).filter((s: R) => data.favorites.includes(s.id)).map((s: R) => (
           <button key={s.id} className="btn btn-sm" onClick={() => go("order")}>
-            <Heart size={14} aria-hidden /> {s.name} · {money(s.rate_per_1000)}/1000
+            <Heart size={14} aria-hidden /> {s.name} · {money(priceParts(s, cfg).amount)}{priceParts(s, cfg).suffix}
           </button>
         ))}</div>
       </div>
@@ -491,20 +657,24 @@ function Dashboard({ data, converted, go, run, err, ok }: { data: R; converted: 
 }
 
 function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void; go: (t: string) => void }) {
+  const cfg = svcSettings(data.tenant);
   const services: R[] = useMemo(() => data.services ?? [], [data.services]);
   const [search, setSearch] = useState("");
   const [serviceId, setServiceId] = useState("");
-  const [link, setLink] = useState(""); const [qty, setQty] = useState("1000"); const [note, setNote] = useState("");
+  const [link, setLink] = useState(""); const [qty, setQty] = useState(String(cfg.defaultQuantity)); const [note, setNote] = useState("");
   const [mass, setMass] = useState(""); const [massResults, setMassResults] = useState<R[]>([]);
   const [busy, setBusy] = useState(false);
   const [idem, setIdem] = useState(() => newIdem());
   const filtered = useMemo(() => services.filter((s) => `${s.name} ${s.category}`.toLowerCase().includes(search.toLowerCase())), [services, search]);
   const svc = services.find((s) => s.id === serviceId) ?? filtered[0];
   const rawTotal = svc ? (svc.kind === "custom" ? Number(svc.rate_per_1000) : Number(svc.rate_per_1000) * (Number(qty) || 0) / 1000) : 0;
+  const svcPackages = String(svc?.packages ?? "").match(/\d[\d,]*/g)?.map((x) => Number(x.replace(/,/g, ""))).filter((x) => x > 0) ?? [];
+  const packageQuantities = cfg.packagesEnabled
+    ? [...new Set([...svcPackages, ...cfg.packageQuantities])].sort((a, b) => a - b).slice(0, 20) : [];
   const discountPct = Number(data.user?.discount_pct ?? 0);
   const total = rawTotal * (1 - Math.min(90, Math.max(0, discountPct)) / 100);
   if (services.length === 0) return <div className="card"><Empty title="No services on this panel yet." body="The owner needs to import provider services or add custom services in admin." /></div>;
-  return (<div className="grid grid-2" style={{ alignItems: "start" }}>
+  return (<div className={cfg.multipleOrderEnabled ? "grid grid-2" : ""} style={{ alignItems: "start", maxWidth: cfg.multipleOrderEnabled ? undefined : 720 }}>
     <form className="card" onSubmit={async (e) => {
       e.preventDefault(); if (!svc) return; setBusy(true);
       try {
@@ -518,11 +688,12 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
       <Field label="Search services"><input className="input" name="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Followers, views…" /></Field>
       <Field label="Service">
         <select className="input" name="service" value={svc?.id ?? ""} onChange={(e) => setServiceId(e.target.value)}>
-          {filtered.map((s) => <option key={s.id} value={s.id}>{s.category} — {s.name} ({money(s.rate_per_1000)}/{s.kind === "custom" ? "flat" : "1000"})</option>)}
+          {filtered.map((s) => { const price = priceParts(s, cfg); return <option key={s.id} value={s.id}>{isPopular(s, cfg) ? "Popular · " : ""}{s.category} — {s.name} ({money(price.amount)}{price.suffix})</option>; })}
         </select>
       </Field>
       {svc && <div className="toast" style={{ marginBottom: 14 }}>
-        <strong>{svc.name}</strong>
+        <strong>{svc.name}</strong>{isPopular(svc, cfg) && <span className="chip chip-ok" style={{ marginInlineStart: 8 }}><Star size={13} aria-hidden /> Popular</span>}
+        <span className="small muted" style={{ marginInlineStart: 8 }}>{money(priceParts(svc, cfg).amount)}{priceParts(svc, cfg).suffix}</span>
         <div className="small muted">{svc.description || "No description."}{svc.packages ? ` Packages: ${svc.packages}` : ""}</div>
         <div className="small tnum" style={{ marginTop: 6 }}>Min {svc.min_qty} · Max {svc.max_qty}{svc.avg_time ? ` · Average start ${svc.avg_time}` : ""} · Service ID <code>{svc.id}</code>
           {svc.refill_enabled ? " · refill" : ""}{svc.cancel_enabled ? " · cancel" : ""}{svc.drip_enabled ? " · drip-feed" : " · no drip-feed"}</div>
@@ -535,6 +706,14 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
       <Field label={svc?.kind === "custom" ? "Your details (brand, style, requirements)" : "Link / username"}>
         <input className="input" name="link" required value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://instagram.com/yourpage…" /></Field>
       {svc?.kind !== "custom" && <Field label="Quantity"><input className="input" name="quantity" inputMode="numeric" required value={qty} onChange={(e) => setQty(e.target.value.replace(/[^0-9]/g, ""))} /></Field>}
+      {svc?.kind !== "custom" && packageQuantities.length > 0 && (
+        <div className="row" style={{ marginBottom: 14 }} aria-label="Package quantities">
+          {packageQuantities.map((q) => (
+            <button key={q} type="button" className={`btn btn-sm${Number(qty) === q ? " btn-primary" : ""}`}
+              aria-pressed={Number(qty) === q} onClick={() => setQty(String(q))}>{q.toLocaleString()}</button>
+          ))}
+        </div>
+      )}
       <Field label="Note for admin (optional)"><input className="input" name="note" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       <div className="spread" style={{ marginBottom: 14 }}>
         <span className="muted">Total (server confirms){discountPct > 0 ? ` · your ${discountPct}% discount applied` : ""}</span>
@@ -543,7 +722,7 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
       <p className="small muted">Balance: {money(data.balance)}. {total > Number(data.balance) && <button type="button" className="btn btn-sm" onClick={() => go("funds")}>Add funds first</button>}</p>
       <button className="btn btn-primary" style={{ width: "100%" }} disabled={busy}>{busy ? "Placing order…" : "Place order"}</button>
     </form>
-    <form className="card" onSubmit={async (e) => {
+    {cfg.multipleOrderEnabled && <form className="card" onSubmit={async (e) => {
       e.preventDefault(); setBusy(true);
       try {
         const r = await run({ action: "c.mass-order", lines: mass, idempotencyKey: idem });
@@ -557,7 +736,7 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
       {massResults.length > 0 && <div style={{ marginTop: 14, display: "grid", gap: 6 }}>
         {massResults.map((r) => <div key={r.line} className="small">Line {r.line}: {r.ok ? <span className="chip chip-ok">placed · {money(r.charge)} · {r.status}</span> : <span className="chip chip-bad">{r.error}</span>}</div>)}
       </div>}
-    </form>
+    </form>}
   </div>);
 }
 
@@ -612,6 +791,7 @@ function Orders({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => Pr
 }
 
 function Services({ data, go, run, err }: { data: R; go: (t: string) => void; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void }) {
+  const cfg = svcSettings(data.tenant);
   const [search, setSearch] = useState(""); const [favOnly, setFavOnly] = useState(false); const [page, setPage] = useState(0);
   const favorites: string[] = data.favorites ?? [];
   const services: R[] = (data.services ?? []).filter((s: R) =>
@@ -638,10 +818,10 @@ function Services({ data, go, run, err }: { data: R; go: (t: string) => void; ru
               catch (e) { err(e); }
             }}><Heart size={15} aria-hidden fill={favorites.includes(s.id) ? "currentColor" : "none"} /></button></td>
           <td><code>{s.id}</code></td>
-          <td><strong>{s.name}</strong><div className="small muted">{s.category}{s.avg_time ? ` · ${s.avg_time}` : ""}
+          <td><strong>{s.name}</strong>{isPopular(s, cfg) && <span className="chip chip-ok" style={{ marginInlineStart: 8 }}><Star size={13} aria-hidden /> Popular</span>}<div className="small muted">{s.category}{s.avg_time ? ` · ${s.avg_time}` : ""}
             {s.refill_enabled ? " · refill" : ""}{s.cancel_enabled ? " · cancel" : ""}{s.drip_enabled ? " · drip" : ""}</div>
             {s.description && <div className="small muted">{s.description}</div>}</td>
-          <td className="tnum">{money(s.rate_per_1000)}{s.kind === "custom" ? " flat" : " /1000"}</td>
+          <td className="tnum">{money(priceParts(s, cfg).amount)}{priceParts(s, cfg).suffix}</td>
           <td className="tnum">{s.min_qty}–{s.max_qty}</td>
           <td><button className="btn btn-sm btn-primary" onClick={() => go("order")}>Order</button></td></tr>)}</tbody></table></div>)}
     <Pager page={page} setPage={setPage} total={services.length} />
@@ -819,7 +999,7 @@ function Account({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string
       <p className="small muted" style={{ marginTop: 14 }}>Referral code <code>{data.user.referral_code}</code> — share it; friends enter it when registering on this panel. Referrals so far: {data.referrals}.</p>
     </form>
     <div style={{ display: "grid", gap: 16 }}>
-      <div className="card">
+      {svcSettings(data.tenant).apiEnabled && <div className="card">
         <h3 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Reseller API key</h3>
         <p className="muted small">Endpoint: <code>POST https://{data.tenant.address}/api/v2</code> with <code>key</code> + <code>action</code> (services, balance, add, status, refill, cancel; add <code>runs</code> + <code>interval</code> for drip-feed). Full docs are in the API tab. Generating a new key disables the old one.</p>
         {apiKey && <div className="toast toast-ok"><code style={{ overflowWrap: "anywhere" }}>{apiKey}</code>
@@ -828,7 +1008,7 @@ function Account({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string
           if (!(await askConfirm("Generate a new API key? The old key stops working immediately."))) return;
           try { const r = await run({ action: "c.api-key" }); setApiKey(r.apiKey); ok(r.message); } catch (ex) { err(ex); }
         }}>Generate API key</button>
-      </div>
+      </div>}
       <form className="card" onSubmit={async (e) => {
         e.preventDefault();
         try { await run({ action: "c.change-password", ...pw }, "Password changed."); setPw({ current: "", next: "" }); } catch (ex) { err(ex); }
@@ -907,7 +1087,7 @@ function DripFeed({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => 
       <p className="muted small">Split one order into runs over time for natural growth. The first run starts now; each later run is charged only when it starts. Pause or cancel any time — unstarted runs are never charged. For a subscription, use a long interval (1440 = daily, 10080 = weekly).</p>
       {services.length === 0 ? <Empty title="No standard services yet." /> : <>
         <Field label="Service"><select className="input" name="service" value={svc?.id ?? ""} onChange={(e) => setForm({ ...form, serviceId: e.target.value })}>
-          {services.map((s) => <option key={s.id} value={s.id}>{s.category} — {s.name} ({money(s.rate_per_1000)}/1000)</option>)}
+          {services.map((s) => { const price = priceParts(s, svcSettings(data.tenant)); return <option key={s.id} value={s.id}>{s.category} — {s.name} ({money(price.amount)}{price.suffix})</option>; })}
         </select></Field>
         <Field label="Link / username"><input className="input" name="link" required value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} placeholder="https://instagram.com/yourpage…" /></Field>
         <div className="grid grid-3">

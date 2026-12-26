@@ -182,3 +182,15 @@ ALTER TABLE tenants ADD COLUMN IF NOT EXISTS livechat_provider text NOT NULL DEF
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS livechat_id text NOT NULL DEFAULT '';
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS custom_head_code text NOT NULL DEFAULT '';
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS custom_footer_code text NOT NULL DEFAULT '';
+
+-- v5 service settings / registration fields / pages+blog additions (idempotent, additive)
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS service_settings_json text NOT NULL DEFAULT '{}';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS registration_fields_json text NOT NULL DEFAULT '[]';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_fields_json text NOT NULL DEFAULT '{}';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'page';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS meta_title text NOT NULL DEFAULT '';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS meta_description text NOT NULL DEFAULT '';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS excerpt text NOT NULL DEFAULT '';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS cover_url text NOT NULL DEFAULT '';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS show_in_footer boolean NOT NULL DEFAULT true;
+CREATE INDEX IF NOT EXISTS idx_tenant_pages_kind ON tenant_pages(tenant_id, kind, status, sort);

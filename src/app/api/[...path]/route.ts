@@ -8,6 +8,7 @@ import {
   isPopupActive, createDripOrder, processDueDrips, platformSetting, baseDomain,
   activePopup, gatewayConfig, publicPaymentMethod, createChildPanel, platformWalletState,
   submitOrderToProvider, logOrderEvent, commissionPctFor,
+  normalizeServiceSettings, normalizeRegistrationFields, ensureSystemPages, SYSTEM_PAGES,
 } from "@/lib/core";
 import { id, token, sha256, hashPassword, verifyPassword, newTotpSecret, verifyTotp, decryptSecret } from "@/lib/crypto";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -94,7 +95,8 @@ const MANAGER_PERMISSIONS = ["orders", "services", "providers", "users", "paymen
   "popups", "announcements", "appearance", "integrations", "tickets", "statistics", "settings", "child_panels", "pages"];
 function permissionForAction(action: string): string {
   if (action.startsWith("a.order") || action.startsWith("a.drip")) return "orders";
-  if (action.startsWith("a.service") || action.startsWith("a.category") || action === "a.bulk-markup") return "services";
+  if (action === "a.service-settings" || action.startsWith("a.service") || action.startsWith("a.category") || action === "a.bulk-markup") return "services";
+  if (action === "a.registration-fields") return "settings";
   if (action.startsWith("a.provider")) return "providers";
   if (action.startsWith("a.customer")) return "users";
   if (action.startsWith("a.payment")) return "payments";
@@ -232,7 +234,11 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         query("SELECT * FROM categories WHERE tenant_id=$1 ORDER BY sort,name", [tenant.id]),
         ensurePaymentMethods(tenant),
       ]);
-      const pages = await query("SELECT id,slug,title,body,sort FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]);
+      let pages = await query("SELECT id,slug,title,body,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer,created_at,updated_at FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]);
+      if (SYSTEM_PAGES.some((pg) => !pages.some((row) => s(row.slug) === pg.slug))) {
+        await ensureSystemPages(tenant);
+        pages = await query("SELECT id,slug,title,body,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer,created_at,updated_at FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]);
+      }
       return json({ tenant: publicTenant(tenant), services: strip(services), stats, categories: strip(categories),
         paymentMethods: methods.filter((m) => m.status === "active").map(publicPaymentMethod),
         pages: strip(pages), popup: await activePopup(tenant, "guest") });
@@ -257,7 +263,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         one(`SELECT count(*)::int AS referrals,
           (SELECT coalesce(sum(amount),0) FROM ledger WHERE user_id=$1 AND type='referral_bonus') AS earnings
           FROM users WHERE referred_by=$1`, [user.id]),
-        query("SELECT id,slug,title,body,sort FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]),
+        query("SELECT id,slug,title,body,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer,created_at,updated_at FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]),
       ]);
       const msgs = tickets.length ? await query("SELECT * FROM ticket_messages WHERE ticket_id = ANY($1) ORDER BY created_at", [tickets.map((t) => t.id)]) : [];
       const guestOrders = await query("SELECT * FROM guest_orders WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 20", [tenant.id, user.id]);
@@ -274,11 +280,12 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
     }
     if (path.startsWith("admin/")) {
       const { user: adminUser, tenant } = await requireTenantAdmin(req, path.slice(6));
+      await ensureSystemPages(tenant);
       if (adminUser.role === "owner" && s(tenant.owner_user_id) !== s(adminUser.id)) {
         await audit(s(adminUser.id), s(tenant.id), "owner.admin_access", s(tenant.slug));
       }
       const [customers, providers, services, categories, orders, payments, coupons, tickets, stats, daily, methods, dripOrders] = await Promise.all([
-        query(`SELECT u.id,u.email,u.name,u.status,u.created_at,u.referral_code,u.discount_pct,u.totp_enabled,w.balance,
+        query(`SELECT u.id,u.email,u.name,u.status,u.created_at,u.referral_code,u.discount_pct,u.totp_enabled,u.custom_fields_json,w.balance,
           (SELECT count(*)::int FROM orders o WHERE o.user_id=u.id) AS orders_count,
           (SELECT coalesce(sum(charge),0) FROM orders o WHERE o.user_id=u.id AND o.status<>'canceled') AS spent
           FROM users u LEFT JOIN wallets w ON w.user_id=u.id WHERE u.tenant_id=$1 ORDER BY u.created_at DESC LIMIT 500`, [tenant.id]),
@@ -410,7 +417,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
       if (s(body.proof).trim().length < 4) throw new HttpError(400, "Paste your transaction ID / proof.");
       const charge = svc.kind === "custom" ? Number(svc.rate_per_1000) : Number(svc.rate_per_1000) * qty / 1000;
       const tempPassword = "Guest-" + token().slice(0, 10) + "!";
-      const signup = await signupCustomer(s(tenant.slug), s(body.email), s(body.name), tempPassword);
+      const signup = await signupCustomer(s(tenant.slug), s(body.email), s(body.name), tempPassword, undefined, { customFields: body.customFields ?? body.custom_fields, skipCustomFieldValidation: true });
       const paymentId = id(); const guestId = id();
       await query("INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference) VALUES($1,$2,$3,$4,$5,$6,$7)",
         [paymentId, tenant.id, signup.user.id, s(method.name), charge.toFixed(6), s(body.proof).trim(), `pay:${paymentId}`]);
@@ -430,7 +437,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
       return json(await runCron());
     }
     if (path === "auth/signup") { const r = await signupPlatform(s(body.email), s(body.name), s(body.password)); const { session, ...rest } = r; return json(rest, 200, session, req); }
-    if (path === "auth/signup-customer") { const r = await signupCustomer(s(body.slug), s(body.email), s(body.name), s(body.password), s(body.ref)); const { session, ...rest } = r; return json(rest, 200, session, req); }
+    if (path === "auth/signup-customer") { const r = await signupCustomer(s(body.slug), s(body.email), s(body.name), s(body.password), s(body.ref), { customFields: body.customFields ?? body.custom_fields }); const { session, ...rest } = r; return json(rest, 200, session, req); }
     if (path === "auth/login") { const r = await login(body.slug ? s(body.slug) : null, s(body.email), s(body.password), s(body.totpCode)); const { session, ...rest } = r; return json(rest, 200, session, req); }
     if (path === "auth/logout") { await logout(req.cookies.get(COOKIE)?.value); return json({ ok: true }, 200, null, req); }
     if (path === "contact") {
@@ -1380,7 +1387,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "a.customer-add": {
         const email = s(b.email).trim().toLowerCase();
         const temp = s(b.password).trim() || ("Temp-" + token().slice(0, 10) + "!");
-        const created = await signupCustomer(slug, email, s(b.name), temp);
+        const created = await signupCustomer(slug, email, s(b.name), temp, undefined, { customFields: b.customFields ?? b.custom_fields, skipCustomFieldValidation: true });
         if (Number(b.discountPct) > 0) await query("UPDATE users SET discount_pct=$1 WHERE id=$2", [Math.min(90, Number(b.discountPct)), created.user.id]);
         if (Number(b.balance) > 0) await adjustBalance(tid, s(created.user.id), String(Number(b.balance)), "Starting balance added by admin", `adj:${id()}`);
         await audit(s(user.id), tid, "customer.add", email);
@@ -1474,20 +1481,52 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         await query("DELETE FROM popups WHERE id=$1 AND tenant_id=$2", [s(b.popupId), tid]);
         return { ok: true };
       }
+      case "a.service-settings": {
+        const { action: _action, slug: _slug, ...rest } = b;
+        const raw = b.settings ?? b.serviceSettings ?? b.service_settings ?? rest;
+        const settings = normalizeServiceSettings(raw);
+        await query("UPDATE tenants SET service_settings_json=$1 WHERE id=$2", [JSON.stringify(settings), tid]);
+        await audit(s(user.id), tid, "service_settings.save", "");
+        return { ok: true, service_settings: settings, serviceSettings: settings };
+      }
+      case "a.registration-fields": {
+        const raw = b.fields ?? b.registrationFields ?? b.registration_fields;
+        const fields = normalizeRegistrationFields(raw);
+        await query("UPDATE tenants SET registration_fields_json=$1 WHERE id=$2", [JSON.stringify(fields), tid]);
+        await audit(s(user.id), tid, "registration_fields.save", `${fields.length} field(s)`);
+        return { ok: true, registration_fields: fields, registrationFields: fields };
+      }
       case "a.page-save": {
-        const pageSlug = s(b.pageSlug).trim().toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/^-|-$/g, "");
+        const pageSlug = s(b.pageSlug ?? b.slug).trim().toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/^-|-$/g, "");
         if (!pageSlug || !s(b.title).trim()) throw new HttpError(400, "Page slug and title required.");
-        const fields = [tid, pageSlug, s(b.title).trim(), s(b.body), s(b.status) === "draft" ? "draft" : "published", Math.floor(Number(b.sort) || 0)];
+        const kindRaw = b.kind === undefined ? null : s(b.kind).trim().toLowerCase();
+        if (kindRaw !== null && !["page", "blog"].includes(kindRaw)) throw new HttpError(400, "Page kind must be page or blog.");
+        const coverUrl = b.coverUrl === undefined && b.cover_url === undefined ? null
+          : s(b.coverUrl ?? b.cover_url).trim().slice(0, 2000);
+        if (coverUrl && !/^(https?:\/\/|\/)/.test(coverUrl)) throw new HttpError(400, "Cover must be an https:// URL or an uploaded media path.");
+        // Undefined optional fields stay untouched on update (COALESCE) and
+        // fall back to column defaults on insert.
+        const opt = (v: unknown, max: number) => v === undefined ? null : s(v).trim().slice(0, max);
+        const fields = [tid, pageSlug, s(b.title).trim(), s(b.body), s(b.status) === "draft" ? "draft" : "published",
+          Math.floor(Number(b.sort) || 0), kindRaw,
+          opt(b.metaTitle ?? b.meta_title, 160), opt(b.metaDescription ?? b.meta_description, 320),
+          opt(b.excerpt, 500), coverUrl,
+          b.showInFooter === undefined && b.show_in_footer === undefined ? null : Boolean(b.showInFooter ?? b.show_in_footer)];
         if (b.pageId) {
-          const upd = await query(`UPDATE tenant_pages SET slug=$2,title=$3,body=$4,status=$5,sort=$6,updated_at=now()
-            WHERE id=$7 AND tenant_id=$1 RETURNING id`, [...fields, s(b.pageId)]);
+          const upd = await query(`UPDATE tenant_pages SET slug=$2,title=$3,body=$4,status=$5,sort=$6,
+              kind=COALESCE($7,kind),meta_title=COALESCE($8,meta_title),meta_description=COALESCE($9,meta_description),
+              excerpt=COALESCE($10,excerpt),cover_url=COALESCE($11,cover_url),show_in_footer=COALESCE($12,show_in_footer),
+              updated_at=now()
+            WHERE id=$13 AND tenant_id=$1 RETURNING id`, [...fields, s(b.pageId)]);
           if (!upd.length) throw new HttpError(404, "Page not found.");
         } else {
           try {
-            await query("INSERT INTO tenant_pages(id,tenant_id,slug,title,body,status,sort) VALUES($7,$1,$2,$3,$4,$5,$6)", [...fields, id()]);
+            await query(`INSERT INTO tenant_pages(id,tenant_id,slug,title,body,status,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer)
+              VALUES($13,$1,$2,$3,$4,$5,$6,COALESCE($7,'page'),COALESCE($8,''),COALESCE($9,''),COALESCE($10,''),COALESCE($11,''),COALESCE($12,true))`,
+              [...fields, id()]);
           } catch { throw new HttpError(409, "A page with that slug already exists."); }
         }
-        await audit(s(user.id), tid, "page.save", pageSlug);
+        await audit(s(user.id), tid, "page.save", `${kindRaw || "page"}:${pageSlug}`);
         return { ok: true };
       }
       case "a.page-delete": {
