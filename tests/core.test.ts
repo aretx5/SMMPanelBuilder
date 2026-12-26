@@ -8,11 +8,13 @@ import {
   splitDrip, createDripOrder, processDripRun, isPopupActive, ensurePaymentMethods,
   platformWalletState, createChildPanel, activePopup, login,
   normalizeServiceSettings, normalizeRegistrationFields, validateCustomFields, ensureSystemPages,
+  discountTierPct, effectiveRate,
   normalizeProviderUrl, importProviderServices,
 } from "../src/lib/core";
 import { parseTenantHost, panelAddress } from "../src/lib/host";
 import { THEMES, LANDING_LAYOUTS } from "../src/lib/themes";
-import { id, newTotpSecret, verifyTotp, encryptSecret, currentTotp } from "../src/lib/crypto";
+import { id, newTotpSecret, verifyTotp, encryptSecret, currentTotp, sha256 } from "../src/lib/crypto";
+import { formatDisplayMoney, currencySymbol, displayToUsd } from "../src/lib/money";
 import { NextRequest } from "next/server";
 import { GET as apiGet, POST as apiPost } from "../src/app/api/[...path]/route";
 
@@ -483,6 +485,119 @@ async function main() {
     { headers: { cookie: both } }), { params: Promise.resolve({ path: ["customer", s(panelA.slug)] }) });
   check("customer still logged in alongside admin", custAfter.status === 200);
   check("12 pre-built themes", THEMES.length >= 12);
+
+  // ---- V9: SocPanel settings, custom prices, discount tiers, top users ----
+  const def9 = normalizeServiceSettings({});
+  check("v9 settings defaults", def9.cancelFailedAuto === false && def9.avgTimeEnabled === true &&
+    def9.fastOrderEnabled === true && def9.discountEnabled === false && def9.discountTiers.length === 0 &&
+    def9.affiliateEnabled === true && def9.top10Enabled === false &&
+    JSON.stringify(def9.displayCurrencies) === JSON.stringify(["USD", "PKR", "CAD", "EUR", "BDT", "INR"]) &&
+    JSON.stringify(def9.packageQuantities) === "[100,500,1000,2500,5000]" && def9.defaultQuantity === 100);
+  const norm9 = normalizeServiceSettings({ cancel_failed_auto: true, avg_time_enabled: false,
+    fast_order_enabled: false, discount_enabled: true, affiliate_enabled: false, top_10_enabled: true,
+    discount_tiers: [{ spent: 100, pct: 5 }, { spent: 50, pct: 120 }, { spent: 100, pct: 8 }, { spent: -1, pct: 5 }],
+    display_currencies: ["pkr", "usd", "PKR", "x", "EURO", "eur"] });
+  check("v9 settings snake_case aliases + tier/currency normalisation",
+    norm9.cancelFailedAuto === true && norm9.avgTimeEnabled === false && norm9.fastOrderEnabled === false &&
+    norm9.discountEnabled === true && norm9.affiliateEnabled === false && norm9.top10Enabled === true &&
+    JSON.stringify(norm9.discountTiers) === JSON.stringify([{ spent: 50, pct: 90 }, { spent: 100, pct: 8 }]) &&
+    JSON.stringify(norm9.displayCurrencies) === JSON.stringify(["USD", "PKR", "EUR"]));
+  check("discountTierPct picks highest reached tier, off = 0",
+    discountTierPct(norm9, 49) === 0 && discountTierPct(norm9, 50) === 90 &&
+    discountTierPct({ discountEnabled: false, discountTiers: norm9.discountTiers }, 1000) === 0);
+  const erCustom = effectiveRate({ listRate: "2", customRate: "0.5", quantity: 1000, userDiscountPct: 0,
+    settings: { discountEnabled: true, discountTiers: [{ spent: 5, pct: 10 }] }, spent: 10 });
+  check("effectiveRate custom price + tier discount", erCustom.customPrice && erCustom.charge === "0.450000" &&
+    erCustom.discountPct === 10 && erCustom.tierPct === 10);
+  const erFixed = effectiveRate({ listRate: "20", customRate: "15", kind: "custom", quantity: 1 });
+  check("effectiveRate custom-kind fixed price override", erFixed.charge === "15.000000" && erFixed.customPrice);
+
+  const cust9 = await signupCustomer(s(panelA.slug), `v9-${suffix}@test.local`, "V9 Buyer", "Password123!");
+  await adjustBalance(s(tenantA.id), s(cust9.user.id), "100", "v9 fund", `v9fund:${suffix}`);
+  await act({ action: "a.service-settings", settings: { discountEnabled: true,
+    discountTiers: [{ spent: 5, pct: 10 }], top10Enabled: true } });
+  const v9o1 = await placeOrder({ tenant: tenantA, userId: s(cust9.user.id), serviceId: svcId,
+    link: "https://x.com/v9", quantity: 10000, idempotencyKey: `v9-1-${suffix}` });
+  check("tier not applied before threshold spent", Number(v9o1.charge) === 10);
+  const v9o2 = await placeOrder({ tenant: tenantA, userId: s(cust9.user.id), serviceId: svcId,
+    link: "https://x.com/v9", quantity: 1000, idempotencyKey: `v9-2-${suffix}` });
+  check("tier discount charge after threshold ($1 -> $0.90)", Number(v9o2.charge) === 0.9);
+  const cpSet = await act({ action: "a.customer-custom-price", customerId: cust9.user.id, serviceId: svcId, rate: 0.5 });
+  check("a.customer-custom-price sets + returns customer prices", cpSet.status === 200 &&
+    cpSet.data.customPrices.length === 1 && Number(cpSet.data.customPrices[0].rate_per_1000) === 0.5 &&
+    cpSet.data.customPrices[0].customer_id === cust9.user.id);
+  const custData9 = await getApi(["customer", s(panelA.slug)], cust9.session);
+  check("customer data: myCustomPrices/topUsers/myDiscountPct", custData9.status === 200 &&
+    custData9.data.myCustomPrices.length === 1 && custData9.data.topUsers.length > 0 &&
+    custData9.data.myDiscountPct === 10 && custData9.data.discountTiers.length === 1);
+  const v9o3 = await placeOrder({ tenant: tenantA, userId: s(cust9.user.id), serviceId: svcId,
+    link: "https://x.com/v9", quantity: 1000, idempotencyKey: `v9-3-${suffix}` });
+  check("custom price charge with tier discount ($0.50 -> $0.45)", Number(v9o3.charge) === 0.45);
+  const v9Event = await one("SELECT detail FROM order_events WHERE order_id=$1 AND event='created'", [v9o3.id]);
+  check("order event mentions custom price + discount", /custom price/.test(s(v9Event?.detail)) && /discount/.test(s(v9Event?.detail)));
+  const admin9 = await getApi(["admin", s(panelA.slug)], a.session);
+  check("admin data: customPrices/topUsers/users spent+last_seen", admin9.status === 200 &&
+    admin9.data.customPrices.length >= 1 && admin9.data.topUsers.length > 0 &&
+    typeof admin9.data.topUsers[0].spent === "string" && typeof admin9.data.topUsers[0].orders === "number" &&
+    admin9.data.users.length === admin9.data.customers.length &&
+    admin9.data.users.every((u: Record<string, unknown>) => "spent" in u && "last_seen" in u));
+  const cpClear = await act({ action: "a.customer-custom-price", customerId: cust9.user.id, serviceId: svcId, rate: "" });
+  check("custom price cleared by empty rate", cpClear.status === 200 && cpClear.data.customPrices.length === 0);
+  const prof9 = await act({ action: "a.customer-profile-update", customerId: cust9.user.id,
+    name: "V9 Renamed", email: `v9-new-${suffix}@test.local` });
+  const profRow = await one("SELECT name,email FROM users WHERE id=$1", [cust9.user.id]);
+  check("a.customer-profile-update", prof9.status === 200 && profRow?.name === "V9 Renamed" &&
+    profRow?.email === `v9-new-${suffix}@test.local`);
+  check("profile email clash rejected", (await act({ action: "a.customer-profile-update",
+    customerId: cust9.user.id, name: "X", email: "same@test.local" })).status === 409);
+  const chat9 = await act({ action: "a.customer-chat", customerId: cust9.user.id, message: "Hello from admin" });
+  const chatTicket = chat9.data.ticketId ? await one("SELECT subject FROM tickets WHERE id=$1", [chat9.data.ticketId]) : null;
+  check("a.customer-chat creates ticket", chat9.status === 200 && Boolean(chat9.data.ticketId) &&
+    chatTicket?.subject === "Hello from admin");
+  await act({ action: "a.service-settings", settings: {} });
+
+  // ---- v14: display-currency formatter (wallet stays USD) ----
+  check("formatter PKR converts, no $", formatDisplayMoney(10, "PKR", 280) === "PKR 2,800.00");
+  check("formatter INR symbol, no $", formatDisplayMoney(10, "INR", 84).includes("₹") &&
+    !formatDisplayMoney(10, "INR", 84).includes("$"));
+  check("formatter USD keeps $ style", formatDisplayMoney(10, "USD", 1) === "$10.00" &&
+    formatDisplayMoney("0.35", "USD", 1) === "$0.35");
+  check("formatter missing rate falls back to honest USD", formatDisplayMoney(10, "PKR", 0) === "$10.00");
+  check("formatter small converted rate keeps precision", formatDisplayMoney(0.1, "EUR", 0.9).includes("0.09"));
+  check("currencySymbol + displayToUsd round-trip", currencySymbol("INR") === "₹" &&
+    currencySymbol("PKR") === "PKR" && displayToUsd(2800, "PKR", 280) === 10 &&
+    displayToUsd(10, "USD", 1) === 10);
+
+  // ---- v14: customer settings — email change + revoke old sessions ----
+  const custAct = async (body: Record<string, unknown>) => {
+    const req = new NextRequest("http://localhost/api/action", { method: "POST",
+      headers: { "content-type": "application/json",
+        cookie: `pf_c_${s(panelA.slug)}=${cust9.session}` },
+      body: JSON.stringify({ slug: panelA.slug, ...body }) });
+    const res = await apiPost(req, { params: Promise.resolve({ path: ["action"] }) });
+    return { status: res.status, data: await res.json() as Record<string, unknown> };
+  };
+  const emailNoPw = await custAct({ action: "c.profile", name: "V9 Renamed", currency: "PKR",
+    language: "en", email: `v14-${suffix}@test.local` });
+  check("c.profile email change needs current password", emailNoPw.status === 400);
+  const emailOk = await custAct({ action: "c.profile", name: "V9 Renamed", currency: "PKR",
+    language: "en", email: `v14-${suffix}@test.local`, currentPassword: "Password123!" });
+  const emailRow = await one("SELECT email,currency FROM users WHERE id=$1", [cust9.user.id]);
+  check("c.profile email + currency saved", emailOk.status === 200 && emailOk.data.emailChanged === true &&
+    emailRow?.email === `v14-${suffix}@test.local` && emailRow?.currency === "PKR");
+  const pwWrong = await custAct({ action: "c.change-password", current: "WrongPass123",
+    next: "NewPassword123!", revokeSessions: true });
+  check("c.change-password wrong old password rejected", pwWrong.status === 400);
+  for (const extra of ["extra1", "extra2"])
+    await query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now() + interval '7 days')",
+      [sha256(`${extra}-${suffix}`), cust9.user.id]);
+  const pwOk = await custAct({ action: "c.change-password", current: "Password123!",
+    next: "NewPassword123!", revokeSessions: true });
+  const sessLeft = await one("SELECT count(*)::int AS c FROM sessions WHERE user_id=$1", [cust9.user.id]);
+  check("c.change-password revokes other sessions, keeps current",
+    pwOk.status === 200 && pwOk.data.revokedSessions === 2 && Number(sessLeft?.c) === 1);
+  const relogin = await login(s(panelA.slug), `v14-${suffix}@test.local`, "NewPassword123!", "");
+  check("login works with new email + new password", Boolean(relogin.session));
 
   console.log(`\n${passed}/${passed} tests passed`);
 }

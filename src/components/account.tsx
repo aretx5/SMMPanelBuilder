@@ -10,10 +10,10 @@ function PasswordField({ label, value, onChange, autoComplete, hint }: {
   label: string; value: string; onChange: (v: string) => void; autoComplete: string; hint?: string;
 }) {
   const [show, setShow] = useState(false);
-  return <Field label={label} hint={hint}><span className="pw-wrap" style={{ display: "block" }}>
+  return <Field label={label} hint={hint}><span className="pill-field">
     <input className="input pf6-input" type={show ? "text" : "password"} name="password" autoComplete={autoComplete}
       required minLength={autoComplete === "new-password" ? 8 : undefined} value={value} onChange={(e) => onChange(e.target.value)} />
-    <button type="button" className="pw-eye" aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow(!show)}>
+    <button type="button" className="pill-field-icon" aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow(!show)}>
       {show ? <EyeOff size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
     </button></span></Field>;
 }

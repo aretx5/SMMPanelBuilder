@@ -7,7 +7,7 @@ import {
   Bell, Copy, Repeat, Code2, Search, ShieldCheck, Zap, BadgePercent, MessageCircle, Send,
   Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, Store, AtSign, MessagesSquare,
 } from "lucide-react";
-import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, themeStyle, PopupModal, BusyBtn, Processing, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, PaymentLogo, type R } from "./ui";
+import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, themeStyle, PopupModal, BusyBtn, Processing, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, PaymentLogo, DisplayCurrencyProvider, useDisplayCurrency, PasswordField, CopyField, SearchField, FundsSheet, MoneyInput, type R } from "./ui";
 import { CURRENCIES, themeBySlug } from "@/lib/themes";
 
 export function Panel({ slug, initialName }: { slug: string; initialName?: string }) {
@@ -23,13 +23,17 @@ export function Panel({ slug, initialName }: { slug: string; initialName?: strin
   const tenant = pub.data.tenant;
   if (!cust.data) return (
     <div style={themeStyle(tenant)} dir={["ur", "ar"].includes(tenant.language) ? "rtl" : "ltr"}>
-      <PublicPanel slug={slug} tenant={tenant} services={pub.data.services ?? []} stats={pub.data.stats ?? {}}
-        categories={pub.data.categories ?? []} paymentMethods={pub.data.paymentMethods ?? []} popup={pub.data.popup} pages={pub.data.pages ?? []} />
+      <DisplayCurrencyProvider currency={tenant.currency || "USD"}>
+        <PublicPanel slug={slug} tenant={tenant} services={pub.data.services ?? []} stats={pub.data.stats ?? {}}
+          categories={pub.data.categories ?? []} paymentMethods={pub.data.paymentMethods ?? []} popup={pub.data.popup} pages={pub.data.pages ?? []} />
+      </DisplayCurrencyProvider>
     </div>
   );
   return (
     <div dir={["ur", "ar"].includes(tenant.language) ? "rtl" : "ltr"}>
-      <CustomerPanel slug={slug} data={cust.data} reload={cust.reload} />
+      <DisplayCurrencyProvider currency={cust.data.user?.currency || tenant.currency || "USD"}>
+        <CustomerPanel slug={slug} data={cust.data} reload={cust.reload} />
+      </DisplayCurrencyProvider>
     </div>
   );
 }
@@ -86,6 +90,8 @@ type SvcSettings = {
   dripFeedEnabled: boolean; multipleOrderEnabled: boolean; apiEnabled: boolean;
   packagesEnabled: boolean; packageQuantities: number[]; defaultQuantity: number;
   priceDisplay: string; showPopularBadge: boolean; popularServiceIds: string[];
+  avgTimeEnabled: boolean; fastOrderEnabled: boolean; affiliateEnabled: boolean;
+  top10Enabled: boolean; displayCurrencies: string[]; darkLogoUrl: string;
 };
 function svcSettings(tenant: R): SvcSettings {
   let raw: R = tenant?.service_settings ?? tenant?.serviceSettings ?? {};
@@ -107,21 +113,39 @@ function svcSettings(tenant: R): SvcSettings {
     .toLowerCase().replace(/[\s_-]/g, "");
   return {
     dripFeedEnabled: bool(["dripFeedEnabled", "drip_feed_enabled", "dripEnabled", "showDripFeed"], true),
-    multipleOrderEnabled: bool(["multipleOrderEnabled", "multiple_order_enabled", "massOrderEnabled", "mass_order_enabled", "multipleOrder"], true),
-    apiEnabled: bool(["apiEnabled", "api_enabled", "showApiPage", "show_api_page", "apiPageEnabled"], true),
-    packagesEnabled: bool(["packagesEnabled", "packages_enabled", "showPackages"], true),
-    packageQuantities: quantities.length ? [...new Set(quantities)].slice(0, 20) : [100, 500, 1000, 5000, 10000],
-    defaultQuantity: Math.max(1, Math.floor(Number(raw.defaultQuantity ?? raw.default_quantity ?? raw.defaultQty) || 1000)),
+    multipleOrderEnabled: bool(["multipleOrderPage", "multipleOrderEnabled", "multiple_order_enabled", "massOrderEnabled", "mass_order_enabled", "multipleOrder"], true),
+    apiEnabled: bool(["showApiPage", "apiEnabled", "api_enabled", "show_api_page", "apiPageEnabled"], true),
+    packagesEnabled: bool(["formPackagesAuto", "packagesEnabled", "packages_enabled", "showPackages"], true),
+    packageQuantities: quantities.length ? [...new Set(quantities)].slice(0, 20) : [100, 500, 1000, 2500, 5000],
+    defaultQuantity: Math.max(1, Math.floor(Number(raw.defaultQuantity ?? raw.default_quantity ?? raw.defaultPackageQuantity ?? raw.defaultQty) || 100)),
+    avgTimeEnabled: bool(["avgTimeEnabled", "showAvgCompletion", "show_avg_completion", "avgCompletion"], true),
+    fastOrderEnabled: bool(["fastOrderEnabled", "fast_order_enabled"], false),
+    affiliateEnabled: bool(["affiliateEnabled", "affiliate_enabled"], true),
+    top10Enabled: bool(["top10Enabled", "top10_enabled", "topTenEnabled"], false),
+    displayCurrencies: [...new Set(["USD", ...list(["displayCurrencies", "display_currencies"]).map(String)])],
+    darkLogoUrl: String(raw.darkLogoUrl ?? raw.dark_logo_url ?? ""),
     priceDisplay: ["per100", "per10000"].includes(priceDisplay) ? priceDisplay : "per1000",
-    showPopularBadge: bool(["showPopularBadge", "show_popular_badge", "markPopular", "showPopular"], true),
+    showPopularBadge: bool(["showPopularMark", "showPopularBadge", "show_popular_badge", "markPopular", "showPopular"], true),
     popularServiceIds: list(["popularServiceIds", "popular_service_ids", "popularServices"]).map(String),
   };
 }
 const isPopular = (svc: R, cfg: SvcSettings) =>
   cfg.showPopularBadge && (cfg.popularServiceIds.includes(String(svc.id)) || svc.popular === true || svc.is_popular === true);
 // Price display honours the tenant setting: per 1000 (default), per 100 or per 10000.
-function priceParts(svc: R, cfg: SvcSettings): { amount: number; suffix: string } {
-  const rate = Number(svc.rate_per_1000) || 0;
+/** Per-user custom price (panel data myCustomPrices: array or map). */
+function customRate(data: R | undefined, serviceId: unknown): number | null {
+  const list = data?.myCustomPrices;
+  if (Array.isArray(list)) {
+    const hit = list.find((x: R) => String(x.service_id ?? x.serviceId) === String(serviceId));
+    return hit ? Number(hit.rate_per_1000 ?? hit.rate) : null;
+  }
+  if (list && typeof list === "object" && list[String(serviceId)] != null) return Number(list[String(serviceId)]);
+  return null;
+}
+const effectiveRate = (svc: R, data?: R) => customRate(data, svc.id) ?? (Number(svc.rate_per_1000) || 0);
+const myDiscount = (data: R) => Math.min(90, Math.max(0, Number(data?.myDiscountPct ?? data?.user?.discount_pct ?? 0)));
+function priceParts(svc: R, cfg: SvcSettings, data?: R): { amount: number; suffix: string } {
+  const rate = effectiveRate(svc, data);
   if (svc.kind === "custom") return { amount: rate, suffix: " flat" };
   if (cfg.priceDisplay === "per100") return { amount: rate / 10, suffix: " /100" };
   if (cfg.priceDisplay === "per10000") return { amount: rate * 10, suffix: " /10000" };
@@ -236,7 +260,7 @@ function AuthForm({ slug, tenant, compact = false, initialMode = "signup", redir
       {!challenge && <>
       {mode === "signup" && <Field label="Your name"><input className="input" name="name" autoComplete="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Your name…" /></Field>}
       <Field label="Email"><input className="input" type="email" name="email" autoComplete="email" spellCheck={false} required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@example.com…" /></Field>
-      <Field label="Password"><input className="input" type="password" name="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} required minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
+      <PasswordField label="Password" name="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} required minLength={8} value={form.password} onChange={(v) => setForm({ ...form, password: v })} />
       {mode === "signup" && fields.map((f) => {
         const value = customFields[f.key];
         const set = (v: string | boolean) => setCustomFields({ ...customFields, [f.key]: v });
@@ -326,7 +350,7 @@ function PriceTable({ services, cfg }: { services: R[]; cfg?: SvcSettings }) {
     <div className="card" id="services">
       <div className="spread"><h2 style={{ fontSize: "1.45rem" }}>Services &amp; prices</h2><span className="chip">{services.length} services</span></div>
       <div style={{ marginTop: 14 }}>
-        <Field label="Search services"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Followers, views, likes…" /></Field>
+        <SearchField label="Search services" value={search} onChange={(v) => { setSearch(v); setPage(0); }} placeholder="Followers, views, likes…" />
       </div>
       {filtered.length === 0 ? <Empty title="No services match." body="Try another search." /> : (
         <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Service</th><th>Price</th><th>Min–Max</th><th>Start</th><th></th></tr></thead>
@@ -564,12 +588,8 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
     try { return new URLSearchParams(location.search).get("tab") || "dashboard"; } catch { return "dashboard"; }
   });
   const { ok, err, node } = useMsg();
-  const rates = useLoad("/api/rates");
+  const [fundsSheet, setFundsSheet] = useState(false);
   const tenant = data.tenant; const user = data.user;
-  const currency = user.currency || tenant.currency || "USD";
-  const rate = rates.data?.rates?.[currency] ?? 1;
-  const converted = currency !== "USD" && rates.data?.rates?.[currency]
-    ? `≈ ${new Intl.NumberFormat("en", { style: "currency", currency }).format(Number(data.balance) * rate)}` : "";
   const run = async (body: R, message?: string) => {
     const r = await action({ slug, ...body });
     if (message) ok(message);
@@ -577,37 +597,40 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
     return r;
   };
   const cfg = svcSettings(tenant);
+  const openTickets = (data.tickets ?? []).filter((x: R) => x.status === "open").length;
   const nav = [
-    { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} aria-hidden />, group: "Panel" },
-    { key: "order", label: "New order", icon: <ShoppingCart size={18} aria-hidden /> },
-    { key: "orders", label: "Orders", icon: <ListOrdered size={18} aria-hidden /> },
+    { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} aria-hidden />, group: "Panel", bottom: true },
+    { key: "order", label: "New order", icon: <ShoppingCart size={18} aria-hidden />, bottom: true },
+    { key: "orders", label: "Orders", icon: <ListOrdered size={18} aria-hidden />, bottom: true },
     { key: "services", label: "Services", icon: <Layers size={18} aria-hidden /> },
     { key: "funds", label: "Add funds", icon: <Wallet size={18} aria-hidden />, group: "Money" },
     ...(cfg.dripFeedEnabled ? [{ key: "drip", label: "Drip-feed", icon: <Repeat size={18} aria-hidden /> }] : []),
     { key: "history", label: "History", icon: <History size={18} aria-hidden /> },
     ...(cfg.apiEnabled ? [{ key: "api", label: "API", icon: <Code2 size={18} aria-hidden /> }] : []),
-    { key: "affiliate", label: "Affiliate", icon: <Users size={18} aria-hidden />, group: "Grow" },
+    ...(cfg.affiliateEnabled ? [{ key: "affiliate", label: "Affiliate", icon: <Users size={18} aria-hidden />, group: "Grow" }] : []),
     { key: "child", label: "Child Panel", icon: <Store size={18} aria-hidden /> },
     ...((data.pages ?? []).some((pg: R) => pg.kind === "blog")
       ? [{ key: "blog", label: "Blog", icon: <Layers size={18} aria-hidden /> }] : []),
-    { key: "tickets", label: "Support", icon: <LifeBuoy size={18} aria-hidden />, group: "Account" },
-    { key: "account", label: "Settings", icon: <UserRound size={18} aria-hidden /> },
+    { key: "tickets", label: "Support", icon: <LifeBuoy size={18} aria-hidden />, group: "Account", bottom: true, badge: openTickets },
+    { key: "account", label: "Settings", icon: <UserRound size={18} aria-hidden />, bottom: true },
   ];
   const unread = (data.notifications ?? []).filter((n: R) => !n.is_read).length;
-  const activeTab = nav.some((n) => n.key === tab) ? tab : "dashboard";
+  const activeTab = nav.some((n) => n.key === tab) || (tab === "fast" && cfg.fastOrderEnabled) ? tab : "dashboard";
   return (
-    <Shell title={tenant.name} subtitle={`Welcome, ${user.name} · ${tenant.address}`} tenant={tenant} logoutSlug={slug}
-      balance={money(data.balance)}
+    <Shell title={tenant.name} subtitle={`Welcome, ${user.name} · ${tenant.address}`} logoutSlug={slug}
+      tenant={cfg.darkLogoUrl && typeof document !== "undefined" && document.documentElement.dataset.theme === "dark" ? { ...tenant, logo_url: cfg.darkLogoUrl } : tenant}
+      balance={money(data.balance)} onBalancePlus={() => setFundsSheet(true)}
       nav={nav} tab={activeTab} setTab={setTab}
-      headerRight={<><button className="btn btn-sm btn-primary hdr-btn" aria-label="Add funds" onClick={() => setTab("funds")}><Wallet size={16} aria-hidden /><span className="hdr-label">Add funds</span></button><button className="btn btn-sm" onClick={async () => { setTab("dashboard"); await run({ action: "c.notif-read" }); }}>
-        <Bell size={16} aria-hidden /><span className="hdr-label">{unread > 0 ? `${unread} new` : "Alerts"}</span>{unread > 0 && <span className="hdr-badge">{unread}</span>}</button></>}>
+      headerRight={<button className="btn btn-sm" onClick={async () => { setTab("dashboard"); await run({ action: "c.notif-read" }); }}>
+        <Bell size={16} aria-hidden /><span className="hdr-label">{unread > 0 ? `${unread} new` : "Alerts"}</span>{unread > 0 && <span className="hdr-badge">{unread}</span>}</button>}>
       <Integrations tenant={tenant} />
       <ImpersonationBanner info={data.impersonation} />
       <PopupModal popup={data.popup} slug={slug} storageKey={`pf-popup-${slug}-${data.popup?.title ?? ""}`} />
       {tenant.announcement && <div className="toast">{tenant.announcement}</div>}
       {node}
-      {activeTab === "dashboard" && <Dashboard data={data} converted={converted} go={setTab} run={run} err={err} ok={ok} />}
+      {activeTab === "dashboard" && <Dashboard data={data} go={setTab} run={run} err={err} ok={ok} />}
       {activeTab === "order" && <NewOrder data={data} run={run} err={err} go={setTab} />}
+      {activeTab === "fast" && <FastOrder data={data} run={run} err={err} go={setTab} />}
       {activeTab === "drip" && <DripFeed data={data} run={run} err={err} ok={ok} />}
       {activeTab === "api" && <ApiTab data={data} run={run} err={err} ok={ok} slug={slug} />}
       {activeTab === "orders" && <Orders data={data} run={run} err={err} ok={ok} />}
@@ -626,6 +649,12 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
           ))}
         </footer>
       )}
+      <FundsSheet open={fundsSheet} onClose={() => setFundsSheet(false)} balance={money(data.balance)}
+        onAddFunds={() => setTab("funds")}
+        onRedeem={async (code) => {
+          const r = await run({ action: "c.coupon", code });
+          return r.message || "Code redeemed — balance credited.";
+        }} />
     </Shell>
   );
 }
@@ -651,13 +680,16 @@ function BlogList({ data, slug }: { data: R; slug: string }) {
   </div>);
 }
 
-function Dashboard({ data, converted, go, run, err, ok }: { data: R; converted: string; go: (t: string) => void; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void; ok: (t: string) => void }) {
+function Dashboard({ data, go, run, err, ok }: { data: R; go: (t: string) => void; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void; ok: (t: string) => void }) {
+  const dc = useDisplayCurrency();
   const cfg = svcSettings(data.tenant);
   const orders: R[] = data.orders ?? [];
   const byStatus = (st: string) => orders.filter((o) => o.status === st).length;
   return (<div style={{ display: "grid", gap: 16 }}>
+    {myDiscount(data) > 0 && <div className="row"><span className="chip chip-ok">
+      <BadgePercent size={14} aria-hidden /> {myDiscount(data)}% discount on your orders</span></div>}
     <div className="grid grid-4">
-      <div className="card"><div className="small muted">Balance</div><div className="stat-num">{money(data.balance)}</div>{converted && <div className="small muted">{converted}</div>}</div>
+      <div className="card"><div className="small muted">Balance</div><div className="stat-num">{money(data.balance)}</div>{dc.convertedNote && <div className="small muted">≈ {dc.currency} · converted at live rate</div>}</div>
       <div className="card"><div className="small muted">Total spent</div><div className="stat-num">{money(data.spent)}</div></div>
       <div className="card"><div className="small muted">Orders</div><div className="stat-num">{orders.length}</div>
         <div className="small muted">{byStatus("completed")} completed · {byStatus("pending") + byStatus("processing") + byStatus("in_progress")} active</div></div>
@@ -675,17 +707,27 @@ function Dashboard({ data, converted, go, run, err, ok }: { data: R; converted: 
     ))}
     <div className="row">
       <button className="btn btn-primary" onClick={() => go("order")}>Place a new order</button>
+      {cfg.fastOrderEnabled && <button className="btn" onClick={() => go("fast")}><Zap size={16} aria-hidden /> Fast order</button>}
       {cfg.dripFeedEnabled && <button className="btn" onClick={() => go("drip")}>Drip-feed order</button>}
       <button className="btn" onClick={() => go("funds")}>Add funds</button>
       <button className="btn" onClick={() => go("tickets")}>Open a ticket</button>
-      <button className="btn" onClick={() => go("affiliate")}>Affiliate earnings</button>
+      {cfg.affiliateEnabled && <button className="btn" onClick={() => go("affiliate")}>Affiliate earnings</button>}
       {data.tenant.child_panel_enabled && <button className="btn" onClick={() => go("child")}>Child panel</button>}
     </div>
+    {Array.isArray(data.topUsers) && data.topUsers.length > 0 && (
+      <div className="card"><h2 style={{ fontSize: "1.25rem", marginBottom: 6 }}>Top-10 users</h2>
+        {data.topUsers.slice(0, 10).map((u: R, i: number) => (
+          <div key={u.id ?? i} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
+            <span className="row"><span className={`soc-rank${i < 3 ? " top" : ""}`}>{i + 1}</span><strong>{u.name}</strong></span>
+            <span className="small muted tnum">Spent {money(u.spent ?? 0)} · {u.orders ?? 0} orders</span>
+          </div>))}
+      </div>
+    )}
     {(data.favorites ?? []).length > 0 && (
       <div className="card"><h2 style={{ fontSize: "1.25rem", marginBottom: 10 }}>Favourite services</h2>
         <div className="row">{(data.services ?? []).filter((s: R) => data.favorites.includes(s.id)).map((s: R) => (
           <button key={s.id} className="btn btn-sm" onClick={() => go("order")}>
-            <Heart size={14} aria-hidden /> {s.name} · {money(priceParts(s, cfg).amount)}{priceParts(s, cfg).suffix}
+            <Heart size={14} aria-hidden /> {s.name} · {money(priceParts(s, cfg, data).amount)}{priceParts(s, cfg, data).suffix}
           </button>
         ))}</div>
       </div>
@@ -722,11 +764,11 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
     (!category || String(s.category || "General") === category) &&
     `${s.name} ${s.category} ${s.provider_service_id ?? ""}`.toLowerCase().includes(search.toLowerCase())), [services, search, category]);
   const svc = services.find((s) => s.id === serviceId) ?? filtered[0];
-  const rawTotal = svc ? (svc.kind === "custom" ? Number(svc.rate_per_1000) : Number(svc.rate_per_1000) * (Number(qty) || 0) / 1000) : 0;
+  const rawTotal = svc ? (svc.kind === "custom" ? effectiveRate(svc, data) : effectiveRate(svc, data) * (Number(qty) || 0) / 1000) : 0;
   const svcPackages = String(svc?.packages ?? "").match(/\d[\d,]*/g)?.map((x) => Number(x.replace(/,/g, ""))).filter((x) => x > 0) ?? [];
   const packageQuantities = cfg.packagesEnabled
     ? [...new Set([...svcPackages, ...cfg.packageQuantities])].sort((a, b) => a - b).slice(0, 20) : [];
-  const discountPct = Number(data.user?.discount_pct ?? 0);
+  const discountPct = myDiscount(data);
   const total = rawTotal * (1 - Math.min(90, Math.max(0, discountPct)) / 100);
   if (services.length === 0) return <div className="card"><Empty title="No services on this panel yet." body="The owner needs to import provider services or add custom services in admin." /></div>;
   return (<div className={cfg.multipleOrderEnabled ? "grid grid-2" : ""} style={{ alignItems: "start", maxWidth: cfg.multipleOrderEnabled ? undefined : 720 }}>
@@ -746,10 +788,10 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
           {categories.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
       </Field>
-      <Field label="Search services"><input className="input" name="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Followers, views…" /></Field>
+      <SearchField label="Search services" value={search} onChange={setSearch} placeholder="Followers, views…" />
       <Field label="Service">
         <select className="input" name="service" value={svc?.id ?? ""} onChange={(e) => setServiceId(e.target.value)}>
-          {filtered.map((s) => { const price = priceParts(s, cfg); return <option key={s.id} value={s.id}>{isPopular(s, cfg) ? "Popular · " : ""}{s.category} — {s.name} ({money(price.amount)}{price.suffix})</option>; })}
+          {filtered.map((s) => { const price = priceParts(s, cfg, data); return <option key={s.id} value={s.id}>{isPopular(s, cfg) ? "Popular · " : ""}{s.category} — {s.name} ({money(price.amount)}{price.suffix})</option>; })}
         </select>
       </Field>
       {svc && <div className="svc-info">
@@ -757,18 +799,20 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
           <strong className="svc-info-name">{svc.name}</strong>
           {isPopular(svc, cfg) && <span className="chip chip-ok"><Star size={13} aria-hidden /> Popular</span>}
         </div>
-        <div className="svc-rate"><strong>{money(priceParts(svc, cfg).amount)}</strong><span>{priceParts(svc, cfg).suffix}</span></div>
+        <div className="svc-rate"><strong>{money(priceParts(svc, cfg, data).amount)}</strong><span>{priceParts(svc, cfg, data).suffix}</span>
+          {customRate(data, svc.id) != null && <span className="chip chip-ok" style={{ marginInlineStart: 8 }}>Your custom price</span>}
+          {discountPct > 0 && <span className="chip chip-accent" style={{ marginInlineStart: 8 }}>{discountPct}% discount</span>}</div>
         {svc.description && <p className="small muted svc-desc">{svc.description}</p>}
         <div className="svc-meta">
           <span>Min <strong>{Number(svc.min_qty).toLocaleString()}</strong></span>
           <span>Max <strong>{Number(svc.max_qty).toLocaleString()}</strong></span>
-          {svc.avg_time && <span>Average start <strong>{svc.avg_time}</strong></span>}
+          {cfg.avgTimeEnabled && svc.avg_time && <span>Average start <strong>{svc.avg_time}</strong></span>}
           <span>ID <code title={svc.id}>{shortId(svc.id, svc.provider_service_id)}</code></span>
         </div>
         <div className="svc-chips">
           {svc.refill_enabled && <span className="chip chip-ok">Refill</span>}
           {svc.cancel_enabled && <span className="chip">Cancel</span>}
-          {svc.drip_enabled && <span className="chip">Drip-feed</span>}
+          {cfg.dripFeedEnabled && svc.drip_enabled && <span className="chip">Drip-feed</span>}
           {svc.packages && <span className="chip">Packages: {svc.packages}</span>}
         </div>
         <button type="button" className="btn btn-sm" onClick={async () => {
@@ -817,6 +861,60 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
   </div>);
 }
 
+
+/** Fast order: minimal-fields quick order (service, link, quantity). */
+function FastOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void; go: (t: string) => void }) {
+  const cfg = svcSettings(data.tenant);
+  const services: R[] = data.services ?? [];
+  const [serviceId, setServiceId] = useState("");
+  const [link, setLink] = useState("");
+  const [qty, setQty] = useState(String(cfg.defaultQuantity));
+  const [busy, setBusy] = useState(false);
+  const [idem, setIdem] = useState(() => newIdem());
+  const svc = services.find((s) => s.id === serviceId) ?? services[0];
+  const discountPct = myDiscount(data);
+  const raw = svc ? (svc.kind === "custom" ? effectiveRate(svc, data) : effectiveRate(svc, data) * (Number(qty) || 0) / 1000) : 0;
+  const total = raw * (1 - discountPct / 100);
+  if (!services.length) return <div className="card"><Empty title="No services on this panel yet." /></div>;
+  return (<form className="card" style={{ maxWidth: 640, margin: "0 auto" }} onSubmit={async (e) => {
+    e.preventDefault(); if (!svc) return; setBusy(true);
+    try {
+      const r = await run({ action: "c.order", serviceId: svc.id, link, quantity: Number(qty), idempotencyKey: idem });
+      notify(`Order placed. Charge ${money(r.order?.charge)}. Status: ${r.order?.status}.`);
+      setIdem(newIdem()); setLink(""); go("orders");
+    } catch (ex) { err(ex); } finally { setBusy(false); }
+  }}>
+    <h2 style={{ fontSize: "1.35rem", marginBottom: 6 }}><Zap size={20} aria-hidden /> Fast order</h2>
+    <p className="muted small" style={{ marginTop: 0 }}>Pick a service, paste your link, confirm. That is it.</p>
+    <Field label="Service">
+      <select className="input" name="service" value={svc?.id ?? ""} onChange={(e) => setServiceId(e.target.value)}>
+        {services.map((s) => { const price = priceParts(s, cfg, data); return (
+          <option key={s.id} value={s.id}>{s.category} — {s.name} ({money(price.amount)}{price.suffix})</option>); })}
+      </select>
+    </Field>
+    <Field label="Link / username">
+      <input className="input" name="link" required value={link} onChange={(e) => setLink(e.target.value)}
+        placeholder="https://instagram.com/yourpage…" /></Field>
+    {svc?.kind !== "custom" && <>
+      <Field label="Quantity"><input className="input" name="quantity" inputMode="numeric" required value={qty}
+        onChange={(e) => setQty(e.target.value.replace(/[^0-9]/g, ""))} /></Field>
+      {cfg.packagesEnabled && <div className="row" style={{ marginBottom: 14 }} aria-label="Package quantities">
+        {cfg.packageQuantities.map((q) => (
+          <button key={q} type="button" className={`btn btn-sm${Number(qty) === q ? " btn-primary" : ""}`}
+            aria-pressed={Number(qty) === q} onClick={() => setQty(String(q))}>{q.toLocaleString()}</button>
+        ))}
+      </div>}
+    </>}
+    <div className="spread" style={{ marginBottom: 12 }}>
+      <span className="muted">Total{discountPct > 0 ? ` · ${discountPct}% discount applied` : ""}</span>
+      <strong className="tnum order-total">{money(total)}</strong>
+    </div>
+    <button className="btn btn-primary" style={{ width: "100%", minHeight: 54 }} disabled={busy} aria-busy={busy}>
+      {busy ? "Placing order…" : "Place fast order"}</button>
+    <button type="button" className="btn" style={{ width: "100%", marginTop: 10 }} onClick={() => go("order")}>
+      Full order form instead</button>
+  </form>);
+}
 
 function Orders({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void; ok: (t: string) => void }) {
   const [filter, setFilter] = useState("all"); const [search, setSearch] = useState(""); const [page, setPage] = useState(0);
@@ -875,7 +973,7 @@ function Services({ data, go, run, err }: { data: R; go: (t: string) => void; ru
     (!favOnly || favorites.includes(s.id)) && `${s.name} ${s.category}`.toLowerCase().includes(search.toLowerCase()));
   return (<div className="card">
     <div className="grid grid-2">
-      <Field label="Search services"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Followers, views…" /></Field>
+      <SearchField label="Search services" value={search} onChange={(v) => { setSearch(v); setPage(0); }} placeholder="Followers, views…" />
       <div className="row" style={{ alignSelf: "end", marginBottom: 14 }}>
         <button className={`btn btn-sm${favOnly ? " btn-primary" : ""}`} onClick={() => { setFavOnly(!favOnly); setPage(0); }}>
           <Heart size={14} aria-hidden /> Favourites ({favorites.length})
@@ -895,10 +993,11 @@ function Services({ data, go, run, err }: { data: R; go: (t: string) => void; ru
               catch (e) { err(e); }
             }}><Heart size={15} aria-hidden fill={favorites.includes(s.id) ? "currentColor" : "none"} /></button></td>
           <td><code title={s.id}>{shortId(s.id, s.provider_service_id)}</code></td>
-          <td><strong>{s.name}</strong>{isPopular(s, cfg) && <span className="chip chip-ok" style={{ marginInlineStart: 8 }}><Star size={13} aria-hidden /> Popular</span>}<div className="small muted">{s.category}{s.avg_time ? ` · ${s.avg_time}` : ""}
-            {s.refill_enabled ? " · refill" : ""}{s.cancel_enabled ? " · cancel" : ""}{s.drip_enabled ? " · drip" : ""}</div>
+          <td><strong>{s.name}</strong>{isPopular(s, cfg) && <span className="chip chip-ok" style={{ marginInlineStart: 8 }}><Star size={13} aria-hidden /> Popular</span>}<div className="small muted">{s.category}{cfg.avgTimeEnabled && s.avg_time ? ` · ${s.avg_time}` : ""}
+            {s.refill_enabled ? " · refill" : ""}{s.cancel_enabled ? " · cancel" : ""}{cfg.dripFeedEnabled && s.drip_enabled ? " · drip" : ""}</div>
             {s.description && <div className="small muted">{s.description}</div>}</td>
-          <td className="tnum">{money(priceParts(s, cfg).amount)}{priceParts(s, cfg).suffix}</td>
+          <td className="tnum">{money(priceParts(s, cfg, data).amount)}{priceParts(s, cfg, data).suffix}
+            {customRate(data, s.id) != null && <div><span className="chip chip-ok">Your custom price</span></div>}</td>
           <td className="tnum">{s.min_qty}–{s.max_qty}</td>
           <td><button className="btn btn-sm btn-primary" onClick={() => go("order")}>Order</button></td></tr>)}</tbody></table></div>)}
     <Pager page={page} setPage={setPage} total={services.length} />
@@ -906,8 +1005,9 @@ function Services({ data, go, run, err }: { data: R; go: (t: string) => void; ru
 }
 
 function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void }) {
+  const dc = useDisplayCurrency();
   const methods: R[] = data.paymentMethods ?? [];
-  const [form, setForm] = useState({ method: methods[0]?.name ?? "", amount: "10", proof: "", promoCode: "" });
+  const [form, setForm] = useState({ method: methods[0]?.name ?? "", amount: "", proof: "", promoCode: "" });
   const method = methods.find((m) => m.name === form.method) ?? methods[0];
   const isGateway = method && method.gateway && method.gateway !== "manual";
   const [coupon, setCoupon] = useState("");
@@ -951,8 +1051,11 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
           {method?.countries && <> · Countries: {method.countries}</>}
         </div>
       </div>
-      <Field label="Amount (USD)" hint="Balance is kept in USD. Pay the equivalent in your local currency and write it in the proof.">
-        <input className="input" name="amount" inputMode="decimal" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></Field>
+      <Field label={`Amount (${dc.currency})`}
+        hint={dc.currency === "USD" ? "This amount credits your wallet."
+          : `Type the ${dc.currency} amount you will pay. It converts at the live rate${Number(form.amount) > 0 ? ` — wallet credit ≈ USD ${Number(form.amount).toFixed(2)}` : ""}.`}>
+        <MoneyInput name="amount" required value={form.amount} placeholder="0.00"
+          onChange={(v) => setForm({ ...form, amount: v })} /></Field>
       <Field label="Deposit promocode (optional)"><input className="input" name="promoCode" spellCheck={false} value={form.promoCode} onChange={(e) => setForm({ ...form, promoCode: e.target.value.toUpperCase() })} placeholder="BONUS20…" /></Field>
       {!isGateway && <Field label="Transaction ID / proof"><input className="input" name="proof" required value={form.proof} onChange={(e) => setForm({ ...form, proof: e.target.value })} placeholder="Example: transaction ID 123456789, amount sent…" /></Field>}
       <button className="btn btn-primary" disabled={busy || methods.length === 0}>{busy ? <Processing /> : isGateway ? "Pay securely" : "Submit payment proof"}</button>
@@ -1063,54 +1166,122 @@ function Tickets({ data, run, err }: { data: R; run: (b: R, m?: string) => Promi
 }
 
 function Account({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void; ok: (t: string) => void; slug: string }) {
+  const dc = useDisplayCurrency();
+  const [tab, setTab] = useState<"settings" | "history">("settings");
   const [profile, setProfile] = useState({ name: data.user.name, currency: data.user.currency || "USD", language: data.user.language || "en" });
-  const [pw, setPw] = useState({ current: "", next: "" });
+  const [pw, setPw] = useState({ current: "", next: "", revoke: false });
+  const [email, setEmail] = useState(String(data.user.email || ""));
+  const [emailPw, setEmailPw] = useState("");
+  const [emailNote, setEmailNote] = useState("");
   const [apiKey, setApiKey] = useState(""); const [apiBusy, setApiBusy] = useState(false);
   const [totp, setTotp] = useState({ password: "", code: "", secret: "", otpauth: "" });
   const [prefs, setPrefs] = useState<R>(() => {
     try { return JSON.parse(data.user.notification_prefs || "{}"); } catch { return {}; }
   });
-  return (<div className="grid grid-2" style={{ alignItems: "start" }}>
+  const emailChanged = email.trim().toLowerCase() !== String(data.user.email || "").toLowerCase();
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <div className="soc-tabs settings-tabs" role="tablist" aria-label="Account sections">
+      <button role="tab" aria-selected={tab === "settings"} className={tab === "settings" ? "on" : ""}
+        onClick={() => setTab("settings")}>Settings</button>
+      <button role="tab" aria-selected={tab === "history"} className={tab === "history" ? "on" : ""}
+        onClick={() => setTab("history")}>Balance history</button>
+    </div>
+    {tab === "history" && <>
+      <div className="card" style={{ textAlign: "center" }}>
+        <div className="small muted">Current balance</div>
+        <div className="soc-big-balance">{money(data.balance)}</div>
+        {dc.convertedNote && <div className="small muted">{dc.convertedNote}</div>}
+      </div>
+      <HistoryView data={data} />
+    </>}
+    {tab === "settings" && <div className="grid grid-2" style={{ alignItems: "start" }}>
+    <div style={{ display: "grid", gap: 16 }}>
     <form className="card" onSubmit={async (e) => { e.preventDefault(); try { await run({ action: "c.profile", ...profile }, "Profile saved."); } catch (ex) { err(ex); } }}>
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 14 }}>Profile</h2>
+      <h2 style={{ fontSize: "1.3rem", marginBottom: 14 }}>Profile settings</h2>
       <Field label="Name"><input className="input" name="name" value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} /></Field>
-      <Field label="Email"><input className="input" value={data.user.email} disabled /></Field>
+      <CopyField label="Login" value={String(data.user.email || "")} hint="Tap the copy icon to copy your login email." />
       <div className="grid grid-2">
         <Field label="Display currency"><select className="input" name="currency" value={profile.currency} onChange={(e) => setProfile({ ...profile, currency: e.target.value })}>
-          {CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
+          {(svcSettings(data.tenant).displayCurrencies.length > 1 ? svcSettings(data.tenant).displayCurrencies : CURRENCIES).map((c) => <option key={c}>{c}</option>)}</select></Field>
         <Field label="Language"><select className="input" name="language" value={profile.language} onChange={(e) => setProfile({ ...profile, language: e.target.value })}>
           <option value="en">English</option><option value="ur">Urdu (RTL)</option><option value="ar">Arabic (RTL)</option>
           <option value="hi">Hindi</option><option value="es">Spanish</option><option value="fr">French</option>
           <option value="de">German</option><option value="pt">Portuguese</option><option value="tr">Turkish</option><option value="id">Indonesian</option></select></Field>
       </div>
-      <button className="btn btn-primary">Save profile</button>
+      {dc.convertedNote && <p className="small muted" style={{ marginTop: 0 }}>{dc.convertedNote}</p>}
+      <button className="btn btn-outline btn-block">Save profile</button>
       <p className="small muted" style={{ marginTop: 14 }}>Referral code <code>{data.user.referral_code}</code> — share it; friends enter it when registering on this panel. Referrals so far: {data.referrals}.</p>
     </form>
+    <form className="card" onSubmit={async (e) => {
+        e.preventDefault();
+        try {
+          const r = await run({ action: "c.change-password", current: pw.current, next: pw.next, revokeSessions: pw.revoke });
+          ok(r.message || "Password changed.");
+          setPw({ current: "", next: "", revoke: false });
+        } catch (ex) { err(ex); }
+      }}>
+        <h3 style={{ fontSize: "1.2rem", marginBottom: 12 }}>Password settings</h3>
+        <PasswordField label="Old password" name="current" autoComplete="current-password" required
+          value={pw.current} onChange={(v) => setPw({ ...pw, current: v })} />
+        <PasswordField label="Change password" name="next" autoComplete="new-password" required minLength={8}
+          hint="At least 8 characters." value={pw.next} onChange={(v) => setPw({ ...pw, next: v })} />
+        <label className="row" style={{ margin: "4px 0 14px", alignItems: "flex-start" }}>
+          <input type="checkbox" name="revokeSessions" checked={pw.revoke}
+            onChange={(e) => setPw({ ...pw, revoke: e.target.checked })} style={{ marginTop: 3, width: 18, height: 18 }} />
+          <span>Revoke old sessions
+            <span className="small muted" style={{ display: "block" }}>Sign out every other device when the password changes. This device stays logged in.</span></span>
+        </label>
+        <button className="btn btn-outline btn-block">Change password</button>
+      </form>
+    <form className="card" onSubmit={async (e) => {
+        e.preventDefault(); setEmailNote("");
+        try {
+          const r = await run({ action: "c.profile", ...profile, email: email.trim(), currentPassword: emailPw });
+          ok(r.message || "Email saved."); setEmailPw("");
+          if (r.email) setEmail(String(r.email));
+        } catch (ex) { err(ex); }
+      }}>
+        <h3 style={{ fontSize: "1.2rem", marginBottom: 12 }}>Email settings</h3>
+        <Field label="Email">
+          <span className="pill-field">
+            <input className="input" type="email" name="email" autoComplete="email" spellCheck={false} required
+              value={email} onChange={(e) => { setEmail(e.target.value); setEmailNote(""); }} />
+            <button type="button" className="pill-field-icon" aria-label="Copy email"
+              onClick={async () => { try { await navigator.clipboard.writeText(email); ok("Email copied."); } catch { /* ignore */ } }}>
+              <Copy size={19} aria-hidden />
+            </button>
+          </span>
+        </Field>
+        {emailChanged && <PasswordField label="Current password (to change email)" name="emailPassword"
+          autoComplete="current-password" required value={emailPw} onChange={setEmailPw} />}
+        <div style={{ display: "grid", gap: 10 }}>
+          <button className="btn btn-outline btn-block">Save</button>
+          <button type="button" className="btn btn-primary btn-block" onClick={() => {
+            setEmailNote(emailChanged
+              ? "Save the new email first — it becomes your login right away. Email confirmation links are not enabled on this panel yet."
+              : "This email is already saved as your login. Email confirmation links are not enabled on this panel yet, so there is nothing to confirm.");
+          }}>Confirm email</button>
+        </div>
+        {emailNote && <p className="small muted" role="status" style={{ marginBottom: 0 }}>{emailNote}</p>}
+      </form>
+    </div>
     <div style={{ display: "grid", gap: 16 }}>
       {svcSettings(data.tenant).apiEnabled && <div className="card">
         <h3 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Reseller API key</h3>
         <p className="muted small">Endpoint: <code>POST https://{data.tenant.address}/api/v2</code> with <code>key</code> + <code>action</code> (services, balance, add, status, refill, cancel; add <code>runs</code> + <code>interval</code> for drip-feed). Full docs are in the API tab. Generating a new key disables the old one.</p>
         {apiKey && <div className="toast toast-ok"><code style={{ overflowWrap: "anywhere" }}>{apiKey}</code>
           <button className="btn btn-sm" style={{ marginInlineStart: 10 }} onClick={() => { navigator.clipboard.writeText(apiKey); ok("API key copied."); }}><Copy size={14} aria-hidden /> Copy</button></div>}
-        <button className="btn btn-primary" disabled={apiBusy} onClick={async () => {
+        <button className="btn btn-primary btn-block" disabled={apiBusy} onClick={async () => {
           if (!(await askConfirm("Generate a new API key? The old key stops working immediately."))) return;
           setApiBusy(true); try { const r = await run({ action: "c.api-key" }); setApiKey(r.apiKey); ok(r.message); } catch (ex) { err(ex); } finally { setApiBusy(false); }
         }}>{apiBusy ? <Processing /> : "Generate API key"}</button>
       </div>}
-      <form className="card" onSubmit={async (e) => {
-        e.preventDefault();
-        try { await run({ action: "c.change-password", ...pw }, "Password changed."); setPw({ current: "", next: "" }); } catch (ex) { err(ex); }
-      }}>
-        <h3 style={{ fontSize: "1.2rem", marginBottom: 12 }}>Change password</h3>
-        <Field label="Current password"><input className="input" type="password" name="current" autoComplete="current-password" required value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>
-        <Field label="New password"><input className="input" type="password" name="next" autoComplete="new-password" required minLength={8} value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></Field>
-        <button className="btn">Change password</button>
-      </form>
       <div className="card">
         <h3 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Two-factor authentication {data.user.totp_enabled ? <span className="chip">on</span> : <span className="chip">off</span>}</h3>
         <p className="muted small">Protect login with an authenticator app (Google Authenticator, Authy). Setup shows the secret once.</p>
-        <Field label="Account password"><input className="input" type="password" name="totpPassword" autoComplete="current-password" value={totp.password} onChange={(e) => setTotp({ ...totp, password: e.target.value })} /></Field>
-        {!data.user.totp_enabled && <button className="btn" onClick={async () => {
+        <PasswordField label="Account password" name="totpPassword" autoComplete="current-password"
+          value={totp.password} onChange={(v) => setTotp({ ...totp, password: v })} />
+        {!data.user.totp_enabled && <button className="btn btn-outline btn-block" onClick={async () => {
           try { const r = await run({ action: "c.totp-setup", password: totp.password }); setTotp({ ...totp, secret: r.secret, otpauth: r.otpauth }); ok(r.message); }
           catch (e) { err(e); }
         }}>Start 2FA setup</button>}
@@ -1120,12 +1291,12 @@ function Account({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string
           <div className="small muted" style={{ overflowWrap: "anywhere", marginTop: 6 }}>{totp.otpauth}</div>
         </div>}
         <Field label="6-digit code"><input className="input" name="totpCode" inputMode="numeric" autoComplete="one-time-code" value={totp.code} onChange={(e) => setTotp({ ...totp, code: e.target.value })} placeholder="123456…" /></Field>
-        <div className="row">
-          {!data.user.totp_enabled && <button className="btn btn-primary" onClick={async () => {
+        <div style={{ display: "grid", gap: 10 }}>
+          {!data.user.totp_enabled && <button className="btn btn-primary btn-block" onClick={async () => {
             try { await run({ action: "c.totp-confirm", code: totp.code }, "2FA enabled. Future logins need the code."); setTotp({ password: "", code: "", secret: "", otpauth: "" }); }
             catch (e) { err(e); }
           }}>Confirm and enable</button>}
-          {data.user.totp_enabled && <button className="btn btn-danger" onClick={async () => {
+          {data.user.totp_enabled && <button className="btn btn-danger btn-block" onClick={async () => {
             if (!(await askConfirm("Disable 2FA?"))) return;
             try { await run({ action: "c.totp-disable", password: totp.password, code: totp.code }, "2FA disabled."); }
             catch (e) { err(e); }
@@ -1137,14 +1308,15 @@ function Account({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string
         try { await run({ action: "c.notification-prefs", prefs }, "Notification preferences saved."); } catch (ex) { err(ex); }
       }}>
         <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Notification preferences</h3>
-        {[["order_updates", "Order updates"], ["payment_updates", "Payment updates"], ["ticket_replies", "Ticket replies"], ["promotions", "Promotions & announcements"]].map(([key, label]) => (
+        {([["order_updates", "Order updates"], ["payment_updates", "Payment updates"], ["ticket_replies", "Ticket replies"], ["promotions", "Promotions & announcements"]] as [string, string][]).map(([key, label]) => (
           <label key={key} className="row" style={{ marginBottom: 10 }}>
             <input type="checkbox" checked={prefs[key] !== false} onChange={(e) => setPrefs({ ...prefs, [key]: e.target.checked })} /> {label}
           </label>
         ))}
-        <button className="btn">Save preferences</button>
+        <button className="btn btn-outline btn-block">Save preferences</button>
       </form>
     </div>
+    </div>}
   </div>);
 }
 
@@ -1224,7 +1396,7 @@ function ApiTab({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string)
   return (<div className="grid grid-2" style={{ alignItems: "start" }}>
     <div className="card">
       <h2 style={{ fontSize: "1.35rem", marginBottom: 8 }}>Reseller API</h2>
-      <p className="muted">Order programmatically from your own panel or website. Standard SMM API v2 format, server-priced in USD.</p>
+      <p className="muted">Order programmatically from your own panel or website. Standard SMM API v2 format. Prices follow your display currency; the wallet itself is kept in USD.</p>
       <Field label="Endpoint"><span className="endpoint-box"><code>POST {endpoint}</code><CopyBtn text={endpoint} label="Copy endpoint" /></span></Field>
       <p className="small muted">On the main site address use <code>POST /api/v2?panel={slug}</code> instead — same key, same actions.</p>
       {apiKey && <div className="toast toast-ok key-box"><span>Copy it now — it is shown once only.</span>
@@ -1233,7 +1405,7 @@ function ApiTab({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string)
         if (!(await askConfirm("Generate a new API key? The old key stops working immediately."))) return;
         setApiBusy(true); try { const r = await run({ action: "c.api-key" }); setApiKey(r.apiKey); ok(r.message); } catch (e) { err(e); } finally { setApiBusy(false); }
       }}>{apiBusy ? <Processing /> : "Generate API key"}</button>
-      <p className="small muted" style={{ marginTop: 12 }}>Your key is shown once only. Wallet balance (USD): <strong>{money(data.balance)}</strong>.</p>
+      <p className="small muted" style={{ marginTop: 12 }}>Your key is shown once only. Wallet balance: <strong>{money(data.balance)}</strong>.</p>
     </div>
     <div className="card">
       <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Actions</h3>

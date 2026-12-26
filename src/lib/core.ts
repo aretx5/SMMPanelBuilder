@@ -13,21 +13,33 @@ export const cleanEmail = (e: unknown) => s(e).trim().toLowerCase();
 // { dripFeedEnabled, multipleOrderEnabled, apiEnabled, showApiPage,
 //   packagesEnabled, packageQuantities:number[], defaultQuantity:number,
 //   showPricePer1000:boolean, priceDisplay:'per1000'|'per100'|'per10000',
-//   showPopularBadge:boolean, popularServiceIds:string[] }
+//   showPopularBadge:boolean, popularServiceIds:string[],
+//   cancelFailedAuto:boolean, avgTimeEnabled:boolean, fastOrderEnabled:boolean,
+//   discountEnabled:boolean, discountTiers:{spent:number,pct:number}[],
+//   affiliateEnabled:boolean, top10Enabled:boolean, displayCurrencies:string[] }
 // Unknown JSON-safe keys are preserved (size-capped) so admin UI additions
 // never silently lose data.
+export type DiscountTier = { spent: number; pct: number };
 export type ServiceSettings = Record<string, unknown> & {
   dripFeedEnabled: boolean; multipleOrderEnabled: boolean; apiEnabled: boolean;
   showApiPage: boolean; packagesEnabled: boolean; packageQuantities: number[];
   defaultQuantity: number; showPricePer1000: boolean;
   priceDisplay: "per1000" | "per100" | "per10000";
   showPopularBadge: boolean; popularServiceIds: string[];
+  cancelFailedAuto: boolean; avgTimeEnabled: boolean; fastOrderEnabled: boolean;
+  discountEnabled: boolean; discountTiers: DiscountTier[];
+  affiliateEnabled: boolean; top10Enabled: boolean; displayCurrencies: string[];
 };
+export const DEFAULT_DISPLAY_CURRENCIES = ["USD", "PKR", "CAD", "EUR", "BDT", "INR"];
 export const DEFAULT_SERVICE_SETTINGS: ServiceSettings = {
   dripFeedEnabled: true, multipleOrderEnabled: true, apiEnabled: true,
-  showApiPage: true, packagesEnabled: true, packageQuantities: [100, 500, 1000, 5000, 10000],
-  defaultQuantity: 1000, showPricePer1000: true, priceDisplay: "per1000",
+  showApiPage: true, packagesEnabled: true, packageQuantities: [100, 500, 1000, 2500, 5000],
+  defaultQuantity: 100, showPricePer1000: true, priceDisplay: "per1000",
   showPopularBadge: true, popularServiceIds: [],
+  cancelFailedAuto: false, avgTimeEnabled: true, fastOrderEnabled: true,
+  discountEnabled: false, discountTiers: [],
+  affiliateEnabled: true, top10Enabled: false,
+  displayCurrencies: [...DEFAULT_DISPLAY_CURRENCIES],
 };
 const asRecord = (v: unknown): Record<string, unknown> | null => {
   if (typeof v === "string") { try { v = JSON.parse(v); } catch { return null; } }
@@ -74,18 +86,107 @@ export function normalizeServiceSettings(input: unknown): ServiceSettings {
   const popularIds = pickList(o, ["popularServiceIds", "popular_service_ids", "popularServices", "popularIds"]);
   const popularServiceIds = popularIds === undefined ? []
     : [...new Set(popularIds.map((x) => s(x).trim()).filter(Boolean))].slice(0, 200);
+  const cancelFailedAuto = pickBool(o, ["cancelFailedAuto", "cancel_failed_auto", "autoCancelFailed", "auto_cancel_failed", "cancelFailedOrdersAuto"]);
+  const avgTimeEnabled = pickBool(o, ["avgTimeEnabled", "avg_time_enabled", "showAvgTime", "show_avg_time", "averageTimeEnabled"]);
+  const fastOrderEnabled = pickBool(o, ["fastOrderEnabled", "fast_order_enabled", "showFastOrder", "fastOrder"]);
+  const discountEnabled = pickBool(o, ["discountEnabled", "discount_enabled", "discountsEnabled", "showDiscount"]);
+  const affiliateEnabled = pickBool(o, ["affiliateEnabled", "affiliate_enabled", "showAffiliate", "affiliatesEnabled"]);
+  const top10Enabled = pickBool(o, ["top10Enabled", "top10_enabled", "top_10_enabled", "showTop10", "show_top_10", "topUsersEnabled"]);
+  // Discount tiers: [{spent,pct}] (aliases threshold/min_spent, percent/discount_pct).
+  let rawTiers: unknown = o.discountTiers ?? o.discount_tiers ?? o.discount_tier_list;
+  if (typeof rawTiers === "string" && rawTiers.trim()) {
+    try { rawTiers = JSON.parse(rawTiers); } catch { throw new HttpError(400, "discountTiers must be an array of {spent, pct}."); }
+  }
+  if (rawTiers !== undefined && !Array.isArray(rawTiers)) throw new HttpError(400, "discountTiers must be an array of {spent, pct}.");
+  const tierBySpent = new Map<number, number>();
+  for (const raw of (rawTiers as unknown[] | undefined) ?? []) {
+    const t = asRecord(raw);
+    if (!t) continue;
+    const spent = Number(t.spent ?? t.threshold ?? t.minSpent ?? t.min_spent ?? t.amount);
+    const pct = Number(t.pct ?? t.percent ?? t.discountPct ?? t.discount_pct ?? t.discount);
+    if (!Number.isFinite(spent) || spent < 0 || !Number.isFinite(pct)) continue;
+    const key = Math.round(spent * 1e6) / 1e6;
+    tierBySpent.set(key, Math.max(tierBySpent.get(key) ?? 0, Math.min(90, Math.max(0, pct))));
+  }
+  const discountTiers: DiscountTier[] = [...tierBySpent.entries()]
+    .map(([spent, pct]) => ({ spent, pct }))
+    .sort((a, b) => a.spent - b.spent)
+    .slice(0, 10);
+  const currencyList = pickList(o, ["displayCurrencies", "display_currencies", "currencies", "currencyList"]);
+  const displayCurrencies = currencyList === undefined ? [...DEFAULT_DISPLAY_CURRENCIES]
+    : ["USD", ...new Set(currencyList.map((x) => s(x).trim().toUpperCase())
+        .filter((x) => /^[A-Z]{3}$/.test(x) && x !== "USD"))].slice(0, 20);
   Object.assign(out, {
     dripFeedEnabled: drip ?? true, multipleOrderEnabled: multi ?? true,
     apiEnabled: api ?? true, showApiPage: api ?? true,
     packagesEnabled: pkgs ?? true, packageQuantities, defaultQuantity,
     showPricePer1000: priceDisplay === "per1000", priceDisplay,
     showPopularBadge: popular ?? true, popularServiceIds,
+    cancelFailedAuto: cancelFailedAuto ?? false,
+    avgTimeEnabled: avgTimeEnabled ?? true,
+    fastOrderEnabled: fastOrderEnabled ?? true,
+    discountEnabled: discountEnabled ?? false,
+    discountTiers,
+    affiliateEnabled: affiliateEnabled ?? true,
+    top10Enabled: top10Enabled ?? false,
+    displayCurrencies,
   });
   return out as ServiceSettings;
 }
 export function parseServiceSettings(raw: unknown): ServiceSettings {
   try { return normalizeServiceSettings(asRecord(raw) ?? {}); }
-  catch { return { ...DEFAULT_SERVICE_SETTINGS }; }
+  catch { return { ...DEFAULT_SERVICE_SETTINGS, packageQuantities: [...DEFAULT_SERVICE_SETTINGS.packageQuantities],
+    discountTiers: [], displayCurrencies: [...DEFAULT_DISPLAY_CURRENCIES] }; }
+}
+
+/** Tier discount % for a buyer who has spent `spent` so far. 0 when the
+ *  tenant's discount feature is off or no tier threshold is reached. */
+export function discountTierPct(
+  settings: Pick<ServiceSettings, "discountEnabled" | "discountTiers"> | null | undefined,
+  spent: number,
+): number {
+  if (!settings?.discountEnabled || !Number.isFinite(spent)) return 0;
+  let pct = 0;
+  for (const tier of settings.discountTiers ?? []) {
+    if (tier.spent <= spent) pct = Math.max(pct, Math.min(90, Math.max(0, Number(tier.pct) || 0)));
+  }
+  return pct;
+}
+/** Effective discount: the better of the per-user discount_pct (always on,
+ *  pre-existing feature) and the spent-tier pct (only when discountEnabled). */
+export function effectiveDiscountPct(
+  settings: Pick<ServiceSettings, "discountEnabled" | "discountTiers"> | null | undefined,
+  userDiscountPct: number,
+  spent: number,
+): number {
+  const userPct = Math.min(90, Math.max(0, Number(userDiscountPct) || 0));
+  return Math.min(90, Math.max(userPct, discountTierPct(settings, spent)));
+}
+export type EffectiveRate = {
+  ratePer1000: string; listCharge: string; charge: string;
+  discountPct: number; tierPct: number; customPrice: boolean;
+};
+/** Pure pricing helper shared by placeOrder (and therefore drip runs, which
+ *  place real orders). A per-user custom price replaces the list rate; for
+ *  kind='custom' services the rate is a fixed price, not per-1000. */
+export function effectiveRate(opts: {
+  listRate: string | number; customRate?: string | number | null;
+  kind?: string; quantity: number; userDiscountPct?: number;
+  settings?: Pick<ServiceSettings, "discountEnabled" | "discountTiers"> | null;
+  spent?: number;
+}): EffectiveRate {
+  const customPrice = opts.customRate != null && s(opts.customRate).trim() !== ""
+    && Number.isFinite(Number(opts.customRate)) && Number(opts.customRate) > 0;
+  const ratePer1000 = customPrice ? s(opts.customRate) : s(opts.listRate);
+  const qty = Math.floor(opts.quantity);
+  const listCharge = opts.kind === "custom"
+    ? fromMicro(toMicro(ratePer1000)) : chargeFor(ratePer1000, qty);
+  const tierPct = discountTierPct(opts.settings, Number(opts.spent ?? 0));
+  const discountPct = effectiveDiscountPct(opts.settings, Number(opts.userDiscountPct ?? 0), Number(opts.spent ?? 0));
+  const chargeMicro = discountPct > 0
+    ? (toMicro(listCharge) * BigInt(Math.round((100 - discountPct) * 100))) / 10000n
+    : toMicro(listCharge);
+  return { ratePer1000, listCharge, charge: fromMicro(chargeMicro), discountPct, tierPct, customPrice };
 }
 
 export type RegistrationField = {
@@ -205,11 +306,15 @@ export async function userFromSession(rawToken: string | undefined): Promise<Row
   if (!rawToken) return null;
   const row = await one(`SELECT u.* FROM sessions se JOIN users u ON u.id=se.user_id
     WHERE se.token_hash=$1 AND se.expires_at > now() AND u.status='active'`, [sha256(rawToken)]);
+  // Throttled last-seen touch (at most one write per 5 min per user).
+  if (row) await query(`UPDATE users SET last_seen_at=now() WHERE id=$1
+    AND (last_seen_at IS NULL OR last_seen_at < now() - interval '5 minutes')`, [row.id]).catch(() => []);
   return row;
 }
 async function makeSession(userId: string): Promise<string> {
   const raw = token();
   await query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2, now() + interval '7 days')", [sha256(raw), userId]);
+  await query("UPDATE users SET last_seen_at=now() WHERE id=$1", [userId]).catch(() => []);
   return raw;
 }
 export const publicUser = (u: Row) => ({ id: u.id, email: u.email, name: u.name, role: u.role, tenant_id: u.tenant_id, panel_limit: u.panel_limit, referral_code: u.referral_code, currency: u.currency, language: u.language, status: u.status, discount_pct: u.discount_pct ?? 0, totp_enabled: Boolean(u.totp_enabled), custom_fields: parseCustomFields(u.custom_fields_json) });
@@ -474,22 +579,37 @@ export async function placeOrder(opts: { tenant: Row; userId: string; serviceId:
     const qty = Math.floor(opts.quantity);
     if (!Number.isFinite(qty) || qty < Number(svc.min_qty) || qty > Number(svc.max_qty))
       throw new HttpError(400, `Quantity must be between ${svc.min_qty} and ${svc.max_qty}.`);
-    const buyer = (await q("SELECT discount_pct FROM users WHERE id=$1", [userId]))[0];
-    const discountPct = Math.min(90, Math.max(0, Number(buyer?.discount_pct ?? 0)));
-    const listCharge = svc.kind === "custom" ? fromMicro(toMicro(s(svc.rate_per_1000))) : chargeFor(s(svc.rate_per_1000), qty);
-    const chargeMicro = discountPct > 0
-      ? (toMicro(listCharge) * BigInt(Math.round((100 - discountPct) * 100))) / 10000n
-      : toMicro(listCharge);
-    const charge = fromMicro(chargeMicro);
-    const cost = svc.kind === "custom" ? fromMicro(toMicro(s(svc.cost_per_1000))) : chargeFor(s(svc.cost_per_1000), qty);
     const freshTenant = (await q("SELECT * FROM tenants WHERE id=$1", [tenant.id]))[0] ?? tenant;
+    const settings = parseServiceSettings(freshTenant.service_settings_json);
+    const buyer = (await q("SELECT discount_pct FROM users WHERE id=$1", [userId]))[0];
+    const customRow = (await q(`SELECT rate_per_1000 FROM user_service_prices
+      WHERE tenant_id=$1 AND user_id=$2 AND service_id=$3`, [tenant.id, userId, svc.id]).catch(() => []))[0];
+    // Tier base: buyer's lifetime spent on this panel (SUM of order charges).
+    let spentSoFar = 0;
+    if (settings.discountEnabled && settings.discountTiers.length) {
+      const spentRow = (await q(`SELECT coalesce(sum(charge),0) AS total FROM orders
+        WHERE tenant_id=$1 AND user_id=$2`, [tenant.id, userId]))[0];
+      spentSoFar = Number(spentRow?.total ?? 0);
+    }
+    const pricing = effectiveRate({
+      listRate: s(svc.rate_per_1000), customRate: customRow ? s(customRow.rate_per_1000) : null,
+      kind: s(svc.kind), quantity: qty,
+      userDiscountPct: Number(buyer?.discount_pct ?? 0), settings, spent: spentSoFar,
+    });
+    const { discountPct, charge } = pricing;
+    const chargeMicro = toMicro(charge);
+    const cost = svc.kind === "custom" ? fromMicro(toMicro(s(svc.cost_per_1000))) : chargeFor(s(svc.cost_per_1000), qty);
     await assertCanAcceptOrder(freshTenant, chargeMicro, q);
     const orderId = id();
     await moveMoney(q, s(tenant.id), userId, -toMicro(charge), "order", `order:${orderId}`, `Order: ${s(svc.name)}`);
     await q(`INSERT INTO orders(id,tenant_id,user_id,service_id,service_name,link,quantity,charge,cost,status,idempotency_key,note,provider_id)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10,$11,$12)`,
       [orderId, tenant.id, userId, svc.id, svc.name, opts.link.trim(), qty, charge, cost, opts.idempotencyKey, opts.note || "", svc.provider_id ?? null]);
-    await logOrderEvent(s(tenant.id), orderId, "created", `${s(svc.name)} x ${qty}; charged $${charge}${discountPct > 0 ? ` (${discountPct}% user discount)` : ""}`, userId, q);
+    const priceNotes = [
+      pricing.customPrice ? `custom price $${pricing.ratePer1000}${svc.kind === "custom" ? " fixed" : "/1000"}` : "",
+      discountPct > 0 ? `${discountPct}% discount${pricing.tierPct >= discountPct && pricing.tierPct > 0 ? " (spent tier)" : " (user)"}` : "",
+    ].filter(Boolean).join(", ");
+    await logOrderEvent(s(tenant.id), orderId, "created", `${s(svc.name)} x ${qty}; charged $${charge}${priceNotes ? ` (${priceNotes})` : ""}`, userId, q);
     await notify(q, s(tenant.id), userId, "Order placed", `${s(svc.name)} × ${qty} — $${charge}`);
     return (await q("SELECT * FROM orders WHERE id=$1", [orderId]))[0];
   });
@@ -897,6 +1017,7 @@ export async function importProviderServices(tenant: Row, providerId: string, ma
 export const PROVIDER_STATUS: Record<string, string> = {
   Pending: "pending", "In progress": "in_progress", Processing: "processing",
   Completed: "completed", Partial: "partial", Canceled: "canceled", Cancelled: "canceled",
+  Failed: "failed", Error: "failed",
 };
 export async function syncOrderFromProvider(order: Row): Promise<Row> {
   if (!order.provider_order_id) return order;
@@ -909,7 +1030,20 @@ export async function syncOrderFromProvider(order: Row): Promise<Row> {
   const mapped = PROVIDER_STATUS[s(res.status)];
   if (!mapped) return order;
   if (mapped === "completed") return completeOrder(s(order.tenant_id), s(order.id));
-  if (mapped === "canceled") return refundOrder(s(order.tenant_id), s(order.id), "full");
+  // Provider-canceled orders have always auto-refunded in full (refundOrder
+  // is exactly-once). Provider-"failed" orders only auto-refund when the
+  // tenant enabled cancelFailedAuto; otherwise they wait for admin review.
+  if (mapped === "canceled") return refundOrder(s(order.tenant_id), s(order.id), "full", undefined, "Provider canceled the order");
+  if (mapped === "failed") {
+    const tenant = await one("SELECT service_settings_json FROM tenants WHERE id=$1", [order.tenant_id]);
+    if (parseServiceSettings(tenant?.service_settings_json).cancelFailedAuto)
+      return refundOrder(s(order.tenant_id), s(order.id), "full", undefined, "Provider failed the order (auto-cancel on)");
+    await query(`UPDATE orders SET status='needs_review',note=$1,updated_at=now()
+      WHERE id=$2 AND status NOT IN ('completed','canceled','partial')`,
+      [`Provider reported: ${s(res.status)}. Enable "auto-cancel failed orders" or cancel/refund manually.`, order.id]);
+    await logOrderEvent(s(order.tenant_id), s(order.id), "provider_failed", `Provider status: ${s(res.status)} (auto-cancel off)`);
+    return (await one("SELECT * FROM orders WHERE id=$1", [order.id]))!;
+  }
   if (mapped === "partial") return refundOrder(s(order.tenant_id), s(order.id), "partial", Number(res.remains) || 0);
   await query(`UPDATE orders SET status=$1,
       start_count=COALESCE($2,start_count), remains=COALESCE($3,remains), updated_at=now() WHERE id=$4`,

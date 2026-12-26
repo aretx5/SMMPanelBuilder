@@ -7,7 +7,7 @@ import {
   Users, LifeBuoy, BadgePercent, MonitorSmartphone, Search, Play, TrendingUp, MousePointerClick,
 } from "lucide-react";
 import { Header, Footer, api, useLoad, useMsg, Field, Loading, money, ThemePreview, BusyBtn, SocialBadge, navColor, type R } from "./ui";
-import { THEMES } from "@/lib/themes";
+import { THEMES, LANDING_LAYOUTS, CURRENCY_OPTIONS, LANGUAGES } from "@/lib/themes";
 
 const FEATURES = [
   [Store, "Your own storefront", "Customers register on your panel, add funds and order under your brand, on your panel link, subdomain or your own domain."],
@@ -84,25 +84,29 @@ export function Home() {
     <main className="pf6-home">
       {/* ---------- Dark premium hero ---------- */}
       <section className="pf6-hero">
-        <div className="wrap-wide pf6-hero-grid">
-          <div className="pf6-hero-copy">
-            <h1>Launch your own <span className="pf6-grad">SMM panel</span> and start selling today.</h1>
-            <p className="pf6-lead">Pick a name, choose a layout theme, connect a provider and open for business on your own panel link. Customers, wallet, drip-feed, promocodes, payments and support are built in — you set the prices and collect the money.</p>
-            <div className="pf6-cta-row">
-              <Link className="pf6-btn pf6-btn-primary pf6-btn-lg" href="/signup">Start now — it&apos;s free <ArrowRight size={18} aria-hidden /></Link>
-              <Link className="pf6-btn pf6-btn-ghost pf6-btn-lg" href="/panel/demo"><Play size={17} aria-hidden /> View demo</Link>
-            </div>
-            <ul className="pf6-ticks">
-              <li><Check size={16} aria-hidden /> Free to start, no activation fee</li>
-              <li><Check size={16} aria-hidden /> 5% only on completed orders</li>
-              <li><Check size={16} aria-hidden /> No sale, no fee</li>
-            </ul>
-            <div className="pf6-hero-stats">
-              {[["12", "Layout themes, light + dark"], ["20+", "Payment methods to enable"], ["API v2", "Reseller + admin API"], ["47", "Currencies · 33 languages"]].map(([v, k]) => (
-                <div key={k} className="pf6-hero-stat"><strong>{v}</strong><span>{k}</span></div>
-              ))}
-            </div>
+        <div className="wrap-wide pf6-hero-center">
+          <span className="pf6-eyebrow">Your panel · Your prices · Your customers</span>
+          <h1>Launch your own <span className="pf6-grad">SMM panel</span> and start selling today.</h1>
+          <p className="pf6-lead">Pick a name, choose a layout theme, connect a provider and open for business on your own panel link. Customers, wallet, drip-feed, promocodes, payments and support are built in — you set the prices and collect the money.</p>
+          <div className="pf6-cta-row">
+            <Link className="pf6-btn pf6-btn-gradient pf6-btn-lg" href="/signup">Start now — it&apos;s free <ArrowRight size={18} aria-hidden /></Link>
+            <Link className="pf6-btn pf6-btn-ghost pf6-btn-lg" href="/panel/demo"><Play size={17} aria-hidden /> View demo</Link>
           </div>
+          <ul className="pf6-ticks">
+            <li><Check size={16} aria-hidden /> Free to start, no activation fee</li>
+            <li><Check size={16} aria-hidden /> 5% only on completed orders</li>
+            <li><Check size={16} aria-hidden /> No sale, no fee</li>
+          </ul>
+          <div className="pf6-hero-bigstats">
+            {[[String(THEMES.length), "Layout themes, light + dark"],
+              [String(CURRENCY_OPTIONS.length), "Display currencies at live rates"],
+              [String(LANGUAGES.length), "Panel languages, RTL included"],
+              [String(LANDING_LAYOUTS.length), "Landing layouts for your storefront"]].map(([v, k]) => (
+              <div key={k} className="pf6-hero-bigstat"><strong>{v}</strong><span>{k}</span></div>
+            ))}
+          </div>
+        </div>
+        <div className="wrap-wide pf6-hero-mockwrap" style={{ maxWidth: 1080 }}>
           <DashboardMock />
         </div>
         <div className="wrap-wide pf6-hero-socials">
@@ -320,7 +324,7 @@ export function Features() {
         <div className="spread">
           <div><h2 style={{ fontSize: "1.35rem" }}>Languages, currencies, devices</h2>
             <p className="muted" style={{ margin: "6px 0 0", maxWidth: "62ch" }}>Language switcher with RTL for Urdu/Arabic, USD by default, with display in EUR, GBP, AED, SAR, INR and more at live rates, and a full mobile admin with bottom navigation and drawer. Full translation of every string is still being expanded.</p></div>
-          <span className="row"><span className="chip"><Languages size={14} aria-hidden /> EN / اردو / العربية + more</span><span className="chip">47 currencies · 33 languages</span><span className="chip">Light + dark</span></span>
+          <span className="row"><span className="chip"><Languages size={14} aria-hidden /> EN / اردو / العربية + more</span><span className="chip">{CURRENCY_OPTIONS.length} currencies · {LANGUAGES.length} languages</span><span className="chip">Light + dark</span></span>
         </div>
       </div>
     </div></section>

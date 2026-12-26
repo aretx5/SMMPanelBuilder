@@ -1,13 +1,18 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal } from "lucide-react";
-import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, ActionMenu, askConfirm, notify, type R } from "./ui";
-import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, TIMEZONES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
+import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2 } from "lucide-react";
+import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, askConfirm, notify, SubHead, SettingRow, SwitchRow, DisplayCurrencyProvider, useDisplayCurrency, FundsSheet, MoneyInput, SearchField, type R } from "./ui";
+import { formatDisplayMoney } from "@/lib/money";
+/** Provider balances are in the provider's own currency — never convert them. */
+const providerMoney = (balance: unknown, currency: unknown) =>
+  formatDisplayMoney(balance as number, String(currency || "USD"), 1);
+import { THEMES, CURRENCY_OPTIONS, LANGUAGES, TIMEZONES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 export function Admin({ slug }: { slug: string }) {
   const { data, error, reload } = useLoad(`/api/admin/${slug}`);
   const { ok, err, node } = useMsg();
+  const [fundsSheet, setFundsSheet] = useState(false);
   const [tab, setTabRaw] = useState(() => {
     try {
       const t = new URLSearchParams(location.search).get("tab") || "dashboard";
@@ -36,46 +41,50 @@ export function Admin({ slug }: { slug: string }) {
   const pendingTx = (data.payments ?? []).filter((x: R) => x.status === "pending").length;
   const openTickets = Number(data.stats?.open_tickets ?? 0);
   const nav = [
-    { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={20} aria-hidden />, group: "Overview" },
+    { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={20} aria-hidden />, group: "Overview", bottom: true },
     { key: "statistics", label: "Statistics", icon: <BarChart3 size={20} aria-hidden /> },
-    { key: "orders", label: "Orders", icon: <ListOrdered size={20} aria-hidden />, group: "Sales" },
-    { key: "customers", label: "Users", icon: <Users size={20} aria-hidden /> },
+    { key: "orders", label: "Orders", icon: <ListOrdered size={20} aria-hidden />, group: "Sales", bottom: true },
+    { key: "customers", label: "Users", icon: <Users key="Users" size={20} aria-hidden />, bottom: true },
     { key: "drip", label: "Drip-feed", icon: <Repeat size={20} aria-hidden /> },
     { key: "services", label: "Services", icon: <Layers size={20} aria-hidden />, group: "Catalogue" },
     { key: "services-settings", label: "Service options", icon: <SlidersHorizontal size={20} aria-hidden /> },
-    { key: "providers", label: "Providers", icon: <Plug size={20} aria-hidden /> },
+    { key: "providers", label: "Providers", icon: <Plug key="Plug" size={20} aria-hidden /> },
     { key: "top-providers", label: "Top Providers", icon: <Trophy size={20} aria-hidden /> },
     { key: "transactions", label: "Transactions", icon: <ListOrdered size={20} aria-hidden />, group: "Money", badge: pendingTx },
-    { key: "payments", label: "Payment methods", icon: <Wallet size={20} aria-hidden /> },
-    { key: "coupons", label: "Promo codes", icon: <TicketPercent size={20} aria-hidden /> },
-    { key: "wallet", label: "Profile / Wallet", icon: <Wallet size={20} aria-hidden /> },
-    { key: "tickets", label: "Support Tickets", icon: <LifeBuoy size={20} aria-hidden />, group: "Support", badge: openTickets },
-    { key: "announce", label: "Send announcement", icon: <Megaphone size={20} aria-hidden /> },
-    { key: "popups", label: "Ads / Pop-ups", icon: <Megaphone size={20} aria-hidden /> },
-    { key: "settings", label: "General", icon: <Settings2 size={20} aria-hidden />, group: "Settings" },
-    { key: "appearance", label: "Design", icon: <Palette size={20} aria-hidden /> },
-    { key: "integrations", label: "Integrations", icon: <Blocks size={20} aria-hidden /> },
-    { key: "notifications", label: "Notification settings", icon: <BellRing size={20} aria-hidden /> },
+    { key: "payments", label: "Payment methods", icon: <Wallet key="Wallet" size={20} aria-hidden /> },
+    { key: "coupons", label: "Promo codes", icon: <TicketPercent key="TicketPercent" size={20} aria-hidden /> },
+    { key: "wallet", label: "Profile / Wallet", icon: <Wallet key="Wallet" size={20} aria-hidden /> },
+    { key: "tickets", label: "Support", icon: <LifeBuoy key="LifeBuoy" size={20} aria-hidden />, group: "Support", badge: openTickets, bottom: true },
+    { key: "announce", label: "Send announcement", icon: <Megaphone key="Megaphone" size={20} aria-hidden /> },
+    { key: "popups", label: "Ads / Pop-ups", icon: <Megaphone key="Megaphone" size={20} aria-hidden /> },
+    { key: "control", label: "Control Panel", icon: <SlidersHorizontal size={20} aria-hidden />, group: "Settings", bottom: true },
+    { key: "settings", label: "General settings", icon: <Settings2 key="Settings2" size={20} aria-hidden /> },
+    { key: "appearance", label: "Design", icon: <Palette key="Palette" size={20} aria-hidden /> },
+    { key: "integrations", label: "Integrations", icon: <Blocks key="Blocks" size={20} aria-hidden /> },
+    { key: "notifications", label: "Notification settings", icon: <BellRing key="BellRing" size={20} aria-hidden /> },
     { key: "support-faq", label: "Support & FAQ", icon: <MessageSquare size={20} aria-hidden /> },
-    { key: "extra-pages", label: "Extra pages", icon: <FileText size={20} aria-hidden /> },
-    { key: "seo-blog", label: "Meta SEO Blog", icon: <Newspaper size={20} aria-hidden /> },
+    { key: "extra-pages", label: "Extra pages", icon: <FileText key="FileText" size={20} aria-hidden /> },
+    { key: "seo-blog", label: "Meta SEO Blog", icon: <Newspaper key="Newspaper" size={20} aria-hidden /> },
     { key: "child-panels", label: "Child panels", icon: <Store size={20} aria-hidden /> },
-    { key: "managers", label: "Managers", icon: <UserCog size={20} aria-hidden /> },
-    { key: "language", label: "Languages", icon: <Languages size={20} aria-hidden /> },
-    { key: "domain", label: "Domain", icon: <Globe size={20} aria-hidden /> },
-    { key: "api", label: "API", icon: <Code2 size={20} aria-hidden /> },
+    { key: "managers", label: "Managers", icon: <UserCog key="UserCog" size={20} aria-hidden /> },
+    { key: "language", label: "Languages", icon: <Languages key="Languages" size={20} aria-hidden /> },
+    { key: "domain", label: "Domain", icon: <Globe key="Globe" size={20} aria-hidden /> },
+    { key: "api", label: "API", icon: <Code2 key="Code2" size={20} aria-hidden /> },
   ];  return (
-    <div>
+    <DisplayCurrencyProvider currency={tenant.currency || "USD"}>
       <Shell title={`${tenant.name} admin`} tenant={tenant}
-        subtitle={`${tenant.address} · Free · Platform wallet (USD) ${money(tenant.platform_balance)}`}
+        subtitle={`${tenant.address} · Free · Platform wallet ${money(tenant.platform_balance)}`}
+        balance={money(tenant.platform_balance)} onBalancePlus={() => setFundsSheet(true)}
         nav={nav} tab={tab} setTab={setTab}
-        subHeader={["settings","appearance","integrations","notifications","language","domain","managers","support-faq","services-settings"].includes(tab) ? <AdminSearch go={setTab} /> : undefined}
+        subHeader={["control","settings","appearance","integrations","notifications","language","domain","managers","support-faq","services-settings"].includes(tab) ? <AdminSearch go={setTab} /> : undefined}
         headerRight={<Link className="btn btn-sm hdr-btn" href={`/panel/${slug}`} aria-label="View live panel"><ExternalLink size={15} aria-hidden /><span className="hdr-label">View panel</span></Link>}>
         <ImpersonationBanner info={data.impersonation} />
         {node}
+        {tab === "control" && <ControlPanel data={data} go={setTab} onPlus={() => setFundsSheet(true)} />}
+        {CONTROL_TITLES[tab] && <SubHead title={CONTROL_TITLES[tab]} onBack={() => setTab("control")} />}
         {tab === "dashboard" && <Dashboard data={data} go={setTab} />}
         {tab === "orders" && <Orders data={data} run={run} err={err} />}
-        {tab === "customers" && <Customers data={data} run={run} err={err} />}
+        {tab === "customers" && <Customers data={data} run={run} err={err} onPlus={() => setFundsSheet(true)} />}
         {tab === "payments" && <PaymentMethods data={data} run={run} err={err} />}
         {tab === "transactions" && <Transactions data={data} run={run} err={err} />}
         {tab === "providers" && <Providers data={data} run={run} err={err} ok={ok} />}
@@ -100,9 +109,14 @@ export function Admin({ slug }: { slug: string }) {
         {tab === "services-settings" && <ServicesSettings data={data} run={run} err={err} />}
         {tab === "wallet" && <WalletCommission data={data} run={run} err={err} slug={slug} />}
         {tab === "api" && <ApiDocs data={data} slug={slug} run={run} err={err} ok={ok} />}
-        {tab === "settings" && <Settings data={data} run={run} err={err} ok={ok} />}
+        {tab === "settings" && <Settings data={data} run={run} err={err} ok={ok} go={setTab} />}
+        <FundsSheet open={fundsSheet} onClose={() => setFundsSheet(false)}
+          balance={money(tenant.platform_balance)}
+          addLabel="Add funds" addSub="Top up your platform wallet (owner approval credits it)"
+          redeemSub="Create & manage promo codes your customers redeem"
+          onAddFunds={() => setTab("wallet")} onRedeemNav={() => setTab("coupons")} />
       </Shell>
-    </div>
+    </DisplayCurrencyProvider>
   );
 }
 type Run = (b: R, m?: string) => Promise<R>;
@@ -114,6 +128,116 @@ function parseJsonish<T>(v: unknown, fallback: T): T {
   return v as T;
 }
 const slugify = (v: string) => v.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+/** Control Panel destinations -> sub-page title (back arrow returns to the list). */
+const CONTROL_TITLES: Record<string, string> = {
+  providers: "Providers", payments: "Payment methods",
+  appearance: "Design", managers: "Managers", language: "Languages",
+  "support-faq": "Support and FAQ", integrations: "Integrations",
+  notifications: "Notifications", announce: "Notify users", coupons: "Promo codes",
+  "extra-pages": "Extra pages", "seo-blog": "Meta / SEO / Blog", api: "API",
+};
+const TILE = ["#2563eb", "#0891b2", "#db2777", "#ea580c", "#16a34a", "#7c3aed", "#ca8a04", "#dc2626", "#0d9488", "#4f46e5", "#c026d3", "#65a30d", "#0284c7", "#9333ea"];
+function ControlPanel({ data, go, onPlus }: { data: R; go: (t: string) => void; onPlus: () => void }) {
+  const rows: [string, string, string, React.ReactNode][] = [
+    ["settings", "General settings", "Panel, currency, services, discount, affiliate", <Settings2 key="Settings2" size={20} aria-hidden />],
+    ["providers", "Providers", `${(data.providers ?? []).length} connected`, <Plug key="Plug" size={20} aria-hidden />],
+    ["payments", "Payment methods", `${(data.paymentMethods ?? []).length} methods`, <Wallet key="Wallet" size={20} aria-hidden />],
+    ["appearance", "Design", "Logo, favicon, theme and colours", <Palette key="Palette" size={20} aria-hidden />],
+    ["managers", "Managers", "Team access and permissions", <UserCog key="UserCog" size={20} aria-hidden />],
+    ["language", "Languages", "Panel language and currency", <Languages key="Languages" size={20} aria-hidden />],
+    ["support-faq", "Support and FAQ", "Help centre answers", <LifeBuoy key="LifeBuoy" size={20} aria-hidden />],
+    ["integrations", "Integrations", "Analytics, chat, email, webhooks", <Blocks key="Blocks" size={20} aria-hidden />],
+    ["notifications", "Notifications", "When you and customers get alerts", <BellRing key="BellRing" size={20} aria-hidden />],
+    ["announce", "Notify users", "Send an announcement to customers", <Megaphone key="Megaphone" size={20} aria-hidden />],
+    ["coupons", "Promo codes", `${(data.coupons ?? []).length} codes`, <TicketPercent key="TicketPercent" size={20} aria-hidden />],
+    ["extra-pages", "Extra pages", "Terms, privacy and custom pages", <FileText key="FileText" size={20} aria-hidden />],
+    ["seo-blog", "Meta / SEO / Blog", "Search listing and blog posts", <Newspaper key="Newspaper" size={20} aria-hidden />],
+    ["api", "API", "Reseller API and admin key", <Code2 key="Code2" size={20} aria-hidden />],
+  ];
+  return (<div>
+    <div className="soc-head-pills">
+      <span className="soc-head-pill plain">{data.tenant.name}</span>
+      <span className="soc-head-pill">{money(data.tenant.platform_balance)}
+        <button type="button" className="soc-plus" aria-label="Redeem code or add funds" onClick={onPlus}><Plus size={16} aria-hidden /></button>
+      </span>
+    </div>
+    <div className="soc-list">
+      {rows.map(([key, title, sub, icon], i) => (
+        <SettingRow key={key} icon={icon} color={TILE[i % TILE.length]} title={title} sub={sub} onClick={() => go(key)} />
+      ))}
+    </div>
+  </div>);
+}
+
+/** Normalised tenant.service_settings (backend contract + legacy aliases).
+    Always merge saves over `raw` so unknown/newer keys are never dropped. */
+function readSvcSettings(tenant: R) {
+  const raw = parseJsonish<R>(tenant?.service_settings, {});
+  const bool = (dflt: boolean, ...keys: string[]) => {
+    for (const k of keys) if (raw[k] !== undefined) return raw[k] === true || raw[k] === "true" || raw[k] === 1;
+    return dflt;
+  };
+  const rawPackages = parseJsonish<unknown[]>(raw.packageQuantities ?? raw.packages ?? raw.package_quantities, []);
+  const defaults = [100, 500, 1000, 2500, 5000];
+  const packageQuantities = [0, 1, 2, 3, 4].map((i) => Math.max(1, Math.round(Number(rawPackages[i]) || defaults[i])));
+  const tiersRaw = parseJsonish<R[]>(raw.discountTiers ?? raw.discount_tiers, []);
+  const currenciesRaw = parseJsonish<string[]>(raw.displayCurrencies ?? raw.display_currencies, []);
+  const displayCurrencies = [...new Set(["USD", ...(Array.isArray(currenciesRaw) ? currenciesRaw.map(String) : [])])];
+  const cfg = {
+    cancelFailedAuto: bool(false, "cancelFailedAuto", "cancel_failed_auto"),
+    dripFeedEnabled: bool(true, "dripFeedEnabled", "drip_feed_enabled", "dripFeed"),
+    avgTimeEnabled: bool(true, "avgTimeEnabled", "showAvgCompletion", "show_avg_completion", "avgCompletion"),
+    showApiPage: bool(true, "showApiPage", "show_api_page", "apiEnabled"),
+    multipleOrderPage: bool(true, "multipleOrderPage", "multiple_order_page", "multipleOrderEnabled", "massOrderEnabled"),
+    formPackagesAuto: bool(true, "formPackagesAuto", "form_packages_auto", "packagesEnabled"),
+    packageQuantities,
+    defaultQuantity: Math.max(1, Math.round(Number(raw.defaultQuantity ?? raw.defaultPackageQuantity
+      ?? packageQuantities[Math.min(5, Math.max(1, Number(raw.defaultPackage) || 1)) - 1]) || 100)),
+    fastOrderEnabled: bool(false, "fastOrderEnabled", "fast_order_enabled"),
+    discountEnabled: bool(false, "discountEnabled", "discount_enabled"),
+    discountTiers: (Array.isArray(tiersRaw) ? tiersRaw : []).map((t) => ({
+      spent: String(t?.spent ?? ""), pct: String(t?.pct ?? ""),
+    })),
+    affiliateEnabled: bool(true, "affiliateEnabled", "affiliate_enabled"),
+    top10Enabled: bool(false, "top10Enabled", "top10_enabled", "topTenEnabled"),
+    displayCurrencies,
+    darkLogoUrl: String(raw.darkLogoUrl ?? raw.dark_logo_url ?? ""),
+    priceDisplay: (raw.priceDisplay ?? raw.price_display) === "per1" ? "per1" : "per1000",
+    showPopularMark: bool(false, "showPopularMark", "show_popular_mark", "popularMark"),
+  };
+  return { raw, cfg };
+}
+type SvcCfg = ReturnType<typeof readSvcSettings>["cfg"];
+/** Full service-settings payload: contract fields + legacy mirrors, merged over raw. */
+function svcPayload(raw: R, cfg: SvcCfg): R {
+  const tiers = cfg.discountTiers
+    .map((t) => ({ spent: Math.max(0, Number(t.spent) || 0), pct: Math.min(90, Math.max(0, Number(t.pct) || 0)) }))
+    .filter((t) => t.spent > 0 && t.pct > 0)
+    .sort((a, b) => a.spent - b.spent);
+  const quantities = cfg.packageQuantities.map((q) => Math.max(1, Math.round(Number(q) || 0)));
+  const defaultQuantity = quantities.includes(cfg.defaultQuantity) ? cfg.defaultQuantity : quantities[0];
+  return {
+    ...raw,
+    cancelFailedAuto: cfg.cancelFailedAuto,
+    dripFeedEnabled: cfg.dripFeedEnabled,
+    avgTimeEnabled: cfg.avgTimeEnabled, showAvgCompletion: cfg.avgTimeEnabled,
+    showApiPage: cfg.showApiPage,
+    multipleOrderPage: cfg.multipleOrderPage, multipleOrderEnabled: cfg.multipleOrderPage,
+    formPackagesAuto: cfg.formPackagesAuto, packagesEnabled: cfg.formPackagesAuto,
+    packageQuantities: quantities, packages: quantities,
+    defaultQuantity, defaultPackageQuantity: defaultQuantity,
+    defaultPackage: quantities.indexOf(defaultQuantity) + 1,
+    fastOrderEnabled: cfg.fastOrderEnabled,
+    discountEnabled: cfg.discountEnabled, discountTiers: tiers,
+    affiliateEnabled: cfg.affiliateEnabled,
+    top10Enabled: cfg.top10Enabled,
+    displayCurrencies: [...new Set(["USD", ...cfg.displayCurrencies])],
+    darkLogoUrl: cfg.darkLogoUrl,
+    priceDisplay: cfg.priceDisplay, showPopularMark: cfg.showPopularMark,
+  };
+}
+
 
 /** Add/Edit gate: nothing open by default; button opens popup form. */
 function AddGate({ label, title, forceOpen, openSignal, children }: {
@@ -252,7 +376,7 @@ function Dashboard({ data, go }: { data: R; go: (t: string) => void }) {
     <div className="card"><h2 style={{ fontSize: "1.25rem", marginBottom: 10 }}>Provider balances</h2>
       {(data.providers ?? []).length === 0 ? <Empty title="No provider connected." body="Add one in Providers to import live services." /> :
         data.providers.map((p: R) => <div key={p.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "8px 0" }}>
-          <strong>{p.name}</strong><span className="tnum">{p.balance != null ? `${money(p.balance)} ${p.currency}` : "not checked"} · <StatusChip status={p.status} /></span></div>)}
+          <strong>{p.name}</strong><span className="tnum">{p.balance != null ? `${providerMoney(p.balance, p.currency)}` : "not checked"} · <StatusChip status={p.status} /></span></div>)}
     </div>
   </div>);
 }
@@ -365,130 +489,311 @@ function Orders({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
   </div>);
 }
 
-function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
+function Customers({ data, run, err, onPlus }: { data: R; run: Run; err: (e: unknown) => void; onPlus: () => void }) {
+  const dc = useDisplayCurrency();
   const [search, setSearch] = useState(""); const [tab, setTab] = useState("all");
+  const [sort, setSort] = useState("new");
   const [page, setPage] = useState(0); const [selected, setSelected] = useState<string[]>([]);
   const [forms, setForms] = useState<Record<string, { amount: string; reason: string; discount: string }>>({});
   const [add, setAdd] = useState({ name: "", email: "", password: "", balance: "0", discountPct: "0" });
   const [bulkMsg, setBulkMsg] = useState({ title: "", body: "" });
   const [manage, setManage] = useState<R | null>(null);
+  const [profileId, setProfileId] = useState("");
   const all: R[] = data.customers ?? [];
   const isOnline = (c: R) => Boolean(c.is_online ?? c.online) ||
     Boolean(c.last_seen_at && Date.now() - new Date(c.last_seen_at).getTime() < 5 * 60 * 1000);
   const inTab = (c: R) => tab === "all" ? true : tab === "online" ? isOnline(c)
-    : tab === "suspended" ? ["suspended", "banned"].includes(c.status) : c.status === tab;
-  const customers = all.filter((c: R) =>
-    inTab(c) && `${c.name} ${c.email}`.toLowerCase().includes(search.toLowerCase()));
+    : ["suspended", "banned"].includes(c.status);
+  const customers = all
+    .filter((c: R) => inTab(c) &&
+      `${c.id} ${c.name} ${c.email}`.toLowerCase().includes(search.toLowerCase()))
+    .sort((a: R, b: R) => sort === "balance" ? Number(b.balance ?? 0) - Number(a.balance ?? 0)
+      : sort === "spent" ? Number(b.spent ?? 0) - Number(a.spent ?? 0)
+      : sort === "name" ? String(a.name || a.email).localeCompare(String(b.name || b.email))
+      : String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
   const pageRows = customers.slice(page * 10, page * 10 + 10);
   const act = async (b: R, m: string) => { try { const r = await run(b, m); return r; } catch (e) { err(e); } };
   const toggle = (id: string) => setSelected(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
-  return (<div style={{ display: "grid", gap: 16 }}>
-    <PageHead title="Users" desc="Your panel customers. Add a user, adjust balance, or manage access."
-      action={<AddGate label="+ Add user" title="Add user">
-    <form onSubmit={async (e) => {
-      e.preventDefault();
-      const r = await act({ action: "a.customer-add", ...add, balance: Number(add.balance), discountPct: Number(add.discountPct) }, "Customer added.");
-      if (r) { if (r.message) notify(r.message); setAdd({ name: "", email: "", password: "", balance: "0", discountPct: "0" }); }
-    }}>
-      <div className="grid grid-3">
-        <Field label="Name"><input className="input" name="name" required value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} /></Field>
-        <Field label="Email"><input className="input" type="email" name="email" required value={add.email} onChange={(e) => setAdd({ ...add, email: e.target.value })} /></Field>
-        <Field label="Password (blank = temporary)"><input className="input" name="password" value={add.password} onChange={(e) => setAdd({ ...add, password: e.target.value })} /></Field>
-        <Field label="Starting balance USD"><input className="input" name="balance" inputMode="decimal" value={add.balance} onChange={(e) => setAdd({ ...add, balance: e.target.value })} /></Field>
-        <Field label="Discount %"><input className="input" name="discountPct" inputMode="decimal" value={add.discountPct} onChange={(e) => setAdd({ ...add, discountPct: e.target.value })} /></Field>
-        <div style={{ alignSelf: "end", marginBottom: 14 }}><button className="btn btn-primary">Add user</button></div>
-      </div>
-    </form></AddGate>} />
-    <div className="card">
-      <div className="filter-row" role="tablist" aria-label="User status" style={{ marginBottom: 12 }}>
-        {[["all", "All users"], ["active", "Active"], ["online", "Online"], ["suspended", "Banned"]].map(([v, label]) => (
-          <button key={v} role="tab" aria-selected={tab === v} className={`btn btn-sm${tab === v ? " btn-primary" : ""}`}
-            onClick={() => { setTab(v); setPage(0); }}>{label} ({v === "all" ? all.length
-              : v === "online" ? all.filter(isOnline).length
-              : v === "suspended" ? all.filter((c) => ["suspended", "banned"].includes(c.status)).length
-              : all.filter((c) => c.status === v).length})</button>
+  const profile = all.find((c) => c.id === profileId);
+  const manageModal = manage && (() => {
+    const c = manage;
+    const f = forms[c.id] ?? { amount: "", reason: "", discount: String(c.discount_pct ?? 0) };
+    const setF = (patch: Partial<typeof f>) => setForms({ ...forms, [c.id]: { ...f, ...patch } });
+    return <Modal title={`Manage balance — ${c.name || c.email}`} onClose={() => setManage(null)}>
+      <p className="small muted" style={{ margin: 0 }}>{c.email} · Balance <strong>{money(c.balance ?? 0)}</strong> ·
+        Spent <strong>{money(c.spent ?? 0)}</strong> · {c.orders_count ?? 0} orders ·
+        referral {c.referral_code || "—"}{c.totp_enabled ? " · 2FA on" : ""}</p>
+      <Field label={`Add / deduct funds (${dc.currency})`} hint={dc.convertedNote || undefined}>
+        <MoneyInput name="amount" value={f.amount} placeholder="0.00"
+          onChange={(v) => setF({ amount: v })} /></Field>
+      <Field label="Reason (shown in ledger)">
+        <input className="input" name="reason" value={f.reason}
+          onChange={(e) => setF({ reason: e.target.value })} placeholder="Reason…" /></Field>
+      <button className="btn btn-primary" style={{ width: "100%", minHeight: 52 }} onClick={async () => {
+        const r = await act({ action: "a.customer-adjust", customerId: c.id, amount: f.amount, reason: f.reason }, "Balance adjusted with ledger entry.");
+        if (r) setManage(null);
+      }}>Apply balance change</button>
+      <Field label="Discount % on new orders">
+        <input className="input" name="discount" inputMode="decimal" value={f.discount}
+          onChange={(e) => setF({ discount: e.target.value })} /></Field>
+      <button className="btn" style={{ width: "100%" }} onClick={async () => {
+        const r = await act({ action: "a.customer-discount", customerId: c.id, discountPct: Number(f.discount) }, "Discount saved. Applies to new orders.");
+        if (r) setManage(null);
+      }}>Save discount</button>
+    </Modal>;
+  })();
+  if (profile) return (<>
+    <UserProfile data={data} c={profile} act={act} isOnline={isOnline(profile)}
+      onBack={() => setProfileId("")} onManage={() => setManage(profile)} />
+    {manageModal}
+  </>);
+  return (<div style={{ display: "grid", gap: 14 }}>
+    <div className="soc-head-pills">
+      <span className="soc-head-pill plain">{data.tenant.name}</span>
+      <span className="soc-head-pill">{money(data.tenant.platform_balance)}
+        <button type="button" className="soc-plus" aria-label="Redeem code or add funds" onClick={onPlus}><Plus size={16} aria-hidden /></button>
+      </span>
+      <span style={{ marginInlineStart: "auto" }}>
+        <AddGate label="+ Add user" title="Add user">
+          <form onSubmit={async (e) => {
+            e.preventDefault();
+            const r = await act({ action: "a.customer-add", ...add, balance: Number(add.balance), discountPct: Number(add.discountPct) }, "Customer added.");
+            if (r) { if (r.message) notify(r.message); setAdd({ name: "", email: "", password: "", balance: "0", discountPct: "0" }); }
+          }}>
+            <Field label="Name"><input className="input" name="name" required value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} /></Field>
+            <Field label="Email"><input className="input" type="email" name="email" required value={add.email} onChange={(e) => setAdd({ ...add, email: e.target.value })} /></Field>
+            <Field label="Password (blank = temporary)"><input className="input" name="password" value={add.password} onChange={(e) => setAdd({ ...add, password: e.target.value })} /></Field>
+            <div className="grid grid-2">
+              <Field label={`Starting balance (${dc.currency})`}><MoneyInput name="balance" value={add.balance} onChange={(v) => setAdd({ ...add, balance: v })} /></Field>
+              <Field label="Discount %"><input className="input" name="discountPct" inputMode="decimal" value={add.discountPct} onChange={(e) => setAdd({ ...add, discountPct: e.target.value })} /></Field>
+            </div>
+            <button className="btn btn-primary" style={{ width: "100%", minHeight: 52 }}>Add user</button>
+          </form>
+        </AddGate>
+      </span>
+    </div>
+    <SearchField label="Search users by ID or login" value={search}
+      onChange={(v) => { setSearch(v); setPage(0); }} placeholder="ID or login" />
+    <div className="spread">
+      <div className="soc-pills" role="tablist" aria-label="User status">
+        {[["all", `All (${all.length})`], ["online", `Online (${all.filter(isOnline).length})`],
+          ["banned", `Banned (${all.filter((c) => ["suspended", "banned"].includes(c.status)).length})`]].map(([v, label]) => (
+          <button key={v} role="tab" aria-selected={tab === v} className={`soc-pill${tab === v ? " on" : ""}`}
+            onClick={() => { setTab(v); setPage(0); }}>{label}</button>
         ))}
-        <button className="btn btn-sm" onClick={() => downloadCsv("users.csv",
+        <button className="soc-pill" onClick={() => downloadCsv("users.csv",
           [["name", "email", "balance", "discount_pct", "orders", "spent", "status", "joined"],
            ...customers.map((c) => [c.name, c.email, c.balance, c.discount_pct, c.orders_count, c.spent, c.status, c.created_at])])}>Export CSV</button>
       </div>
-      <Field label="Search users"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Name or email…" /></Field>
-      {selected.length > 0 && <div className="toast">
-        <strong>{selected.length} selected.</strong>
-        <div className="row" style={{ marginTop: 10 }}>
-          <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Ban ${selected.length} users?`).then(ok => { if (ok) void act({ action: "a.customers-bulk", customerIds: selected, bulkAction: "ban" }, "Users banned."); })}>Bulk ban</button>
-          <button className="btn btn-sm" onClick={() => act({ action: "a.customers-bulk", customerIds: selected, bulkAction: "unban" }, "Users unbanned.")}>Bulk unban</button>
-          <input className="input" style={{ width: 180, minHeight: 36 }} name="bulkTitle" aria-label="Bulk message title"
-            value={bulkMsg.title} onChange={(e) => setBulkMsg({ ...bulkMsg, title: e.target.value })} placeholder="Message title…" />
-          <input className="input" style={{ width: 240, minHeight: 36 }} name="bulkBody" aria-label="Bulk message body"
-            value={bulkMsg.body} onChange={(e) => setBulkMsg({ ...bulkMsg, body: e.target.value })} placeholder="Message…" />
-          <button className="btn btn-sm btn-primary" onClick={async () => {
-            const r = await act({ action: "a.customers-bulk", customerIds: selected, bulkAction: "message", ...bulkMsg }, "Message sent.");
-            if (r?.message) notify(r.message);
-          }}>Bulk message / email</button>
-        </div>
-        <div className="small muted" style={{ marginTop: 6 }}>Email sends only when SMTP is saved in Integrations; in-app always sends.</div>
-      </div>}
+      <select className="input" style={{ width: "auto", minHeight: 42 }} aria-label="Sort users" value={sort}
+        onChange={(e) => { setSort(e.target.value); setPage(0); }}>
+        <option value="new">Sort: newest</option><option value="balance">Sort: balance</option>
+        <option value="spent">Sort: spent</option><option value="name">Sort: name</option>
+      </select>
+    </div>
+    {selected.length > 0 && <div className="toast">
+      <strong>{selected.length} selected.</strong>
+      <div className="row" style={{ marginTop: 10 }}>
+        <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Ban ${selected.length} users?`).then(ok => { if (ok) void act({ action: "a.customers-bulk", customerIds: selected, bulkAction: "ban" }, "Users banned."); })}>Bulk ban</button>
+        <button className="btn btn-sm" onClick={() => act({ action: "a.customers-bulk", customerIds: selected, bulkAction: "unban" }, "Users unbanned.")}>Bulk unban</button>
+        <input className="input" style={{ width: 180, minHeight: 42 }} name="bulkTitle" aria-label="Bulk message title"
+          value={bulkMsg.title} onChange={(e) => setBulkMsg({ ...bulkMsg, title: e.target.value })} placeholder="Message title…" />
+        <input className="input" style={{ width: 240, minHeight: 42 }} name="bulkBody" aria-label="Bulk message body"
+          value={bulkMsg.body} onChange={(e) => setBulkMsg({ ...bulkMsg, body: e.target.value })} placeholder="Message…" />
+        <button className="btn btn-sm btn-primary" onClick={async () => {
+          const r = await act({ action: "a.customers-bulk", customerIds: selected, bulkAction: "message", ...bulkMsg }, "Message sent.");
+          if (r?.message) notify(r.message);
+        }}>Bulk message / email</button>
+      </div>
+      <div className="small muted" style={{ marginTop: 6 }}>Email sends only when SMTP is saved in Integrations; in-app always sends.</div>
+    </div>}
+    <div className="card" style={{ padding: "4px 14px" }}>
       {customers.length === 0 ? <Empty title="No users here." body="Share your panel link — registrations appear here." /> : (
         <div className="user-list">{pageRows.map((c) => (
           <div className="user-row" key={c.id}>
             <input type="checkbox" aria-label={`Select ${c.email}`} checked={selected.includes(c.id)} onChange={() => toggle(c.id)} />
-            <span className="user-avatar" aria-hidden>{String(c.name || c.email || "?").trim().split(/\s+/).slice(0, 2).map((w: string) => w[0]?.toUpperCase()).join("")}</span>
-            <span className="user-main">
-              <span className="user-name">{c.name || c.email}{isOnline(c) && <span className="chip chip-ok">online</span>}</span>
-              <span className="user-sub">{c.email} · {c.orders_count ?? 0} orders · joined {dateStr(c.created_at)}</span>
-            </span>
-            <span className="user-money"><strong>{money(c.balance ?? 0)}</strong>
-              <span className="user-spent">spent {money(c.spent ?? 0)}</span></span>
-            <StatusChip status={c.status} />
-            <ActionMenu label={`Manage ${c.email}`}>
-              <button className="btn btn-sm" onClick={() => setManage(c)}>Adjust balance / discount</button>
-              <button className="btn btn-sm" onClick={async () => {
-                if (!(await askConfirm(`Login as ${c.email}? Audit-logged; use Stop banner to return.`))) return;
-                const r = await act({ action: "a.customer-login-as", customerId: c.id }, "Opening customer view…");
-                if (r?.redirect) location.href = r.redirect;
-              }}>Login as user</button>
-              <button className="btn btn-sm" onClick={async () => {
-                if (!(await askConfirm(`Reset password for ${c.email}? A temporary password will be shown once.`))) return;
-                const r = await act({ action: "a.customer-reset-password", customerId: c.id }, "Password reset.");
-                if (r?.message) notify(r.message);
-              }}>Reset password</button>
-              <button className="btn btn-sm" onClick={() => void askConfirm(`Disable API key for ${c.email}?`).then(ok => { if (ok) void act({ action: "a.customer-api-reset", customerId: c.id }, "API key disabled."); })}>Reset API key</button>
-              {c.status === "active"
-                ? <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Ban ${c.email}? Sessions and API key are disabled.`).then(ok => { if (ok) void act({ action: "a.customer-status", customerId: c.id, status: "suspended" }, "User banned."); })}>Ban user</button>
-                : <button className="btn btn-sm" onClick={() => act({ action: "a.customer-status", customerId: c.id, status: "active" }, "User unbanned.")}>Unban user</button>}
-            </ActionMenu>
+            <button type="button" className="soc-user-tap" onClick={() => setProfileId(c.id)} aria-label={`Open profile of ${c.name || c.email}`}>
+              <span className="user-avatar" aria-hidden>{String(c.name || c.email || "?").trim().split(/\s+/).slice(0, 2).map((w: string) => w[0]?.toUpperCase()).join("")}</span>
+              <span className="user-main">
+                <span className="user-name">{c.name || c.email}
+                  {isOnline(c) && <span className="chip chip-ok">online</span>}
+                  {["suspended", "banned"].includes(c.status) && <span className="chip chip-bad">banned</span>}</span>
+                <span className="user-sub tnum">{money(c.balance ?? 0)} · Spent {money(c.spent ?? 0)}</span>
+              </span>
+              <ChevronRight size={19} className="soc-chev" aria-hidden />
+            </button>
           </div>))}
         </div>)}
-      {manage && (() => {
-        const c = manage;
-        const f = forms[c.id] ?? { amount: "", reason: "", discount: String(c.discount_pct ?? 0) };
-        const setF = (patch: Partial<typeof f>) => setForms({ ...forms, [c.id]: { ...f, ...patch } });
-        return <Modal title={`Manage ${c.name || c.email}`} onClose={() => setManage(null)}>
-          <p className="small muted" style={{ margin: 0 }}>{c.email} · Balance <strong>{money(c.balance ?? 0)}</strong> ·
-            Spent <strong>{money(c.spent ?? 0)}</strong> · {c.orders_count ?? 0} orders ·
-            referral {c.referral_code || "—"}{c.totp_enabled ? " · 2FA on" : ""}</p>
-          <Field label="Add / deduct funds (USD, example +5 or -2)">
-            <input className="input" name="amount" inputMode="decimal" value={f.amount}
-              onChange={(e) => setF({ amount: e.target.value })} placeholder="+5 / -2…" /></Field>
-          <Field label="Reason (shown in ledger)">
-            <input className="input" name="reason" value={f.reason}
-              onChange={(e) => setF({ reason: e.target.value })} placeholder="Reason…" /></Field>
-          <button className="btn btn-primary" onClick={async () => {
-            const r = await act({ action: "a.customer-adjust", customerId: c.id, amount: f.amount, reason: f.reason }, "Balance adjusted with ledger entry.");
-            if (r) setManage(null);
-          }}>Apply balance change</button>
-          <Field label="Discount % on new orders">
-            <input className="input" name="discount" inputMode="decimal" value={f.discount}
-              onChange={(e) => setF({ discount: e.target.value })} /></Field>
-          <button className="btn" onClick={async () => {
-            const r = await act({ action: "a.customer-discount", customerId: c.id, discountPct: Number(f.discount) }, "Discount saved. Applies to new orders.");
-            if (r) setManage(null);
-          }}>Save discount</button>
-        </Modal>;
-      })()}
       <Pager page={page} setPage={setPage} total={customers.length} />
     </div>
+    {manageModal}
+  </div>);
+}
+
+/** SocPanel user profile: Orders / Balance / Custom Prices / Statistics. */
+function UserProfile({ data, c, act, isOnline, onBack, onManage }: {
+  data: R; c: R; act: (b: R, m: string) => Promise<R | undefined>;
+  isOnline: boolean; onBack: () => void; onManage: () => void;
+}) {
+  const [tab, setTab] = useState("orders");
+  const [balTab, setBalTab] = useState("history");
+  const [balSearch, setBalSearch] = useState("");
+  const [chat, setChat] = useState("");
+  const [loginForm, setLoginForm] = useState({ name: c.name || "", email: c.email || "" });
+  const [pw, setPw] = useState("");
+  const [priceForms, setPriceForms] = useState<Record<string, string>>({});
+  const [priceSearch, setPriceSearch] = useState("");
+  const dc = useDisplayCurrency();
+  const orders: R[] = (data.orders ?? []).filter((o: R) =>
+    o.customer_id === c.id || o.user_id === c.id || o.customer_email === c.email);
+  const payments: R[] = (data.payments ?? []).filter((x: R) =>
+    x.customer_id === c.id || x.user_id === c.id || x.customer_email === c.email);
+  const ledger: R[] = (data.ledger ?? data.customerLedger ?? []).filter((x: R) =>
+    !x.customer_id && !x.user_id ? false : x.customer_id === c.id || x.user_id === c.id);
+  const customPrices: R[] = (data.customPrices ?? []).filter((x: R) => x.user_id === c.id || x.customer_id === c.id);
+  const priceOf = (serviceId: string) => customPrices.find((x) => x.service_id === serviceId)?.rate_per_1000;
+  const balRows = (balTab === "history" ? ledger : payments).filter((x: R) =>
+    JSON.stringify(x).toLowerCase().includes(balSearch.toLowerCase()));
+  const services: R[] = (data.services ?? []).filter((s: R) =>
+    `${s.name} ${s.category}`.toLowerCase().includes(priceSearch.toLowerCase()));
+  return (<div style={{ display: "grid", gap: 14 }}>
+    <SubHead title="User profile" onBack={onBack} />
+    <div className="card" style={{ paddingTop: 6 }}>
+      <div className="soc-profile-head">
+        <span className="user-avatar" aria-hidden>{String(c.name || c.email || "?").trim().split(/\s+/).slice(0, 2).map((w: string) => w[0]?.toUpperCase()).join("")}</span>
+        <strong style={{ fontSize: "1.25rem" }}>{c.name || c.email}</strong>
+        <span className="chip chip-accent tnum">Spent {money(c.spent ?? 0)}</span>
+        <span className="small muted">{isOnline ? "Online now"
+          : c.last_seen_at ? `Last seen ${dateStr(c.last_seen_at)}` : c.email}</span>
+      </div>
+      <div className="soc-tabs" role="tablist" aria-label="User profile sections" style={{ marginTop: 16 }}>
+        {[["orders", "Orders"], ["balance", "Balance"], ["prices", "Custom Prices"], ["stats", "Statistics"]].map(([v, label]) => (
+          <button key={v} role="tab" aria-selected={tab === v} className={tab === v ? "on" : ""} onClick={() => setTab(v)}>{label}</button>
+        ))}
+      </div>
+      {tab === "orders" && <div style={{ paddingTop: 8 }}>
+        {orders.length === 0 ? <Empty title="No orders yet." body="Orders this user places will appear here." />
+          : orders.slice(0, 10).map((o) => (
+            <div key={o.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
+              <div style={{ minWidth: 0 }}><strong>{o.service_name}</strong>
+                <div className="small muted tnum">{o.quantity} × · {money(o.charge)} · {dateStr(o.created_at)}</div></div>
+              <StatusChip status={o.status} />
+            </div>))}
+      </div>}
+      {tab === "balance" && <div style={{ display: "grid", gap: 14, paddingTop: 18 }}>
+        <div style={{ textAlign: "center" }}>
+          <div className="small muted">Current balance</div>
+          <div className="soc-big-balance">{money(c.balance ?? 0)}</div>
+        </div>
+        <button className="btn btn-primary" style={{ width: "100%", minHeight: 54 }} onClick={onManage}>Manage balance</button>
+        <div className="soc-tabs" role="tablist" aria-label="Balance records">
+          {[["history", "History"], ["payments", "Payments"]].map(([v, label]) => (
+            <button key={v} role="tab" aria-selected={balTab === v} className={balTab === v ? "on" : ""} onClick={() => setBalTab(v)}>{label}</button>
+          ))}
+        </div>
+        <SearchField label="Search balance records" value={balSearch} onChange={setBalSearch} placeholder="Search…" />
+        {balRows.length === 0 ? <div className="empty">
+            <span className="soc-empty-ic"><Inbox size={28} aria-hidden /></span>
+            <strong style={{ color: "var(--ink)" }}>Nothing here yet</strong>
+            <p style={{ margin: "6px 0 0" }}>{balTab === "history" ? "Balance changes for this user will appear here." : "Deposits from this user will appear here."}</p>
+          </div>
+          : balRows.slice(0, 10).map((x: R) => (
+            <div key={x.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
+              <div style={{ minWidth: 0 }}>
+                <strong className="tnum">{money(x.amount)}</strong>
+                <div className="small muted">{x.method || x.type || x.reason || ""} · {dateStr(x.created_at)}</div>
+              </div>
+              {x.status && <StatusChip status={x.status} />}
+            </div>))}
+      </div>}
+      {tab === "prices" && <div style={{ display: "grid", gap: 10, paddingTop: 16 }}>
+        <p className="muted small" style={{ margin: 0 }}>Special price per 1000 for this user only, in {dc.currency}. Leave empty and save to remove a custom price.{dc.convertedNote ? ` ${dc.convertedNote}` : ""}</p>
+        <SearchField label="Search services" value={priceSearch} onChange={setPriceSearch} placeholder="Search services…" />
+        {services.length === 0 ? <Empty title="No services." /> : services.slice(0, 10).map((s) => {
+          const current = priceOf(s.id);
+          const value = priceForms[s.id] ?? (current != null ? String(current) : "");
+          return <div key={s.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <strong>{s.name}</strong>
+              <div className="small muted tnum">Normal {money(s.rate_per_1000)} /1000{current != null ? ` · custom ${money(current)} /1000` : ""}</div>
+            </div>
+            <span className="row">
+              <MoneyInput ariaLabel={`Custom price for ${s.name} (${dc.currency} per 1000)`}
+                value={value} placeholder="0.00" style={{ width: 150 }}
+                onChange={(v) => setPriceForms({ ...priceForms, [s.id]: v })} />
+              <button className="btn btn-sm btn-primary" onClick={() =>
+                act({ action: "a.customer-custom-price", customerId: c.id, serviceId: s.id, rate: value.trim() },
+                  value.trim() ? "Custom price saved for this user." : "Custom price removed.")}>Save</button>
+              {current != null && <button className="btn btn-sm btn-danger" aria-label={`Delete custom price for ${s.name}`}
+                onClick={() => act({ action: "a.customer-custom-price", customerId: c.id, serviceId: s.id, rate: "" },
+                  "Custom price removed.")}><Trash2 size={15} aria-hidden /></button>}
+            </span>
+          </div>;
+        })}
+      </div>}
+      {tab === "stats" && <div className="grid grid-3" style={{ paddingTop: 18 }}>
+        <div className="card card-flat"><div className="small muted">Orders</div><div className="stat-num">{c.orders_count ?? orders.length}</div></div>
+        <div className="card card-flat"><div className="small muted">Spent</div><div className="stat-num">{money(c.spent ?? 0)}</div></div>
+        <div className="card card-flat"><div className="small muted">Joined</div><div style={{ fontWeight: 750, marginTop: 6 }}>{dateStr(c.created_at)}</div></div>
+      </div>}
+    </div>
+
+    <div className="soc-list">
+      <SettingRow icon={<LogIn size={20} aria-hidden />} color="#2563eb" title="Login as user"
+        sub="Audit-logged; use the Stop banner to return" onClick={async () => {
+          if (!(await askConfirm(`Login as ${c.email}? Audit-logged; use Stop banner to return.`))) return;
+          const r = await act({ action: "a.customer-login-as", customerId: c.id }, "Opening customer view…");
+          if (r?.redirect) location.href = r.redirect;
+        }} />
+      <SettingRow icon={<KeyRound size={20} aria-hidden />} color="#7c3aed" title="Reset API key"
+        sub="Disable the customer's current API key" onClick={() =>
+          void askConfirm(`Disable API key for ${c.email}?`).then(ok => { if (ok) void act({ action: "a.customer-api-reset", customerId: c.id }, "API key disabled."); })} />
+    </div>
+
+    <form className="card" onSubmit={async (e) => {
+      e.preventDefault();
+      await act({ action: "a.customer-chat", customerId: c.id, message: chat }, "Message sent to user.");
+      setChat("");
+    }}>
+      <h3 style={{ fontSize: "1.05rem", marginBottom: 12 }}>Chat with user</h3>
+      <Field label="Message"><textarea className="input" name="chat" required value={chat}
+        onChange={(e) => setChat(e.target.value)} placeholder="Write a message to this user…" /></Field>
+      <button className="btn btn-primary" style={{ width: "100%", minHeight: 50 }}>
+        <MessageSquare size={17} aria-hidden /> Send message</button>
+    </form>
+
+    <form className="card" onSubmit={async (e) => {
+      e.preventDefault();
+      await act({ action: "a.customer-profile-update", customerId: c.id, name: loginForm.name, email: loginForm.email },
+        "Login details saved.");
+    }}>
+      <h3 style={{ fontSize: "1.05rem", marginBottom: 12 }}>Login &amp; Email</h3>
+      <Field label="Login (name)"><input className="input" name="name" required value={loginForm.name}
+        onChange={(e) => setLoginForm({ ...loginForm, name: e.target.value })} /></Field>
+      <Field label="Email"><input className="input" type="email" name="email" required value={loginForm.email}
+        onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })} /></Field>
+      <button className="btn btn-primary" style={{ width: "100%", minHeight: 50 }}>Save</button>
+    </form>
+
+    <div className="card">
+      <h3 style={{ fontSize: "1.05rem", marginBottom: 12 }}>Change password</h3>
+      <Field label="New password (optional note for reset)"><input className="input" name="password" value={pw}
+        onChange={(e) => setPw(e.target.value)} placeholder="Leave blank for a temporary password…" /></Field>
+      <button className="btn" style={{ width: "100%", minHeight: 50 }} onClick={async () => {
+        if (!(await askConfirm(`Reset password for ${c.email}? A temporary password will be shown once.`))) return;
+        const r = await act({ action: "a.customer-reset-password", customerId: c.id, ...(pw ? { password: pw } : {}) }, "Password reset.");
+        if (r?.message) notify(r.message);
+        setPw("");
+      }}>Reset password</button>
+    </div>
+
+    {c.status === "active"
+      ? <button className="btn btn-danger" style={{ width: "100%", minHeight: 54 }}
+          onClick={() => void askConfirm(`Ban ${c.email}? Sessions and API key are disabled.`).then(ok => {
+            if (ok) void act({ action: "a.customer-status", customerId: c.id, status: "suspended" }, "User banned.");
+          })}><Ban size={17} aria-hidden /> Ban account</button>
+      : <button className="btn btn-primary" style={{ width: "100%", minHeight: 54 }}
+          onClick={() => act({ action: "a.customer-status", customerId: c.id, status: "active" }, "User unbanned.")}>Unban account</button>}
   </div>);
 }
 
@@ -562,7 +867,7 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
         <Field label="API URL"><input className="input" name="url" type="url" required spellCheck={false} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://provider.com/api/v2…" /></Field>
         <Field label="API key"><input className="input" name="key" type="password" autoComplete="off" required value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} /></Field>
         <Field label="Priority (lower = preferred)"><input className="input" name="priority" inputMode="numeric" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} /></Field>
-        <Field label="Low-balance alert below (USD)"><input className="input" name="lowBalanceThreshold" inputMode="decimal" value={form.lowBalanceThreshold} onChange={(e) => setForm({ ...form, lowBalanceThreshold: e.target.value })} /></Field>
+        <Field label="Low-balance alert below"><MoneyInput name="lowBalanceThreshold" value={String(form.lowBalanceThreshold ?? "")} onChange={(v) => setForm({ ...form, lowBalanceThreshold: v })} /></Field>
       </div>
       <BusyBtn busy={busy === "Saving provider…"} busyLabel="Saving provider…" type="submit">Save provider</BusyBtn>
     </form></AddGate>} />
@@ -574,7 +879,7 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
         <div key={p.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "12px 0" }}>
           <div><strong>{p.name}</strong> <StatusChip status={p.status} />
             <div className="small muted" style={{ overflowWrap: "anywhere" }}>{p.url}</div>
-            <div className="small muted tnum">Balance: {p.balance != null ? `${money(p.balance)} ${p.currency}` : "not checked"}{p.last_checked_at ? ` · checked ${dateStr(p.last_checked_at)}` : ""}
+            <div className="small muted tnum">Balance: {p.balance != null ? `${providerMoney(p.balance, p.currency)}` : "not checked"}{p.last_checked_at ? ` · checked ${dateStr(p.last_checked_at)}` : ""}
               {p.balance != null && Number(p.balance) < Number(p.low_balance_threshold ?? 5) && <strong style={{ color: "var(--red)" }}> · LOW BALANCE</strong>}</div>
             <div className="small muted">Priority {p.priority ?? 100} · alert below {money(p.low_balance_threshold ?? 5)}{p.last_error ? ` · last error: ${p.last_error}` : ""}</div>
             <div className="row" style={{ marginTop: 8 }}>
@@ -617,7 +922,7 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
 }
 
 function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
-  const empty = { serviceId: "", name: "", categoryId: "", description: "", rate: "", cost: "", min: "100", max: "100000", avgTime: "", kind: "standard", packages: "", status: "active", serviceType: "default", refillEnabled: true, cancelEnabled: true, dripEnabled: true };
+  const empty = { serviceId: "", name: "", categoryId: "", description: "", rate: "", cost: "", min: "100", max: "100000", avgTime: "", kind: "standard", packages: "", status: "active", serviceType: "default", refillEnabled: true, cancelEnabled: true, dripEnabled: true, fulfillment: "manual", providerId: "", providerServiceId: "", icon: "star", userFriendly: false };
   const [form, setForm] = useState<R>(empty);
   const [catName, setCatName] = useState("");
   const [markup, setMarkup] = useState(String(Number(data.tenant.markup_pct ?? 30)));
@@ -634,22 +939,81 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
         e.preventDefault();
         if (await act({ action: "a.service-save", ...form }, form.serviceId ? "Service updated." : "Service added.")) setForm(empty);
       }}>
-        <Field label="Name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Instagram Followers — Real-looking…" /></Field>
+        <div className="soc-tabs" role="tablist" aria-label="Service kind" style={{ marginBottom: 16 }}>
+          <button type="button" role="tab" aria-selected={form.kind !== "custom"}
+            className={form.kind !== "custom" ? "on" : ""}
+            onClick={() => setForm({ ...form, kind: "standard" })}>SMM service</button>
+          <button type="button" role="tab" aria-selected={form.kind === "custom"}
+            className={form.kind === "custom" ? "on" : ""}
+            onClick={() => setForm({ ...form, kind: "custom", fulfillment: "manual" })}>Digital goods</button>
+        </div>
+        {form.kind !== "custom" && <>
+          <div className="soc-radio-grid" role="radiogroup" aria-label="Fulfilment" style={{ marginBottom: 14 }}>
+            <button type="button" role="radio" aria-checked={form.fulfillment === "provider"}
+              className={`soc-radio${form.fulfillment === "provider" ? " on" : ""}`}
+              onClick={() => setForm({ ...form, fulfillment: "provider" })}>
+              <span className="soc-radio-dot" aria-hidden />
+              <span><strong>Provider</strong><small>Orders are sent automatically to a connected provider API.</small></span>
+            </button>
+            <button type="button" role="radio" aria-checked={form.fulfillment === "manual"}
+              className={`soc-radio${form.fulfillment === "manual" ? " on" : ""}`}
+              onClick={() => setForm({ ...form, fulfillment: "manual" })}>
+              <span className="soc-radio-dot" aria-hidden />
+              <span><strong>Manual</strong><small>You deliver orders yourself and mark them completed.</small></span>
+            </button>
+          </div>
+          {form.fulfillment === "provider" && <div className="grid grid-2">
+            <Field label="Provider"><select className="input" name="providerId" value={form.providerId}
+              onChange={(e) => setForm({ ...form, providerId: e.target.value })}>
+              <option value="">Select provider…</option>
+              {(data.providers ?? []).map((pr: R) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
+            </select></Field>
+            <Field label="Service Id"><input className="input" name="providerServiceId" inputMode="numeric"
+              value={form.providerServiceId} placeholder="Provider's service ID…"
+              onChange={(e) => setForm({ ...form, providerServiceId: e.target.value })} /></Field>
+          </div>}
+        </>}
+        <Field label="Icon">
+          <span className="soc-icon-pick" role="radiogroup" aria-label="Service icon">
+            {([["camera", <Camera key="Camera" size={20} aria-hidden />], ["music", <Music2 key="Music2" size={20} aria-hidden />],
+              ["play", <Play key="Play" size={20} aria-hidden />], ["like", <ThumbsUp key="ThumbsUp" size={20} aria-hidden />],
+              ["heart", <Heart key="Heart" size={20} aria-hidden />], ["star", <Star key="Star" size={20} aria-hidden />],
+              ["users", <Users key="Users" size={20} aria-hidden />], ["eye", <Eye key="Eye" size={20} aria-hidden />],
+              ["chat", <MessageCircle key="MessageCircle" size={20} aria-hidden />], ["globe", <Globe key="Globe" size={20} aria-hidden />]] as [string, React.ReactNode][]).map(([key, icon]) => (
+              <button key={key} type="button" role="radio" aria-checked={form.icon === key} aria-label={`${key} icon`}
+                className={form.icon === key ? "on" : ""} onClick={() => setForm({ ...form, icon: key })}>{icon}</button>
+            ))}
+          </span>
+        </Field>
+        <Field label="Service name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Instagram Followers — Real-looking…" /></Field>
         <div className="grid grid-2">
+          <Field label="Service type"><select className="input" name="serviceType" value={form.serviceType} onChange={(e) => setForm({ ...form, serviceType: e.target.value })}>
+            <option value="default">Default</option><option value="package">Package</option>
+            <option value="subscription">Subscription</option><option value="custom">Custom</option></select></Field>
           <Field label="Category"><select className="input" name="categoryId" value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })}>
             <option value="">No category</option>
             {(data.categories ?? []).map((c: R) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-          <Field label="Type"><select className="input" name="kind" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-            <option value="standard">Standard (per 1000)</option><option value="custom">Custom / manual (flat price)</option></select></Field>
-          <Field label={form.kind === "custom" ? "Flat price (USD)" : "Selling price per 1000 (USD)"}>
-            <input className="input" name="rate" inputMode="decimal" required value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} /></Field>
-          <Field label="Your cost per 1000 (USD)"><input className="input" name="cost" inputMode="decimal" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} /></Field>
-          <Field label="Min quantity"><input className="input" name="min" inputMode="numeric" value={form.min} onChange={(e) => setForm({ ...form, min: e.target.value })} /></Field>
-          <Field label="Max quantity"><input className="input" name="max" inputMode="numeric" value={form.max} onChange={(e) => setForm({ ...form, max: e.target.value })} /></Field>
+        </div>
+        <Field label="Description"><textarea className="input" name="description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="What the customer gets, speed, refill terms…" /></Field>
+        <SwitchRow label="User-friendly name" hint="Show a short, simple name to customers instead of the provider's technical title."
+          checked={Boolean(form.userFriendly)} onChange={(v) => setForm({ ...form, userFriendly: v })} />
+        {form.kind === "custom"
+          ? <Field label="Packages (shown to customer)"><input className="input" name="packages" value={form.packages} onChange={(e) => setForm({ ...form, packages: e.target.value })} placeholder="Basic: … | Standard: … | Premium: …" /></Field>
+          : <div className="grid grid-2">
+              <Field label="Min quantity"><input className="input" name="min" inputMode="numeric" value={form.min} onChange={(e) => setForm({ ...form, min: e.target.value })} /></Field>
+              <Field label="Max quantity"><input className="input" name="max" inputMode="numeric" value={form.max} onChange={(e) => setForm({ ...form, max: e.target.value })} /></Field>
+            </div>}
+        <div className="grid grid-2">
+          <Field label={form.kind === "custom" ? "Fixed price" : "Price per 1000"}>
+            <MoneyInput name="rate" required value={String(form.rate ?? "")} placeholder="0.00"
+              onChange={(v) => setForm({ ...form, rate: v })} />
+          </Field>
+          <Field label="Your cost per 1000">
+            <MoneyInput name="cost" value={String(form.cost ?? "")} placeholder="0.00"
+              onChange={(v) => setForm({ ...form, cost: v })} />
+          </Field>
         </div>
         <Field label="Average start time"><input className="input" name="avgTime" value={form.avgTime} onChange={(e) => setForm({ ...form, avgTime: e.target.value })} placeholder="0–1 hour…" /></Field>
-        <Field label="Description"><textarea className="input" name="description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
-        {form.kind === "custom" && <Field label="Packages (shown to customer)"><input className="input" name="packages" value={form.packages} onChange={(e) => setForm({ ...form, packages: e.target.value })} placeholder="Basic: … | Standard: … | Premium: …" /></Field>}
         <div className="card card-flat" style={{ padding: 14, marginBottom: 14 }}>
           <strong className="small">Live profit calculator (per 1000)</strong>
           <div className="row" style={{ marginTop: 8 }}>
@@ -658,7 +1022,7 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
               {Number(form.cost) > 0 && ` · margin ${(((Number(form.rate || 0) - Number(form.cost || 0)) / Number(form.cost)) * 100).toFixed(1)}%`}</span>
           </div>
           <div className="row" style={{ marginTop: 8 }}>
-            <input className="input" style={{ width: 100, minHeight: 36 }} name="calcMarkup" aria-label="Markup percent" inputMode="decimal"
+            <input className="input" style={{ width: 110, minHeight: 42 }} name="calcMarkup" aria-label="Markup percent" inputMode="decimal"
               value={calcMarkup} onChange={(e) => setCalcMarkup(e.target.value)} />
             <button type="button" className="btn btn-sm" onClick={() => {
               const cost = Number(form.cost || 0);
@@ -666,23 +1030,19 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
             }}>Set price = cost + {calcMarkup}%</button>
           </div>
         </div>
-        <div className="grid grid-2">
-          <Field label="Service type"><select className="input" name="serviceType" value={form.serviceType} onChange={(e) => setForm({ ...form, serviceType: e.target.value })}>
-            <option value="default">Default</option><option value="package">Package</option>
-            <option value="subscription">Subscription</option><option value="custom">Custom</option></select></Field>
-          <Field label="Status"><select className="input" name="status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-            <option value="active">Active</option><option value="disabled">Disabled</option></select></Field>
+        <Field label="Status"><select className="input" name="status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+          <option value="active">Active</option><option value="disabled">Disabled</option></select></Field>
+        <div style={{ display: "grid", gap: 2, marginBottom: 14 }}>
+          <SwitchRow label="Refill allowed" checked={Boolean(form.refillEnabled)}
+            onChange={(v) => setForm({ ...form, refillEnabled: v })} />
+          <SwitchRow label="Cancel allowed" checked={Boolean(form.cancelEnabled)}
+            onChange={(v) => setForm({ ...form, cancelEnabled: v })} />
+          <SwitchRow label="Drip-feed allowed" checked={Boolean(form.dripEnabled)}
+            onChange={(v) => setForm({ ...form, dripEnabled: v })} />
         </div>
-        <div className="row" style={{ marginBottom: 14 }}>
-          {(["refillEnabled", "cancelEnabled", "dripEnabled"] as const).map((key) => (
-            <label key={key} className="row small">
-              <input type="checkbox" checked={Boolean(form[key])} onChange={(e) => setForm({ ...form, [key]: e.target.checked })} />
-              {key.replace("Enabled", "")} allowed
-            </label>
-          ))}
-        </div>
-        <div className="row"><button className="btn btn-primary">{form.serviceId ? "Save service" : "Add service"}</button>
-          {form.serviceId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
+        <button className="btn btn-primary" style={{ width: "100%", minHeight: 56, fontSize: "1.02rem" }}>
+          {form.serviceId ? "Save service" : "Create service"}</button>
+        {form.serviceId && <button type="button" className="btn" style={{ width: "100%", marginTop: 10 }} onClick={() => setForm(empty)}>Cancel edit</button>}
       </form></AddGate>} />
       <Collapsible title="Categories" summary={`${(data.categories ?? []).length} categories`}>
         <form onSubmit={async (e) => { e.preventDefault(); if (await act({ action: "a.category-add", name: catName }, "Category added.")) setCatName(""); }}>
@@ -718,7 +1078,7 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
       </Collapsible>
     <div className="card">
       <div className="grid grid-2">
-        <Field label="Search services"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Service or category…" /></Field>
+        <SearchField label="Search services" value={search} onChange={(v) => { setSearch(v); setPage(0); }} placeholder="Service or category…" />
         <div style={{ alignSelf: "end", marginBottom: 14 }}>
           <button className="btn" onClick={() => downloadCsv("services.csv",
             [["name", "category", "type", "price_per_1000", "cost_per_1000", "profit_per_1000", "min", "max", "status"],
@@ -751,7 +1111,7 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
               <div className="small" style={{ color: "var(--green)", fontWeight: 700 }}>profit {money(Number(s.rate_per_1000) - Number(s.cost_per_1000))}</div></td>
             <td className="tnum">{s.min_qty}–{s.max_qty}</td><td><StatusChip status={s.status} /></td>
             <td><div className="row">
-              <button className="btn btn-sm" onClick={() => setForm({ serviceId: s.id, name: s.name, categoryId: s.category_id || "", description: s.description || "", rate: String(s.rate_per_1000), cost: String(s.cost_per_1000), min: String(s.min_qty), max: String(s.max_qty), avgTime: s.avg_time || "", kind: s.kind, packages: s.packages || "", status: s.status, serviceType: s.service_type || "default", refillEnabled: s.refill_enabled !== false, cancelEnabled: s.cancel_enabled !== false, dripEnabled: s.drip_enabled !== false })}>Edit</button>
+              <button className="btn btn-sm" onClick={() => setForm({ serviceId: s.id, name: s.name, categoryId: s.category_id || "", description: s.description || "", rate: String(s.rate_per_1000), cost: String(s.cost_per_1000), min: String(s.min_qty), max: String(s.max_qty), avgTime: s.avg_time || "", kind: s.kind, packages: s.packages || "", status: s.status, serviceType: s.service_type || "default", refillEnabled: s.refill_enabled !== false, cancelEnabled: s.cancel_enabled !== false, dripEnabled: s.drip_enabled !== false, fulfillment: s.provider_id ? "provider" : "manual", providerId: s.provider_id || "", providerServiceId: s.provider_service_id ? String(s.provider_service_id) : "", icon: s.icon || "star", userFriendly: Boolean(s.user_friendly) })}>Edit</button>
               {s.status === "active"
                 ? <button className="btn btn-sm" onClick={() => act({ action: "a.service-toggle", serviceId: s.id, status: "disabled" }, "Service hidden from customers.")}>Disable</button>
                 : <button className="btn btn-sm" onClick={() => act({ action: "a.service-toggle", serviceId: s.id, status: "active" }, "Service is live again.")}>Enable</button>}
@@ -784,11 +1144,11 @@ function Coupons({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
       <div className="grid grid-2">
         <Field label="Kind"><select className="input" name="kind" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
           <option value="balance">Balance coupon</option><option value="deposit_bonus">Deposit bonus %</option></select></Field>
-        <Field label={form.kind === "deposit_bonus" ? "Fixed bonus USD (0 = use %)" : "Amount (USD)"}>
-          <input className="input" name="amount" inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></Field>
+        <Field label={form.kind === "deposit_bonus" ? "Fixed bonus (0 = use %)" : "Amount"}>
+          <MoneyInput name="amount" value={String(form.amount ?? "")} onChange={(v) => setForm({ ...form, amount: v })} /></Field>
         {form.kind === "deposit_bonus" && <Field label="Bonus % of deposit">
           <input className="input" name="percent" inputMode="decimal" value={form.percent} onChange={(e) => setForm({ ...form, percent: e.target.value })} /></Field>}
-        <Field label="Minimum deposit (USD)"><input className="input" name="minAmount" inputMode="decimal" value={form.minAmount} onChange={(e) => setForm({ ...form, minAmount: e.target.value })} /></Field>
+        <Field label="Minimum deposit"><MoneyInput name="minAmount" value={String(form.minAmount ?? "")} onChange={(v) => setForm({ ...form, minAmount: v })} /></Field>
         <Field label="Expires"><input className="input" type="datetime-local" name="expiresAt" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} /></Field>
         <Field label="Max total uses"><input className="input" name="maxUses" inputMode="numeric" value={form.maxUses} onChange={(e) => setForm({ ...form, maxUses: e.target.value })} /></Field>
         <Field label="Max per user"><input className="input" name="maxPerUser" inputMode="numeric" value={form.maxPerUser} onChange={(e) => setForm({ ...form, maxPerUser: e.target.value })} /></Field>
@@ -873,8 +1233,9 @@ function Tickets({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
     <Pager page={page} setPage={setPage} total={tickets.length} />
   </div>);
 }
-function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) => void; ok: (t: string) => void }) {
+function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unknown) => void; ok: (t: string) => void; go: (t: string) => void }) {
   const t = data.tenant;
+  const { raw, cfg: cfg0 } = readSvcSettings(t);
   const [form, setForm] = useState({
     name: t.name, logoText: t.logo_text || "", logoUrl: t.logo_url || "", faviconUrl: t.favicon_url || "",
     seoTitle: t.seo_title || "", seoDescription: t.seo_description || "", seoKeywords: t.seo_keywords || "",
@@ -888,32 +1249,82 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
     referralBonusPct: String(Number(t.referral_bonus_pct ?? 0)),
     lowBalanceThreshold: String(Number(t.low_balance_threshold ?? 2)),
   });
+  const [cfg, setCfg] = useState<SvcCfg>(cfg0);
   const [busy, setBusy] = useState(false);
   const [section, setSection] = useState<string | null>(null);
   const set = (k: string, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault(); setBusy(true);
-    try {
-      await run({ action: "a.settings", theme: t.theme, accent: t.accent, whatsapp: t.whatsapp, telegram: t.telegram, ...form },
-        "General settings saved.");
-    } catch (ex) { err(ex); } finally { setBusy(false); }
+  const setC = (patch: Partial<SvcCfg>) => setCfg((c) => ({ ...c, ...patch }));
+  const saveGeneral = async (message = "General settings saved.") => {
+    await run({ action: "a.settings", theme: t.theme, accent: t.accent, whatsapp: t.whatsapp, telegram: t.telegram, ...form }, message);
   };
-  const check = (label: string, k: string, hint: string) => (
-    <label className="row" style={{ alignItems: "flex-start", gap: 10 }}>
-      <input type="checkbox" checked={Boolean((form as R)[k])} onChange={(e) => set(k, e.target.checked)} style={{ marginTop: 4 }} />
-      <span><strong>{label}</strong><span className="small muted" style={{ display: "block" }}>{hint}</span></span>
-    </label>
+  const saveSvc = async (message: string) => {
+    await run({ action: "a.service-settings", settings: svcPayload(raw, cfg) }, message);
+  };
+  const save = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try { await fn(); } catch (ex) { err(ex); } finally { setBusy(false); }
+  };
+  const saveBtn = (label: string, fn: () => Promise<void>) => (
+    <div className="save-bar"><BusyBtn busy={busy} busyLabel="Processing Request" onClick={() => save(fn)}>{label}</BusyBtn></div>
   );
-  return (<div style={{ display: "grid", gap: 14 }}><form onSubmit={save} style={{ display: "grid", gap: 14 }}>
-    <PageHead title="General" desc="Choose a section. Each section opens as its own page — save at the bottom." />
-    {!section && <nav className="general-menu" aria-label="General sections">
-      {([["identity","Panel identity",`${form.name} · ${t.address}`],["meta","Meta settings (SEO)",form.seoTitle || "Smart defaults from panel name"],["selling","Selling rules",`Min deposit $${form.minDeposit} · markup ${form.markupPct}%`],["registration","Registration & maintenance",form.maintenanceMode ? "Maintenance ON" : form.registrationEnabled ? "Registration open" : "Registration closed"],["language","Language, currency & timezone",`${form.language.toUpperCase()} · ${form.currency} · ${form.timezone}`],["fields","Custom registration fields","Extra fields customers fill when signing up"]] as [string,string,string][]).map(([key,title,summary]) => (
-        <button key={key} type="button" className="general-item" onClick={() => setSection(key)}>
-          <span style={{flex:1}}><strong>{title}</strong><span>{summary}</span></span><span aria-hidden>›</span>
-        </button>))}
-    </nav>}
-    {section && <div className="row"><button type="button" className="btn btn-sm" onClick={() => setSection(null)}>← All general sections</button></div>}
-    {section === "identity" && <section className="card" style={{display:"grid",gap:14}}><h3 style={{fontSize:"1.2rem"}}>Panel identity</h3>
+  const topUsers: R[] = (data.topUsers ?? [...(data.customers ?? [])]
+    .sort((a: R, b: R) => Number(b.spent ?? 0) - Number(a.spent ?? 0)).slice(0, 10));
+  const titles: Record<string, string> = {
+    identity: "Panel identity", selling: "Selling rules", registration: "Registration & maintenance",
+    language: "Language & timezone", fields: "Custom Registration Fields", currency: "Currency",
+    services: "Services settings", fast: "Fast order", discount: "Discount system",
+    affiliate: "Affiliate system", top10: "Top-10 users", meta: "Meta data",
+  };
+  if (!section) return (<div>
+    <SubHead title="General settings" onBack={() => go("control")} />
+    <h3 className="soc-section">Registration</h3>
+    <div className="soc-list">
+      <SettingRow icon={<FileText key="FileText" size={20} aria-hidden />} color="#2563eb" title="Custom Registration Fields"
+        sub="Extra fields customers fill when signing up" onClick={() => setSection("fields")} />
+      <SettingRow icon={<Users key="Users" size={20} aria-hidden />} color="#0891b2" title="Registration & maintenance"
+        sub={form.maintenanceMode ? "Maintenance ON" : form.registrationEnabled ? "Registration open" : "Registration closed"}
+        onClick={() => setSection("registration")} />
+    </div>
+    <h3 className="soc-section">Extra features</h3>
+    <div className="soc-list">
+      <SettingRow icon={<CircleDollarSign size={20} aria-hidden />} color="#16a34a" title="Currency"
+        sub={`Display: ${cfg.displayCurrencies.join(", ")}`}
+        right={<span className="chip chip-accent">{form.currency}</span>} onClick={() => setSection("currency")} />
+      <SettingRow icon={<SlidersHorizontal size={20} aria-hidden />} color="#7c3aed" title="Services settings"
+        sub="Packages, drip-feed, API page, auto-cancel" onClick={() => setSection("services")} />
+      <SettingRow icon={<Zap size={20} aria-hidden />} color="#ea580c" title="Fast order"
+        sub={cfg.fastOrderEnabled ? "On — quick order shortcut for customers" : "Off"}
+        right={<span className={`chip ${cfg.fastOrderEnabled ? "chip-ok" : ""}`}>{cfg.fastOrderEnabled ? "On" : "Off"}</span>}
+        onClick={() => setSection("fast")} />
+      <SettingRow icon={<BadgePercent size={20} aria-hidden />} color="#db2777" title="Discount system"
+        sub={cfg.discountEnabled ? `${cfg.discountTiers.length} tier${cfg.discountTiers.length === 1 ? "" : "s"} by total spent` : "Off"}
+        right={<span className={`chip ${cfg.discountEnabled ? "chip-ok" : ""}`}>{cfg.discountEnabled ? "On" : "Off"}</span>}
+        onClick={() => setSection("discount")} />
+      <SettingRow icon={<Users key="Users" size={20} aria-hidden />} color="#0d9488" title="Affiliate system"
+        sub={cfg.affiliateEnabled ? `On — ${form.referralBonusPct}% of referred deposits` : "Off"}
+        right={<span className={`chip ${cfg.affiliateEnabled ? "chip-ok" : ""}`}>{cfg.affiliateEnabled ? "On" : "Off"}</span>}
+        onClick={() => setSection("affiliate")} />
+      <SettingRow icon={<Trophy size={20} aria-hidden />} color="#ca8a04" title="Top-10 users"
+        sub={cfg.top10Enabled ? "Leaderboard shown to customers" : "Off"}
+        right={<span className={`chip ${cfg.top10Enabled ? "chip-ok" : ""}`}>{cfg.top10Enabled ? "On" : "Off"}</span>}
+        onClick={() => setSection("top10")} />
+      <SettingRow icon={<Globe key="Globe" size={20} aria-hidden />} color="#4f46e5" title="Meta data"
+        sub={form.seoTitle || "SEO title, description, keywords"} onClick={() => setSection("meta")} />
+    </div>
+    <h3 className="soc-section">Panel</h3>
+    <div className="soc-list">
+      <SettingRow icon={<Store size={20} aria-hidden />} color="#0284c7" title="Panel identity"
+        sub={`${form.name} · ${t.address}`} onClick={() => setSection("identity")} />
+      <SettingRow icon={<Wallet key="Wallet" size={20} aria-hidden />} color="#65a30d" title="Selling rules"
+        sub={`Min deposit $${form.minDeposit} · markup ${form.markupPct}%`} onClick={() => setSection("selling")} />
+      <SettingRow icon={<Languages key="Languages" size={20} aria-hidden />} color="#c026d3" title="Language & timezone"
+        sub={`${form.language.toUpperCase()} · ${form.timezone}`} onClick={() => setSection("language")} />
+    </div>
+  </div>);
+  return (<div style={{ display: "grid", gap: 14 }}>
+    <SubHead title={titles[section] ?? "General settings"} onBack={() => setSection(null)} />
+    {section === "fields" && <RegistrationFields data={data} run={run} err={err} />}
+    {section === "identity" && <><section className="card" style={{ display: "grid", gap: 6 }}>
       <div className="grid grid-2">
         <Field label="Panel name"><input className="input" name="name" required value={form.name} onChange={(e) => set("name", e.target.value)} /></Field>
         <Field label="Panel address"><input className="input" value={t.address} disabled /></Field>
@@ -924,8 +1335,141 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
         <Field label="Website logo"><ImageUpload slug={t.slug} value={form.logoUrl} onChange={(url) => set("logoUrl", url)} label="Upload logo" /></Field>
         <Field label="Favicon (browser tab icon)"><ImageUpload slug={t.slug} value={form.faviconUrl} onChange={(url) => set("faviconUrl", url)} label="Upload favicon" /></Field>
       </div>
-    </section>}
-    {section === "meta" && <section className="card" style={{display:"grid",gap:14}}><h3 style={{fontSize:"1.2rem"}}>Meta settings (SEO)</h3>
+    </section>{saveBtn("Save", () => saveGeneral())}</>}
+    {section === "selling" && <><section className="card" style={{ display: "grid", gap: 6 }}>
+      <div className="grid grid-2">
+        <Field label="Minimum deposit"><MoneyInput name="minDeposit" value={String(form.minDeposit ?? "")} onChange={(v) => set("minDeposit", v)} /></Field>
+        <Field label="Default service markup % (provider import)"><input className="input" name="markupPct" inputMode="decimal" value={form.markupPct} onChange={(e) => set("markupPct", e.target.value)} /></Field>
+        <Field label="Low platform-wallet warning below"><MoneyInput name="lowBalanceThreshold" value={String(form.lowBalanceThreshold ?? "")} onChange={(v) => set("lowBalanceThreshold", v)} /></Field>
+      </div>
+      <SwitchRow label="Fast / guest order" hint="Customers can pay first on the landing page; their account is created automatically."
+        checked={form.guestOrderEnabled} onChange={(v) => set("guestOrderEnabled", v)} />
+      <Field label="Announcement banner (shown to customers)"><textarea className="input" name="announcement" value={form.announcement} onChange={(e) => set("announcement", e.target.value)} /></Field>
+      <Field label="Payment details (shown on Add funds)" hint="Your payment details. Customers pay you directly, then submit proof.">
+        <textarea className="input" name="paymentDetails" value={form.paymentDetails} onChange={(e) => set("paymentDetails", e.target.value)} /></Field>
+    </section>{saveBtn("Save", () => saveGeneral())}</>}
+    {section === "registration" && <><section className="card" style={{ display: "grid", gap: 6 }}>
+      <SwitchRow label="Registration open" hint="New customers can create an account on your panel. Turn off to stop new signups (existing customers keep working)."
+        checked={form.registrationEnabled} onChange={(v) => set("registrationEnabled", v)} />
+      <SwitchRow label="Maintenance mode" hint="New signups are blocked with your message below. Use it while you change prices or providers."
+        checked={form.maintenanceMode} onChange={(v) => set("maintenanceMode", v)} />
+      <Field label="Maintenance message"><input className="input" name="maintenanceMessage" value={form.maintenanceMessage}
+        onChange={(e) => set("maintenanceMessage", e.target.value)} placeholder="We are updating prices — back in 1 hour." /></Field>
+    </section>{saveBtn("Save", () => saveGeneral())}</>}
+    {section === "language" && <><section className="card" style={{ display: "grid", gap: 6 }}>
+      <div className="grid grid-2">
+        <Field label="Panel language"><select className="input" name="language" value={form.language} onChange={(e) => set("language", e.target.value)}>
+          {LANGUAGES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></Field>
+        <Field label="Timezone"><select className="input" name="timezone" value={form.timezone} onChange={(e) => set("timezone", e.target.value)}>
+          {TIMEZONES.map((z) => <option key={z} value={z}>{z}</option>)}</select></Field>
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>Panel direction switches to RTL for Urdu/Arabic. Currency lives in the Currency section.</p>
+    </section>{saveBtn("Save", () => saveGeneral())}</>}
+    {section === "currency" && <><section className="card" style={{ display: "grid", gap: 14 }}>
+      <Field label="Default currency" hint="The currency customers see first. Wallet accounting always stays in USD; prices convert at live rates.">
+        <select className="input" name="currency" value={form.currency} onChange={(e) => {
+          set("currency", e.target.value);
+          if (!cfg.displayCurrencies.includes(e.target.value))
+            setC({ displayCurrencies: [...cfg.displayCurrencies, e.target.value] });
+        }}>
+          {CURRENCY_OPTIONS.map(([c, name]) => <option key={c} value={c}>{c} — {name}</option>)}
+        </select></Field>
+      <div>
+        <strong className="small">Display currencies customers can pick</strong>
+        <p className="small muted" style={{ margin: "4px 0 10px" }}>USD is always available. Tap to add or remove.</p>
+        <div className="row">
+          {CURRENCY_OPTIONS.map(([c]) => {
+            const on = cfg.displayCurrencies.includes(c);
+            return <button key={c} type="button" aria-pressed={on} disabled={c === "USD"}
+              className={`soc-chip-toggle${on ? " on" : ""}`}
+              onClick={() => setC({ displayCurrencies: on
+                ? cfg.displayCurrencies.filter((x) => x !== c)
+                : [...cfg.displayCurrencies, c] })}>{c}</button>;
+          })}
+        </div>
+      </div>
+    </section>{saveBtn("Save currency", async () => { await saveGeneral("Currency saved."); await saveSvc("Display currencies saved."); })}</>}
+    {section === "services" && <><section className="card" style={{ display: "grid", gap: 4 }}>
+      <SwitchRow label="Cancel failed orders automatically" hint="When a provider rejects/fails an order, cancel it and refund the customer without waiting for you."
+        checked={cfg.cancelFailedAuto} onChange={(v) => setC({ cancelFailedAuto: v })} />
+      <SwitchRow label="Drip-feed orders" hint="Customers can split an order into runs over time (e.g. 100 per day)."
+        checked={cfg.dripFeedEnabled} onChange={(v) => setC({ dripFeedEnabled: v })} />
+      <SwitchRow label="Average completion time" hint="Show each service's average completion/start time on the order form and service list."
+        checked={cfg.avgTimeEnabled} onChange={(v) => setC({ avgTimeEnabled: v })} />
+      <SwitchRow label="Show API page" hint="Customers see the API page with their key and docs. Turn off to hide reseller API access."
+        checked={cfg.showApiPage} onChange={(v) => setC({ showApiPage: v })} />
+      <SwitchRow label="Multiple order page" hint="Customers can place several orders at once, one per line (mass order)."
+        checked={cfg.multipleOrderPage} onChange={(v) => setC({ multipleOrderPage: v })} />
+      <SwitchRow label="Form packages automatically" hint="Show the five quantity packages below as quick-pick buttons on the order form."
+        checked={cfg.formPackagesAuto} onChange={(v) => setC({ formPackagesAuto: v })} />
+      <div className="grid grid-3" style={{ marginTop: 14 }}>
+        {cfg.packageQuantities.map((q, i) => (
+          <Field key={i} label={`Package ${i + 1}`}>
+            <input className="input" name={`package${i + 1}`} inputMode="numeric" value={String(q)}
+              onChange={(e) => setC({ packageQuantities: cfg.packageQuantities.map((x, j) =>
+                j === i ? Math.max(0, Math.round(Number(e.target.value.replace(/[^0-9]/g, "")) || 0)) : x) })} />
+          </Field>
+        ))}
+        <Field label="Default package">
+          <select className="input" name="defaultQuantity" value={String(cfg.defaultQuantity)}
+            onChange={(e) => setC({ defaultQuantity: Number(e.target.value) })}>
+            {cfg.packageQuantities.map((q, i) => <option key={i} value={q}>Package {i + 1} — {q.toLocaleString()}</option>)}
+          </select>
+        </Field>
+      </div>
+    </section>{saveBtn("Save services settings", () => saveSvc("Services settings saved."))}</>}
+    {section === "fast" && <><section className="card" style={{ display: "grid", gap: 4 }}>
+      <SwitchRow label="Fast order" hint="Adds a Fast order shortcut in the customer panel: pick a service, paste the link, confirm — minimal fields, quantity pre-filled with your default package."
+        checked={cfg.fastOrderEnabled} onChange={(v) => setC({ fastOrderEnabled: v })} />
+      <p className="muted small" style={{ margin: "10px 0 0" }}>
+        Fast order is for logged-in customers who order often. The separate
+        “Fast / guest order” in Selling rules lets visitors pay on the landing page before registering.
+      </p>
+    </section>{saveBtn("Save", () => saveSvc("Fast order setting saved."))}</>}
+    {section === "discount" && <><section className="card" style={{ display: "grid", gap: 12 }}>
+      <SwitchRow label="Discount system" hint="Customers automatically get a discount on new orders once their total spent reaches a tier."
+        checked={cfg.discountEnabled} onChange={(v) => setC({ discountEnabled: v })} />
+      {cfg.discountTiers.map((tier, i) => (
+        <div key={i} className="row" style={{ alignItems: "end" }}>
+          <Field label="Spent at least">
+            <MoneyInput value={String(tier.spent ?? "")} style={{ width: 170 }} ariaLabel="Spent at least"
+              onChange={(v) => setC({ discountTiers: cfg.discountTiers.map((x, j) => j === i ? { ...x, spent: v } : x) })} />
+          </Field>
+          <Field label="Discount %">
+            <input className="input" style={{ width: 120 }} inputMode="decimal" value={tier.pct}
+              onChange={(e) => setC({ discountTiers: cfg.discountTiers.map((x, j) => j === i ? { ...x, pct: e.target.value } : x) })} />
+          </Field>
+          <span className="small muted" style={{ marginBottom: 26 }}>spent ≥ {money(tier.spent || 0)} → {tier.pct || "0"}% off</span>
+          <button type="button" className="btn btn-sm btn-danger" style={{ marginBottom: 14 }}
+            onClick={() => setC({ discountTiers: cfg.discountTiers.filter((_, j) => j !== i) })}>Remove</button>
+        </div>
+      ))}
+      <button type="button" className="btn" onClick={() =>
+        setC({ discountTiers: [...cfg.discountTiers, { spent: "", pct: "" }] })}>+ Add tier</button>
+      <p className="small muted" style={{ margin: 0 }}>Example: spent ≥ {money(100)} → 5% off, spent ≥ {money(500)} → 10% off. The highest tier a customer reaches applies.</p>
+    </section>{saveBtn("Save discount system", () => saveSvc("Discount system saved."))}</>}
+    {section === "affiliate" && <><section className="card" style={{ display: "grid", gap: 12 }}>
+      <SwitchRow label="Affiliate system" hint="Customers get a referral link and earn a bonus when people they invite deposit. Turn off to hide the Affiliate section."
+        checked={cfg.affiliateEnabled} onChange={(v) => setC({ affiliateEnabled: v })} />
+      <Field label="Referral bonus % of deposits" hint="Credited to the referrer's wallet exactly once per approved deposit.">
+        <input className="input" name="referralBonusPct" inputMode="decimal" value={form.referralBonusPct}
+          onChange={(e) => set("referralBonusPct", e.target.value)} /></Field>
+    </section>{saveBtn("Save affiliate system", async () => { await saveGeneral("Referral bonus saved."); await saveSvc("Affiliate system saved."); })}</>}
+    {section === "top10" && <><section className="card" style={{ display: "grid", gap: 12 }}>
+      <SwitchRow label="Top-10 users" hint="Show a leaderboard of your biggest customers (by total spent) in the customer panel."
+        checked={cfg.top10Enabled} onChange={(v) => setC({ top10Enabled: v })} />
+      <div>
+        <strong className="small">Preview</strong>
+        {topUsers.length === 0 ? <Empty title="No customers yet." />
+          : topUsers.slice(0, 10).map((u: R, i: number) => (
+            <div key={u.id ?? i} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
+              <span className="row"><span className={`soc-rank${i < 3 ? " top" : ""}`}>{i + 1}</span>
+                <strong>{u.name || u.email}</strong></span>
+              <span className="small muted tnum">Spent {money(u.spent ?? 0)} · {u.orders ?? u.orders_count ?? 0} orders</span>
+            </div>))}
+      </div>
+    </section>{saveBtn("Save", () => saveSvc("Top-10 setting saved."))}</>}
+    {section === "meta" && <><section className="card" style={{ display: "grid", gap: 6 }}>
       <p className="muted small" style={{ margin: 0 }}>How your panel appears on Google, WhatsApp and Facebook when shared. Blank = smart defaults.</p>
       <Field label="Meta title"><input className="input" name="seoTitle" value={form.seoTitle} onChange={(e) => set("seoTitle", e.target.value)} placeholder={`${t.name} — Cheap SMM Panel | Followers, Likes, Views`} /></Field>
       <Field label="Meta description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => set("seoDescription", e.target.value)} placeholder="Buy Instagram followers, TikTok views and YouTube subscribers at honest prices…" /></Field>
@@ -933,42 +1477,9 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
         <Field label="Meta keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => set("seoKeywords", e.target.value)} placeholder="smm panel, instagram followers, tiktok views" /></Field>
         <Field label="Share image (OG image)"><ImageUpload slug={t.slug} value={form.ogImageUrl} onChange={(url) => set("ogImageUrl", url)} label="Upload share image" /></Field>
       </div>
-    </section>}
-    {section === "selling" && <section className="card" style={{display:"grid",gap:14}}><h3 style={{fontSize:"1.2rem"}}>Selling rules</h3>
-      <div className="grid grid-2">
-        <Field label="Minimum deposit (USD)"><input className="input" name="minDeposit" inputMode="decimal" value={form.minDeposit} onChange={(e) => set("minDeposit", e.target.value)} /></Field>
-        <Field label="Default service markup % (provider import)"><input className="input" name="markupPct" inputMode="decimal" value={form.markupPct} onChange={(e) => set("markupPct", e.target.value)} /></Field>
-        <Field label="Referral bonus % of deposits"><input className="input" name="referralBonusPct" inputMode="decimal" value={form.referralBonusPct} onChange={(e) => set("referralBonusPct", e.target.value)} /></Field>
-        <Field label="Low platform-wallet warning below (USD)"><input className="input" name="lowBalanceThreshold" inputMode="decimal" value={form.lowBalanceThreshold} onChange={(e) => set("lowBalanceThreshold", e.target.value)} /></Field>
-      </div>
-      {check("Fast / guest order", "guestOrderEnabled", "Customers can pay first on the landing page; their account is created automatically.")}
-      <Field label="Announcement banner (shown to customers)"><textarea className="input" name="announcement" value={form.announcement} onChange={(e) => set("announcement", e.target.value)} /></Field>
-      <Field label="Payment details (shown on Add funds)" hint="Your payment details. Customers pay you directly, then submit proof.">
-        <textarea className="input" name="paymentDetails" value={form.paymentDetails} onChange={(e) => set("paymentDetails", e.target.value)} /></Field>
-    </section>}
-    {section === "registration" && <section className="card" style={{display:"grid",gap:14}}><h3 style={{fontSize:"1.2rem"}}>Registration & maintenance</h3>
-      {check("Registration open", "registrationEnabled", "New customers can create an account on your panel. Turn off to stop new signups (existing customers keep working).")}
-      {check("Maintenance mode", "maintenanceMode", "New signups are blocked with your message below. Use it while you change prices or providers.")}
-      <Field label="Maintenance message"><input className="input" name="maintenanceMessage" value={form.maintenanceMessage}
-        onChange={(e) => set("maintenanceMessage", e.target.value)} placeholder="We are updating prices — back in 1 hour." /></Field>
-    </section>}
-    {section === "language" && <section className="card" style={{display:"grid",gap:14}}><h3 style={{fontSize:"1.2rem"}}>Language, currency & timezone</h3>
-      <div className="grid grid-2">
-        <Field label="Panel language"><select className="input" name="language" value={form.language} onChange={(e) => set("language", e.target.value)}>
-          {LANGUAGES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></Field>
-        <Field label="Primary currency (default customers see)"><select className="input" name="currency" value={form.currency} onChange={(e) => set("currency", e.target.value)}>
-          {CURRENCY_OPTIONS.map(([c, name]) => <option key={c} value={c}>{c} — {name}</option>)}</select></Field>
-        <Field label="Timezone"><select className="input" name="timezone" value={form.timezone} onChange={(e) => set("timezone", e.target.value)}>
-          {TIMEZONES.map((z) => <option key={z} value={z}>{z}</option>)}</select></Field>
-      </div>
-      <p className="small muted" style={{ margin: 0 }}>{LANGUAGES.length} languages · {CURRENCY_OPTIONS.length} currencies with live rates. Wallet accounting stays in USD; customers can pick their own display currency in Account.</p>
-    </section>}
-    {section && section !== "fields" && <div className="save-bar"><BusyBtn busy={busy} busyLabel="Processing Request">Save general settings</BusyBtn></div>}
-  </form>
-  {section === "fields" && <RegistrationFields data={data} run={run} err={err} />}
+    </section>{saveBtn("Save meta data", () => saveGeneral("Meta data saved."))}</>}
   </div>);
 }
-
 
 function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const empty = { methodId: "", name: "", details: "", instructions: "", minAmount: "1", maxAmount: "0",
@@ -1050,8 +1561,8 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         <Field label="NOWPayments IPN secret (paste here)"><input className="input" name="ipnSecret" type="password" autoComplete="off" value={form.ipnSecret} onChange={(e) => setForm({ ...form, ipnSecret: e.target.value })} /></Field>
       </div>}
       <div className="grid grid-3">
-        <Field label="Minimum (USD)"><input className="input" name="minAmount" inputMode="decimal" value={form.minAmount} onChange={(e) => setForm({ ...form, minAmount: e.target.value })} /></Field>
-        <Field label="Maximum USD (0 = none)"><input className="input" name="maxAmount" inputMode="decimal" value={form.maxAmount} onChange={(e) => setForm({ ...form, maxAmount: e.target.value })} /></Field>
+        <Field label="Minimum"><MoneyInput name="minAmount" value={String(form.minAmount ?? "")} onChange={(v) => setForm({ ...form, minAmount: v })} /></Field>
+        <Field label="Maximum (0 = none)"><MoneyInput name="maxAmount" value={String(form.maxAmount ?? "")} onChange={(v) => setForm({ ...form, maxAmount: v })} /></Field>
         <Field label="Bonus %"><input className="input" name="bonusPct" inputMode="decimal" value={form.bonusPct} onChange={(e) => setForm({ ...form, bonusPct: e.target.value })} /></Field>
         <Field label="Fee % deducted"><input className="input" name="feePct" inputMode="decimal" value={form.feePct} onChange={(e) => setForm({ ...form, feePct: e.target.value })} /></Field>
         <Field label="Countries (blank = all)"><input className="input" name="countries" value={form.countries} onChange={(e) => setForm({ ...form, countries: e.target.value })} placeholder="PK,IN,BD…" /></Field>
@@ -1173,6 +1684,7 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
     theme: t.theme, accent: t.accent, landingLayout: t.landing_layout || themeBySlug(t.theme).landing,
     logoText: t.logo_text || "", heroTitle: t.hero_title || "", heroSubtitle: t.hero_subtitle || "", logoUrl: t.logo_url || "",
     seoTitle: t.seo_title || "", seoDescription: t.seo_description || "", seoKeywords: t.seo_keywords || "", ogImageUrl: t.og_image_url || "", faviconUrl: t.favicon_url || "",
+    darkLogoUrl: readSvcSettings(t).cfg.darkLogoUrl,
   });
   const [faq, setFaq] = useState(faq0);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
@@ -1182,6 +1694,9 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
     e.preventDefault(); setBusy(true);
     try {
       await run({ action: "a.appearance", ...form, faq }, "Appearance saved.");
+      const { raw, cfg } = readSvcSettings(t);
+      if (cfg.darkLogoUrl !== form.darkLogoUrl)
+        await run({ action: "a.service-settings", settings: svcPayload(raw, { ...cfg, darkLogoUrl: form.darkLogoUrl }) });
       setTimeout(() => location.reload(), 700);
     } catch (ex) { err(ex); setBusy(false); }
   };
@@ -1233,7 +1748,7 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
                 landingLayout: pick("landingLayout", form.landingLayout), logoText: pick("logoText", ""),
                 heroTitle: pick("heroTitle", ""), heroSubtitle: pick("heroSubtitle", ""), logoUrl: pick("logoUrl", ""),
                 seoTitle: pick("seoTitle", ""), seoDescription: pick("seoDescription", ""), seoKeywords: pick("seoKeywords", ""),
-                ogImageUrl: pick("ogImageUrl", ""), faviconUrl: pick("faviconUrl", "") });
+                ogImageUrl: pick("ogImageUrl", ""), faviconUrl: pick("faviconUrl", ""), darkLogoUrl: pick("darkLogoUrl", form.darkLogoUrl) });
               if (Array.isArray(j.faq)) setFaq(j.faq.filter((x: R) => x && typeof x.q === "string" && typeof x.a === "string"));
               notify("Theme backup loaded — press Save to apply it.");
             } catch (ex) { err(ex); }
@@ -1260,18 +1775,52 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
         </p>
       </div>
     </Collapsible>
-    <Collapsible title="Branding & hero" summary={form.logoText || t.name}>
-      <div>
-        <Field label="Accent colour"><div className="row">
-          <input type="color" aria-label="Accent colour" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })}
-            style={{ width: 52, height: 44, border: "1px solid var(--line)", borderRadius: 10, background: "var(--surface)" }} />
-          <input className="input" style={{ width: 130 }} name="accent" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })} />
-        </div></Field>
-        <div className="grid grid-2"><Field label="Website logo image"><ImageUpload slug={slug} value={form.logoUrl} onChange={(url) => setForm({ ...form, logoUrl: url })} label="Upload logo" /></Field>
-        <Field label="Favicon (browser tab icon)"><ImageUpload slug={slug} value={form.faviconUrl} onChange={(url) => setForm({ ...form, faviconUrl: url })} label="Upload favicon" /></Field></div>
+    <Collapsible title="Logo & favicon" summary={form.logoText || t.name}>
+      <div style={{ display: "grid", gap: 16 }}>
+        <div className="soc-media-box">
+          <strong>Logo</strong>
+          {form.logoUrl
+            ? <img src={form.logoUrl} alt="Panel logo preview" className="soc-media-preview" />
+            : <span className="small muted">No logo yet — your panel name shows instead.</span>}
+          <span className="small muted">.svg or .png, recommended 520×128, transparent background.</span>
+          <ImageUpload slug={slug} value={form.logoUrl} onChange={(url) => setForm({ ...form, logoUrl: url })} label="Upload" />
+        </div>
+        <div className="soc-media-box">
+          <strong>Dark theme logo</strong>
+          {form.darkLogoUrl
+            ? <img src={form.darkLogoUrl} alt="Dark theme logo preview" className="soc-media-preview dark-bg" />
+            : <span className="small muted">Optional. Shown when a customer uses dark mode; otherwise the main logo is used.</span>}
+          <span className="small muted">.svg or .png, recommended 520×128, light colours on transparent.</span>
+          <ImageUpload slug={slug} value={form.darkLogoUrl} onChange={(url) => setForm({ ...form, darkLogoUrl: url })} label="Upload" />
+        </div>
+        <div className="soc-media-box">
+          <strong>Favicon</strong>
+          {form.faviconUrl
+            ? <img src={form.faviconUrl} alt="Favicon preview" className="soc-media-preview sq" />
+            : <span className="small muted">No favicon yet — the browser tab shows a default icon.</span>}
+          <span className="small muted">Square .png or .svg, recommended 512×512.</span>
+          <ImageUpload slug={slug} value={form.faviconUrl} onChange={(url) => setForm({ ...form, faviconUrl: url })} label="Upload" />
+        </div>
         <Field label="Logo text"><input className="input" name="logoText" value={form.logoText} onChange={(e) => setForm({ ...form, logoText: e.target.value })} placeholder={t.name} /></Field>
         <Field label="Hero title"><input className="input" name="heroTitle" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder={`Grow your accounts with ${t.name}…`} /></Field>
         <Field label="Hero subtitle"><textarea className="input" name="heroSubtitle" value={form.heroSubtitle} onChange={(e) => setForm({ ...form, heroSubtitle: e.target.value })} placeholder="Followers, likes and views at honest prices…" /></Field>
+      </div>
+    </Collapsible>
+    <Collapsible title="Colors" summary={form.accent}>
+      <div>
+        <Field label="Accent colour" hint="Tints links and highlights on your landing page and customer panel. Primary buttons stay blue for a consistent look."><div className="row">
+          <input type="color" aria-label="Accent colour" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })}
+            style={{ width: 56, height: 48, border: "1px solid var(--line)", borderRadius: 14, background: "var(--surface)" }} />
+          <input className="input" style={{ width: 150 }} name="accent" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })} />
+        </div></Field>
+        <div className="row" aria-label="Colour presets">
+          {["#2563eb", "#0d9488", "#7c3aed", "#db2777", "#ea580c", "#16a34a", "#0f172a"].map((c) => (
+            <button key={c} type="button" aria-label={`Accent ${c}`} aria-pressed={form.accent === c}
+              onClick={() => setForm({ ...form, accent: c })}
+              style={{ width: 42, height: 42, borderRadius: "50%", background: c, cursor: "pointer",
+                border: form.accent === c ? "3px solid var(--ink)" : "2px solid var(--line)" }} />
+          ))}
+        </div>
       </div>
     </Collapsible>
     <Collapsible title="SEO — Google & social sharing" summary={form.seoTitle || "Smart defaults"}>
@@ -1884,7 +2433,7 @@ function ChildPanelsAdmin({ data, run, err }: { data: R; run: Run; err: (e: unkn
         Child panels enabled
       </label>
       <div className="grid grid-3">
-        <Field label="Price (USD)"><input className="input" name="price" inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></Field>
+        <Field label="Price"><MoneyInput name="price" value={String(form.price ?? "")} onChange={(v) => setForm({ ...form, price: v })} /></Field>
         <Field label="Child commission %"><input className="input" name="commissionPct" inputMode="decimal" value={form.commissionPct} onChange={(e) => setForm({ ...form, commissionPct: e.target.value })} /></Field>
         <Field label="Catalogue markup %"><input className="input" name="markupPct" inputMode="decimal" value={form.markupPct} onChange={(e) => setForm({ ...form, markupPct: e.target.value })} /></Field>
       </div>
@@ -1906,84 +2455,57 @@ function ChildPanelsAdmin({ data, run, err }: { data: R; run: Run; err: (e: unkn
 }
 
 function ServicesSettings({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
-  const raw = parseJsonish<R>(data.tenant.service_settings, {});
-  const bool = (...keys: string[]) => keys.some((k) => raw[k] === true || raw[k] === "true" || raw[k] === 1);
-  const rawPackages = parseJsonish<unknown[]>(raw.packages ?? raw.packageQuantities ?? raw.package_quantities, []);
-  const [form, setForm] = useState(() => ({
-    cancelFailedAuto: bool("cancelFailedAuto", "cancel_failed_auto"),
-    dripFeedEnabled: bool("dripFeedEnabled", "drip_feed_enabled", "dripFeed"),
-    showAvgCompletion: bool("showAvgCompletion", "show_avg_completion", "avgCompletion"),
-    showApiPage: raw.showApiPage !== false && raw.show_api_page !== false,
-    multipleOrderPage: bool("multipleOrderPage", "multiple_order_page"),
-    formPackagesAuto: bool("formPackagesAuto", "form_packages_auto"),
-    packages: [0, 1, 2, 3, 4].map((i) => String(rawPackages[i] ?? [100, 500, 1000, 5000, 10000][i])),
-    defaultPackage: String(raw.defaultPackage ?? raw.default_package ?? 3),
-    priceDisplay: (raw.priceDisplay ?? raw.price_display) === "per1" ? "per1" : "per1000",
-    showPopularMark: bool("showPopularMark", "show_popular_mark", "popularMark", "markPopular"),
-  }));
+  const { raw, cfg: cfg0 } = readSvcSettings(data.tenant);
+  const [cfg, setCfg] = useState<SvcCfg>(cfg0);
   const [busy, setBusy] = useState(false);
-  const set = (k: string, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
-  const toggle = (label: string, k: string, hint: string) => (
-    <label className="row" style={{ alignItems: "flex-start", gap: 10 }}>
-      <input type="checkbox" checked={Boolean((form as R)[k])} onChange={(e) => set(k, e.target.checked)} style={{ marginTop: 4 }} />
-      <span><strong>{label}</strong><span className="small muted" style={{ display: "block" }}>{hint}</span></span>
-    </label>
-  );
+  const setC = (patch: Partial<SvcCfg>) => setCfg((c) => ({ ...c, ...patch }));
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true);
     try {
-      const packages = form.packages.map((q) => Math.max(1, Math.round(Number(q) || 0)));
-      const defaultPackage = Math.min(5, Math.max(1, Math.round(Number(form.defaultPackage) || 3)));
-      await run({ action: "a.service-settings", settings: {
-        cancelFailedAuto: form.cancelFailedAuto, dripFeedEnabled: form.dripFeedEnabled,
-        showAvgCompletion: form.showAvgCompletion, showApiPage: form.showApiPage,
-        multipleOrderPage: form.multipleOrderPage, formPackagesAuto: form.formPackagesAuto,
-        packages, defaultPackage, defaultPackageQuantity: packages[defaultPackage - 1],
-        priceDisplay: form.priceDisplay, showPopularMark: form.showPopularMark,
-      } }, "Services settings saved.");
+      await run({ action: "a.service-settings", settings: svcPayload(raw, cfg) }, "Services settings saved.");
     } catch (ex) { err(ex); } finally { setBusy(false); }
   };
   return (<form onSubmit={save} style={{ display: "grid", gap: 14 }}>
-    <PageHead title="Services settings" desc="How ordering behaves for customers: auto-cancel, drip-feed, packages and price display. Tap a group to open it — then Save at the bottom." />
-    <Collapsible title="Order behaviour" summary={[
-      form.cancelFailedAuto && "auto-cancel failed", form.dripFeedEnabled && "drip-feed",
-      form.multipleOrderPage && "multiple orders"].filter(Boolean).join(" · ") || "Defaults"}>
-      <div style={{ display: "grid", gap: 12 }}>
-        {toggle("Cancel failed orders automatically", "cancelFailedAuto", "When a provider rejects/fails an order, cancel it and refund the customer without waiting for you.")}
-        {toggle("Drip-feed orders", "dripFeedEnabled", "Customers can split an order into runs over time (e.g. 100 per day).")}
-        {toggle("Show average completion time", "showAvgCompletion", "Show each service's average completion time on the order form.")}
-        {toggle("Show API page", "showApiPage", "Customers see the API page with their key and docs. Turn off to hide reseller API access.")}
-        {toggle("Multiple order page", "multipleOrderPage", "Customers can place several orders at once, one per line.")}
-      </div>
-    </Collapsible>
-    <Collapsible title="Quantity packages" summary={`Default: package ${form.defaultPackage} (${form.packages[Number(form.defaultPackage) - 1] ?? ""})`}>
-      <div style={{ display: "grid", gap: 12 }}>
-        {toggle("Form packages automatically", "formPackagesAuto", "Show the five quantity packages below as quick-pick buttons on the order form.")}
-        <div className="grid grid-3">
-          {form.packages.map((q, i) => (
-            <Field key={i} label={`Package ${i + 1} quantity`}>
-              <input className="input" name={`package${i + 1}`} inputMode="numeric" value={q}
-                onChange={(e) => setForm((f) => ({ ...f, packages: f.packages.map((x, j) => j === i ? e.target.value : x) }))} />
-            </Field>
-          ))}
-          <Field label="Default package">
-            <select className="input" name="defaultPackage" value={form.defaultPackage} onChange={(e) => set("defaultPackage", e.target.value)}>
-              {form.packages.map((q, i) => <option key={i} value={i + 1}>Package {i + 1} — {q || "?"}</option>)}
-            </select>
+    <PageHead title="Services settings" desc="How ordering behaves for customers. Same settings as Control Panel → General settings → Services settings." />
+    <section className="card" style={{ display: "grid", gap: 4 }}>
+      <SwitchRow label="Cancel failed orders automatically" hint="When a provider rejects/fails an order, cancel it and refund the customer without waiting for you."
+        checked={cfg.cancelFailedAuto} onChange={(v) => setC({ cancelFailedAuto: v })} />
+      <SwitchRow label="Drip-feed orders" hint="Customers can split an order into runs over time (e.g. 100 per day)."
+        checked={cfg.dripFeedEnabled} onChange={(v) => setC({ dripFeedEnabled: v })} />
+      <SwitchRow label="Average completion time" hint="Show each service's average completion/start time to customers."
+        checked={cfg.avgTimeEnabled} onChange={(v) => setC({ avgTimeEnabled: v })} />
+      <SwitchRow label="Show API page" hint="Customers see the API page with their key and docs. Turn off to hide reseller API access."
+        checked={cfg.showApiPage} onChange={(v) => setC({ showApiPage: v })} />
+      <SwitchRow label="Multiple order page" hint="Customers can place several orders at once, one per line (mass order)."
+        checked={cfg.multipleOrderPage} onChange={(v) => setC({ multipleOrderPage: v })} />
+      <SwitchRow label="Form packages automatically" hint="Show the five quantity packages below as quick-pick buttons on the order form."
+        checked={cfg.formPackagesAuto} onChange={(v) => setC({ formPackagesAuto: v })} />
+      <SwitchRow label="Mark popular package" hint="Show a “Popular” mark on the default package so customers pick it faster."
+        checked={cfg.showPopularMark} onChange={(v) => setC({ showPopularMark: v })} />
+      <div className="grid grid-3" style={{ marginTop: 14 }}>
+        {cfg.packageQuantities.map((q, i) => (
+          <Field key={i} label={`Package ${i + 1}`}>
+            <input className="input" name={`package${i + 1}`} inputMode="numeric" value={String(q)}
+              onChange={(e) => setC({ packageQuantities: cfg.packageQuantities.map((x, j) =>
+                j === i ? Math.max(0, Math.round(Number(e.target.value.replace(/[^0-9]/g, "")) || 0)) : x) })} />
           </Field>
-        </div>
-        {toggle("Mark popular package", "showPopularMark", "Show a “Popular” mark on the default package so customers pick it faster.")}
+        ))}
+        <Field label="Default package">
+          <select className="input" name="defaultQuantity" value={String(cfg.defaultQuantity)}
+            onChange={(e) => setC({ defaultQuantity: Number(e.target.value) })}>
+            {cfg.packageQuantities.map((q, i) => <option key={i} value={q}>Package {i + 1} — {q.toLocaleString()}</option>)}
+          </select>
+        </Field>
+        <Field label="Show service prices as">
+          <select className="input" name="priceDisplay" value={cfg.priceDisplay}
+            onChange={(e) => setC({ priceDisplay: e.target.value })}>
+            <option value="per1000">Per 1000 (standard SMM)</option>
+            <option value="per1">Per 1 (single unit)</option>
+          </select>
+        </Field>
       </div>
-    </Collapsible>
-    <Collapsible title="Price display" summary={form.priceDisplay === "per1" ? "Price per 1" : "Price per 1000"}>
-      <Field label="Show service prices as">
-        <select className="input" name="priceDisplay" value={form.priceDisplay} onChange={(e) => set("priceDisplay", e.target.value)}>
-          <option value="per1000">Per 1000 (standard SMM)</option>
-          <option value="per1">Per 1 (single unit)</option>
-        </select>
-      </Field>
-      <p className="small muted" style={{ margin: 0 }}>Display only — order charges are calculated the same either way.</p>
-    </Collapsible>
+      <p className="small muted" style={{ margin: 0 }}>Price display is display only — order charges are calculated the same either way.</p>
+    </section>
     <div className="save-bar"><BusyBtn busy={busy} busyLabel="Processing Request">Save services settings</BusyBtn></div>
   </form>);
 }
@@ -2246,9 +2768,9 @@ function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e
         } catch (ex) { err(ex); } finally { setBusy(false); }
       }}>
         <p className="muted small">Pay the platform owner using the details shown on the main site (ask support if not shown), then submit proof.
-          Owner approval credits this wallet exactly once and auto-activates at ${data.activationFee}. Commission only deducts on completed orders.</p>
+          Owner approval credits this wallet exactly once and auto-activates at {money(data.activationFee)}. Commission only deducts on completed orders.</p>
         <div className="grid grid-2">
-          <Field label="Amount (USD)"><input className="input" name="amount" inputMode="decimal" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></Field>
+          <Field label="Amount"><MoneyInput name="amount" required value={String(form.amount ?? "")} onChange={(v) => setForm({ ...form, amount: v })} /></Field>
           <Field label="Method"><select className="input" name="method" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>
             {["Bank transfer", "Card / PayPal", "Crypto (manual)", "Other"].map((m) => <option key={m}>{m}</option>)}</select></Field>
         </div>

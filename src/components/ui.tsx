@@ -1,10 +1,12 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet, ChevronDown, MoreVertical } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet, ChevronDown, ChevronRight, ArrowLeft, MoreVertical, Eye, EyeOff, Plus, TicketPercent, Search } from "lucide-react";
 import type { Theme } from "@/lib/themes";
 import { themeBySlug } from "@/lib/themes";
+import { formatDisplayMoney, currencySymbol, displayToUsd } from "@/lib/money";
+export { displayToUsd };
 
 export type R = Record<string, any>;
 export async function api(path: string, body?: R): Promise<R> {
@@ -242,11 +244,40 @@ export function Loading(_props: { label?: string } = {}) {
     Never show raw long hash IDs to users (full id stays in title/copy where needed). */
 export const shortId = (id: unknown, providerId?: unknown) =>
   providerId ? `#${providerId}` : `#${String(id ?? "").slice(0, 8)}`;
-export const money = (v: unknown) => {
-  const n = Number(v ?? 0);
-  const sign = n < 0 ? "-" : "";
-  return `${sign}$${Math.abs(n).toFixed(4).replace(/0+$/, "").replace(/\.$/, ".00")}`;
-};
+/* Display currency: wallet accounting is always USD, but every money()
+   call inside a DisplayCurrencyProvider renders in the selected currency
+   (PKR/INR/…) at the live rate — $ only when USD is selected. Outside a
+   provider (platform owner, marketing plans) amounts are true USD. */
+type DisplayCurrency = { currency: string; rate: number; ready: boolean };
+const activeDisplay: DisplayCurrency = { currency: "USD", rate: 1, ready: true };
+const DisplayCurrencyCtx = createContext<DisplayCurrency>(activeDisplay);
+export function DisplayCurrencyProvider({ currency, children }: { currency?: string; children: React.ReactNode }) {
+  const code = String(currency || "USD").trim().toUpperCase() || "USD";
+  const rates = useLoad(code === "USD" ? null : "/api/rates");
+  const rate = code === "USD" ? 1 : Number(rates.data?.rates?.[code] ?? 0);
+  const ready = code === "USD" || rate > 0;
+  // Set before children render so plain money() calls convert; until the
+  // live rate arrives we keep honest USD rather than a wrong PKR number.
+  /* eslint-disable react-hooks/immutability -- module-level display
+     currency is the deliberate bridge so plain money() calls convert */
+  activeDisplay.currency = ready ? code : "USD";
+  activeDisplay.rate = ready ? rate : 1;
+  activeDisplay.ready = ready;
+  /* eslint-enable react-hooks/immutability */
+  useEffect(() => () => { activeDisplay.currency = "USD"; activeDisplay.rate = 1; activeDisplay.ready = true; }, []);
+  return <DisplayCurrencyCtx.Provider value={{ currency: code, rate, ready }}>{children}</DisplayCurrencyCtx.Provider>;
+}
+export function useDisplayCurrency() {
+  const d = useContext(DisplayCurrencyCtx);
+  return { ...d, symbol: currencySymbol(d.currency),
+    fmt: (v: unknown) => formatDisplayMoney(v as number, d.ready ? d.currency : "USD", d.rate),
+    toUsd: (amount: number) => displayToUsd(amount, d.ready ? d.currency : "USD", d.rate),
+    convertedNote: d.currency !== "USD" && d.ready
+      ? `Shown in ${d.currency}, converted from the USD wallet at the live rate (1 USD ≈ ${currencySymbol(d.currency)} ${d.rate.toLocaleString("en", { maximumFractionDigits: 4 })}).`
+      : "" };
+}
+export const money = (v: unknown) =>
+  formatDisplayMoney(v as number, activeDisplay.currency, activeDisplay.rate);
 export const dateStr = (v: unknown) => v ? new Date(String(v)).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
 export function CopyBtn({ text, label = "Copy" }: { text: string; label?: string }) {
   const [done, setDone] = useState(false);
@@ -301,10 +332,11 @@ export function ThemePreview({ theme, name = "Your Panel", dark = false, compact
     </div>
   );
 }
-export type NavItem = { key: string; label: string; icon: React.ReactNode; group?: string; badge?: number };
-export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight, subHeader, tenant, balance, logoutSlug }: {
+export type NavItem = { key: string; label: string; icon: React.ReactNode; group?: string; badge?: number; bottom?: boolean };
+export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight, subHeader, tenant, balance, logoutSlug, onBalancePlus }: {
   title: string; subtitle?: string; nav: NavItem[]; tab: string; setTab: (k: string) => void;
   children: React.ReactNode; headerRight?: React.ReactNode; subHeader?: React.ReactNode; tenant?: R; balance?: string; logoutSlug?: string;
+  onBalancePlus?: () => void;
 }) {
   // Sidebar stays closed by default on PC and phone; the 3-line button toggles it.
   const [drawer, setDrawer] = useState(false);
@@ -314,7 +346,8 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
     else setDrawer(!drawer);
   };
   const theme = themeBySlug(tenant?.theme);
-  const bottom = nav.slice(0, 5);
+  const flagged = nav.filter((n) => n.bottom);
+  const bottom = (flagged.length ? flagged : nav).slice(0, 5);
   const go = (k: string) => { setTab(k); setDrawer(false); window.scrollTo({ top: 0 }); };
   const navList = (
     <>
@@ -357,7 +390,9 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
               {subtitle && <p className="muted small subtitle-hide">{subtitle}</p>}
             </div>
             <div className="header-actions">
-              {balance !== undefined && <span className="balance-pill"><Wallet size={16} aria-hidden /> {balance}</span>}
+              {balance !== undefined && <span className="balance-pill"><Wallet size={16} aria-hidden /> {balance}
+                {onBalancePlus && <button type="button" className="balance-plus" aria-label="Redeem code or add funds" onClick={onBalancePlus}><Plus size={15} aria-hidden /></button>}
+              </span>}
               {headerRight}<ThemeToggle />
             </div>
           </div>
@@ -380,7 +415,10 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
         </aside>
       </>}
       <nav className="bottomnav" aria-label="Main">
-        {bottom.map((n, i) => <button key={n.key} className={tab === n.key ? "active" : ""} onClick={() => go(n.key)}><span className="side-ic" style={{ background: navColor(i) }}>{n.icon}</span><span>{n.label}</span></button>)}
+        {bottom.map((n) => <button key={n.key} className={tab === n.key ? "active" : ""} aria-current={tab === n.key ? "page" : undefined} onClick={() => go(n.key)}>
+          <span className="bn-ic">{n.icon}</span><span>{n.label}</span>
+          {Boolean(n.badge) && <span className="bn-badge" aria-label={`${n.badge} pending`}>{n.badge}</span>}
+        </button>)}
       </nav>
       <PopupHost />
     </div>
@@ -570,9 +608,179 @@ export function Collapsible({ title, summary, children, open, onToggle, icon }: 
     </section>
   );
 }
+
+/** SocPanel sub-page header: back-arrow circle + centered title. */
+export function SubHead({ title, onBack, action }: { title: string; onBack: () => void; action?: React.ReactNode }) {
+  return <div className="soc-subhead">
+    <button type="button" className="soc-back" aria-label="Back" onClick={onBack}><ArrowLeft size={19} aria-hidden /></button>
+    <h2>{title}</h2>
+    {action && <span className="soc-subhead-action">{action}</span>}
+  </div>;
+}
+/** SocPanel setting row: colored rounded-square icon tile + label + chevron. */
+export function SettingRow({ icon, color, title, sub, right, onClick }: {
+  icon: React.ReactNode; color?: string; title: string; sub?: string; right?: React.ReactNode; onClick: () => void;
+}) {
+  return <button type="button" className="soc-row" onClick={onClick}>
+    <span className="soc-tile" style={{ background: color || "var(--primary)" }} aria-hidden>{icon}</span>
+    <span className="soc-row-main"><strong>{title}</strong>{sub && <small>{sub}</small>}</span>
+    {right}
+    <ChevronRight size={19} className="soc-chev" aria-hidden />
+  </button>;
+}
+/** Green toggle switch row (SocPanel style). */
+export function SwitchRow({ label, hint, checked, onChange }: {
+  label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void;
+}) {
+  return <label className="soc-switch-row">
+    <span className="soc-row-main"><strong>{label}</strong>{hint && <small>{hint}</small>}</span>
+    <span className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><i aria-hidden /></span>
+  </label>;
+}
 export function PageHead({ title, desc, action }: { title: string; desc?: string; action?: React.ReactNode }) {
   return <div className="page-head">
     <div><h2>{title}</h2>{desc && <p>{desc}</p>}</div>
     {action}
   </div>;
+}
+
+/* ===== Modern pill fields: label above, fully-rounded field, icon inside ===== */
+/** Password pill with show/hide eye inside the field (right side). */
+export function PasswordField({ label, name, value, onChange, autoComplete, required, minLength, placeholder, hint }: {
+  label: string; name?: string; value: string; onChange: (v: string) => void;
+  autoComplete?: string; required?: boolean; minLength?: number; placeholder?: string; hint?: string;
+}) {
+  const [show, setShow] = useState(false);
+  return <label className="field"><span>{label}</span>
+    <span className="pill-field">
+      <input className="input" type={show ? "text" : "password"} name={name} autoComplete={autoComplete}
+        required={required} minLength={minLength} value={value} placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)} />
+      <button type="button" className="pill-field-icon" aria-label={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+        aria-pressed={show} onClick={() => setShow(!show)}>
+        {show ? <EyeOff size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
+      </button>
+    </span>
+    {hint && <small>{hint}</small>}
+  </label>;
+}
+/** Read-only pill (e.g. Login) with a copy icon inside the field. */
+export function CopyField({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  const [done, setDone] = useState(false);
+  return <label className="field"><span>{label}</span>
+    <span className="pill-field">
+      <input className="input" value={value} readOnly aria-label={label}
+        onFocus={(e) => e.target.select()} />
+      <button type="button" className="pill-field-icon" aria-label={`Copy ${label.toLowerCase()}`}
+        onClick={async () => {
+          try { await navigator.clipboard.writeText(value); setDone(true); setTimeout(() => setDone(false), 1600); } catch { /* clipboard unavailable */ }
+        }}>
+        {done ? <Check size={19} aria-hidden /> : <Copy size={19} aria-hidden />}
+      </button>
+    </span>
+    {hint && <small>{done ? "Copied." : hint}</small>}
+  </label>;
+}
+/** Search pill with the search icon inside the field. */
+export function SearchField({ label, value, onChange, placeholder, name }: {
+  label?: string; value: string; onChange: (v: string) => void; placeholder?: string; name?: string;
+}) {
+  const field = <span className="pill-field pill-field-search">
+    <Search size={18} className="pill-field-lead" aria-hidden />
+    <input className="input" name={name || "search"} aria-label={label || placeholder || "Search"}
+      value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+  </span>;
+  return label ? <label className="field"><span>{label}</span>{field}</label> : field;
+}
+
+/** Bottom sheet from the balance-pill + : Redeem code / Add funds. */
+export function FundsSheet(props: Parameters<typeof FundsSheetInner>[0] & { open: boolean }) {
+  const { open, ...rest } = props;
+  return open ? <FundsSheetInner {...rest} /> : null;
+}
+function FundsSheetInner({ onClose, balance, onAddFunds, onRedeem, onRedeemNav, addLabel = "Add funds",
+  addSub = "Pay with a payment method and credit your balance",
+  redeemSub = "Enter a balance coupon / promocode" }: {
+  onClose: () => void; balance?: string;
+  onAddFunds: () => void; onRedeem?: (code: string) => Promise<string | void>;
+  /** Admin: no platform-coupon backend, so Redeem routes to promo-code management. */
+  onRedeemNav?: () => void;
+  addLabel?: string; addSub?: string; redeemSub?: string;
+}) {
+  const [mode, setMode] = useState<"menu" | "redeem">("menu");
+  const [code, setCode] = useState(""); const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(""); const [done, setDone] = useState("");
+  return <Modal title="Add balance" onClose={onClose}>
+    <div style={{ display: "grid", gap: 12 }}>
+      {balance && <p className="small muted" style={{ margin: 0 }}>Current balance <strong style={{ color: "var(--ink)" }}>{balance}</strong></p>}
+      {mode === "menu" && <>
+        <button type="button" className="funds-option" onClick={() => { if (onRedeem) setMode("redeem"); else if (onRedeemNav) { onClose(); onRedeemNav(); } }}>
+          <span className="soc-tile" style={{ background: "#7c3aed" }} aria-hidden><TicketPercent size={20} /></span>
+          <span className="soc-row-main"><strong>Redeem code</strong><small>{redeemSub}</small></span>
+          <ChevronRight size={19} className="soc-chev" aria-hidden />
+        </button>
+        <button type="button" className="funds-option" onClick={() => { onClose(); onAddFunds(); }}>
+          <span className="soc-tile" style={{ background: "var(--primary)" }} aria-hidden><Wallet size={20} /></span>
+          <span className="soc-row-main"><strong>{addLabel}</strong><small>{addSub}</small></span>
+          <ChevronRight size={19} className="soc-chev" aria-hidden />
+        </button>
+      </>}
+      {mode === "redeem" && <form style={{ display: "grid", gap: 4 }} onSubmit={async (e) => {
+        e.preventDefault(); if (!onRedeem || busy) return;
+        setBusy(true); setError("");
+        try {
+          const msg = await onRedeem(code.trim());
+          setDone(typeof msg === "string" && msg ? msg : "Code redeemed — balance credited.");
+          setCode("");
+        } catch (ex) { setError(ex instanceof Error ? ex.message : "Could not redeem that code."); }
+        setBusy(false);
+      }}>
+        <Field label="Redeem code">
+          <input className="input" name="redeemCode" spellCheck={false} autoComplete="off" required
+            value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Enter your code…" />
+        </Field>
+        {error && <div className="toast toast-err" role="alert">{error}</div>}
+        {done && <div className="toast toast-ok" role="status">{done}</div>}
+        <button className="btn btn-primary btn-block" disabled={busy}>{busy ? <Processing /> : "Redeem code"}</button>
+        <button type="button" className="btn btn-outline btn-block" onClick={() => setMode("menu")}>Back</button>
+      </form>}
+    </div>
+  </Modal>;
+}
+
+/** Money pill input in the selected display currency. The parent state
+    stays USD (wallet accounting); typing PKR 2,800 emits the USD value,
+    and a stored USD value renders converted with the symbol inside. */
+export function MoneyInput({ name, value, onChange, placeholder, required, ariaLabel, style }: {
+  name?: string; value: string; onChange: (usdValue: string) => void;
+  placeholder?: string; required?: boolean; ariaLabel?: string; style?: React.CSSProperties;
+}) {
+  const dc = useDisplayCurrency();
+  const [text, setText] = useState("");
+  const emitted = useRef<string | null>(null);
+  const dirty = useRef(false);
+  useEffect(() => {
+    const externalChange = value !== emitted.current;
+    if (!dirty.current || externalChange) {
+      const n = Number(value);
+      setText(value === "" || value == null || !Number.isFinite(n) ? String(value ?? "")
+        : String(Math.round(n * (dc.ready ? dc.rate : 1) * 10000) / 10000));
+      emitted.current = value ?? "";
+      if (externalChange) dirty.current = false;
+    }
+  }, [value, dc.ready, dc.rate]);
+  return <span className="pill-field" style={style}>
+    <input className="input" name={name} inputMode="decimal" required={required} aria-label={ariaLabel}
+      value={text} placeholder={placeholder} onChange={(e) => {
+        const v = e.target.value; setText(v); dirty.current = true;
+        const n = Number(v);
+        const usd = v.trim() === "" ? "" : Number.isFinite(n) ? String(dc.toUsd(n)) : v;
+        emitted.current = usd; onChange(usd);
+      }} />
+    <span className="pill-field-icon" aria-hidden style={{ pointerEvents: "none", fontWeight: 800, width: "auto", paddingInline: 6 }}>{dc.symbol}</span>
+  </span>;
+}
+/** Current display-currency symbol/code for inline labels. */
+export function CurrencySymbol() {
+  return <>{useDisplayCurrency().symbol}</>;
 }

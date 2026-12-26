@@ -248,3 +248,92 @@ no copied text/assets.
   (create-panel form was PKR, demo customer was PKR — both now USD).
 - Tests 121/121 (mock SMM API: retry, human invalid-key/timeout errors,
   bulk import + re-import no duplicates, no-default-methods, USD default).
+
+## v9 backend: SocPanel restructure (2026-12-26)
+
+Backend only (core/schema/route/tests); frontend in parallel.
+
+- ServiceSettings extended (snake_case aliases accepted): `cancelFailedAuto:false`,
+  `avgTimeEnabled:true`, `fastOrderEnabled:true`, `discountEnabled:false`,
+  `discountTiers:[{spent,pct}]` (max 10, spent>=0, pct clamped 0-90, deduped by
+  spent keeping max pct, sorted asc), `affiliateEnabled:true`, `top10Enabled:false`,
+  `displayCurrencies` default `["USD","PKR","CAD","EUR","BDT","INR"]` (3-letter
+  uppercase, max 20, USD always first). Package defaults now
+  `[100,500,1000,2500,5000]`, `defaultQuantity:100`.
+- Schema v9 (pf_schema_meta 8->9, idempotent in schema.ts + schema.sql):
+  `user_service_prices(tenant_id,user_id,service_id,rate_per_1000,created_at,
+  updated_at, PK(user_id,service_id))` + tenant index; `users.last_seen_at`
+  (touched on login and throttled 5-min on session use).
+- Pricing: `placeOrder` (hence drip runs too) uses exported pure helpers
+  `discountTierPct(settings, spent)`, `effectiveDiscountPct(...)`,
+  `effectiveRate({listRate,customRate,kind,quantity,userDiscountPct,settings,spent})`.
+  Per-user custom price replaces list rate (fixed price for kind=custom).
+  Discount = max(user discount_pct, tier pct) capped 90; tier only when
+  discountEnabled, base = SUM(charge) of buyer's orders on the tenant.
+  Order-created event notes custom price/discount source.
+- Admin actions (permission `users` via existing a.customer-* mapping):
+  `a.customer-custom-price {customerId,serviceId,rate}` (empty/0 deletes,
+  returns `{ok,customPrices}` for that customer),
+  `a.customer-profile-update {customerId,name,email}` (email unique per scope,
+  returns `{ok,customer}`), `a.customer-chat {customerId,message?}` (creates
+  ticket, subject = message or "Chat with admin", returns `{ok,ticketId}`).
+- Admin data adds `customPrices` (all tenant rows), `topUsers`
+  (`{id,name,spent,orders}`, spent excludes canceled), `users` alias of
+  `customers`; customer rows include `spent`, `last_seen_at`, `last_seen`.
+  Customer data adds `myCustomPrices` (+`customPrices` alias), `topUsers`
+  (only when top10Enabled, else []), `myDiscountPct`, `discountEnabled`,
+  `discountTiers`, `discountInfo{enabled,myDiscountPct,userDiscountPct,tierPct,tiers,spent}`.
+- Cancel-failed-auto: provider "Canceled" already auto-refunded in full
+  (unchanged, exactly-once via refundOrder guards). Provider "Failed"/"Error"
+  now maps to `failed`: auto full refund only when `cancelFailedAuto` is on,
+  otherwise order -> needs_review with note + event. Not live-provider tested.
+- Tests 137/137 (16 new v9 checks). Typecheck clean for backend files;
+  one in-progress frontend error in src/components/admin.tsx at time of writing.
+
+## v14: modern pill customer panel + currency everywhere (2026-12-26)
+
+- Customer Settings redesigned (screenshot pattern): Settings / Balance
+  history tabs; label-above fully-rounded pill fields with icon inside —
+  Login copy icon, Old password + Change password eye show/hide, Revoke
+  old sessions checkbox, big rounded outline Change password button;
+  Email settings (email pill + copy, outline Save, blue primary Confirm
+  email); profile Save outline. Pill fields also on auth password, search
+  (panel + admin), 2FA password. Balance history tab = balance card +
+  ledger history.
+- Backend: `c.change-password` verifies old password, `revokeSessions`
+  deletes every other session (current panel cookie kept, count returned,
+  audit-logged). `c.profile` email change: validated, unique per panel
+  scope, requires current password. No customer email-confirmation mailer
+  exists — Confirm email button states this honestly instead of faking a
+  verification state; saved email becomes the login immediately.
+- Balance-pill `+` (customer header, admin header + Control/Users head
+  pills) opens a bottom sheet: Redeem code / Add funds. Customer redeem
+  is wired to `c.coupon`, Add funds goes to the Add funds tab. Admin Add
+  funds goes to platform-wallet top-up; admin Redeem routes to Promo
+  codes management (no platform-coupon backend exists — no fake credit).
+- Currency display follows the selected currency everywhere: new
+  `DisplayCurrencyProvider` (customer user currency, else tenant; admin
+  + public panel tenant currency) makes every `money()` render converted
+  at the live `/api/rates` rate (PKR 2,800.00 / ₹840.00), $ only for USD.
+  Covers header pill, dashboard, orders, service rates, add funds, admin
+  users/profile/statistics/orders/services/coupons/payments/wallet.
+  Pure helper `formatDisplayMoney`/`currencySymbol`/`displayToUsd` in
+  lib/money; missing rate falls back to honest USD, never a wrong number.
+  `MoneyInput` pill inputs show/type the display currency with the symbol
+  inside while parent state stays USD (add funds, top-up, adjust/starting
+  balance, service rate/cost, custom price, coupons, min/max deposit,
+  thresholds, discount tiers, child-panel price). Provider balances show
+  in the provider's own currency, unconverted. Customer-facing backend
+  messages (coupon credit, min/max deposit) use the customer's currency.
+  Converted amounts carry a "converted from USD wallet at live rate" note
+  on dashboard/settings/add-funds. Platform-owner/marketing amounts stay
+  USD (true platform pricing).
+- Marketing hero: black, bold centred headline, gradient pill CTA, big
+  stat numbers from real constants only (12 themes / 61 currencies / 40
+  languages / 6 landing layouts — computed from lib/themes, no fake
+  counts; stale 47/33 chip fixed the same way). Demo mock below hero.
+- Tests 148/148 (11 new: formatter PKR/INR/USD/fallback/precision,
+  symbol+round-trip, email-change password gate + save, wrong old
+  password, revoke-other-sessions keeps current, relogin new email+pw).
+  Typecheck + build clean. Lint: pre-existing errors remain elsewhere;
+  no new lint errors from this round. Not pushed/deployed.

@@ -195,7 +195,12 @@ ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS cover_url text NOT NULL DEFAUL
 ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS show_in_footer boolean NOT NULL DEFAULT true;
 CREATE INDEX IF NOT EXISTS idx_tenant_pages_kind ON tenant_pages(tenant_id, kind, status, sort);
 CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,8) ON CONFLICT(id) DO UPDATE SET version=8;
+INSERT INTO pf_schema_meta(id,version) VALUES(1,9) ON CONFLICT(id) DO UPDATE SET version=9;
 
 -- v8: two-step 2FA login challenges (5-minute, single use)
 CREATE TABLE IF NOT EXISTS login_challenges (id text PRIMARY KEY, token_hash text UNIQUE NOT NULL, user_id text NOT NULL, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+
+-- v9 SocPanel restructure: per-user custom service prices + last-seen tracking
+CREATE TABLE IF NOT EXISTS user_service_prices (tenant_id text NOT NULL, user_id text NOT NULL, service_id text NOT NULL, rate_per_1000 numeric(18,6) NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(user_id, service_id));
+CREATE INDEX IF NOT EXISTS idx_user_service_prices_tenant ON user_service_prices(tenant_id);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
