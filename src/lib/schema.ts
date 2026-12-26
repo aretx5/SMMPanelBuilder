@@ -190,4 +190,7 @@ DROP POLICY IF EXISTS tenant_isolation ON payments;
 CREATE POLICY tenant_isolation ON payments USING (tenant_id = current_setting('app.tenant_id', true));
 DROP POLICY IF EXISTS tenant_isolation ON tickets;
 CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
+
+CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
+INSERT INTO pf_schema_meta(id,version) VALUES(1,7) ON CONFLICT(id) DO UPDATE SET version=7;
 `;

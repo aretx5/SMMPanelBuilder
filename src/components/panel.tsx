@@ -7,7 +7,7 @@ import {
   Bell, Copy, Repeat, Code2, Search, ShieldCheck, Zap, BadgePercent, MessageCircle, Send,
   Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, Store, AtSign, MessagesSquare,
 } from "lucide-react";
-import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, themeStyle, PopupModal, BusyBtn, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, type R } from "./ui";
+import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, themeStyle, PopupModal, BusyBtn, Processing, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, type R } from "./ui";
 import { CURRENCIES, themeBySlug } from "@/lib/themes";
 
 export function Panel({ slug, initialName }: { slug: string; initialName?: string }) {
@@ -546,8 +546,8 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
     <Shell title={tenant.name} subtitle={`Welcome, ${user.name} · ${tenant.address}`} tenant={tenant}
       balance={`${money(data.balance)}${converted ? ` ${converted}` : ""}`}
       nav={nav} tab={activeTab} setTab={setTab}
-      headerRight={<button className="btn btn-sm" onClick={async () => { setTab("dashboard"); await run({ action: "c.notif-read" }); }}>
-        <Bell size={16} aria-hidden /> {unread > 0 ? `${unread} new` : "Alerts"}</button>}>
+      headerRight={<><button className="btn btn-sm btn-primary" onClick={() => setTab("funds")}><Wallet size={16} aria-hidden /> Add funds</button><button className="btn btn-sm" onClick={async () => { setTab("dashboard"); await run({ action: "c.notif-read" }); }}>
+        <Bell size={16} aria-hidden /> {unread > 0 ? `${unread} new` : "Alerts"}</button></>}>
       <Integrations tenant={tenant} />
       <ImpersonationBanner info={data.impersonation} />
       <PopupModal popup={data.popup} slug={slug} storageKey={`pf-popup-${slug}-${data.popup?.title ?? ""}`} />
@@ -832,7 +832,7 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
   const method = methods.find((m) => m.name === form.method) ?? methods[0];
   const isGateway = method && method.gateway && method.gateway !== "manual";
   const [coupon, setCoupon] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false); const [redeemBusy, setRedeemBusy] = useState(false);
   const [page, setPage] = useState(0);
   const payments: R[] = data.payments ?? [];
   return (<div className="grid grid-2" style={{ alignItems: "start" }}>
@@ -865,17 +865,17 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
         <input className="input" name="amount" inputMode="decimal" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></Field>
       <Field label="Deposit promocode (optional)"><input className="input" name="promoCode" spellCheck={false} value={form.promoCode} onChange={(e) => setForm({ ...form, promoCode: e.target.value.toUpperCase() })} placeholder="BONUS20…" /></Field>
       {!isGateway && <Field label="Transaction ID / proof"><input className="input" name="proof" required value={form.proof} onChange={(e) => setForm({ ...form, proof: e.target.value })} placeholder="Example: TID 123456789, sent Rs 2,800 from 0300…" /></Field>}
-      <button className="btn btn-primary" disabled={busy}>{busy ? "Please wait…" : isGateway ? "Pay securely" : "Submit payment proof"}</button>
+      <button className="btn btn-primary" disabled={busy}>{busy ? <Processing /> : isGateway ? "Pay securely" : "Submit payment proof"}</button>
       <p className="small muted">Credit happens exactly once — submitting twice does not double your balance.</p>
     </form>
     <div style={{ display: "grid", gap: 16 }}>
       <form className="card" onSubmit={async (e) => {
         e.preventDefault();
-        try { const r = await run({ action: "c.coupon", code: coupon }); notify(r.message); setCoupon(""); } catch (ex) { err(ex); }
+        setRedeemBusy(true); try { const r = await run({ action: "c.coupon", code: coupon }); notify(r.message); setCoupon(""); } catch (ex) { err(ex); } finally { setRedeemBusy(false); }
       }}>
         <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Have a balance coupon?</h3>
         <Field label="Coupon code"><input className="input" name="coupon" spellCheck={false} value={coupon} onChange={(e) => setCoupon(e.target.value)} placeholder="WELCOME1…" /></Field>
-        <button className="btn">Redeem coupon</button>
+        <button className="btn btn-primary" disabled={redeemBusy}>{redeemBusy ? <Processing /> : "Redeem coupon"}</button>
         <p className="small muted">Deposit-bonus codes go in the payment form on the left instead.</p>
       </form>
       <div className="card"><h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Your payments</h3>
@@ -975,7 +975,7 @@ function Tickets({ data, run, err }: { data: R; run: (b: R, m?: string) => Promi
 function Account({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void; ok: (t: string) => void; slug: string }) {
   const [profile, setProfile] = useState({ name: data.user.name, currency: data.user.currency || "USD", language: data.user.language || "en" });
   const [pw, setPw] = useState({ current: "", next: "" });
-  const [apiKey, setApiKey] = useState("");
+  const [apiKey, setApiKey] = useState(""); const [apiBusy, setApiBusy] = useState(false);
   const [totp, setTotp] = useState({ password: "", code: "", secret: "", otpauth: "" });
   const [prefs, setPrefs] = useState<R>(() => {
     try { return JSON.parse(data.user.notification_prefs || "{}"); } catch { return {}; }
@@ -1002,10 +1002,10 @@ function Account({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string
         <p className="muted small">Endpoint: <code>POST https://{data.tenant.address}/api/v2</code> with <code>key</code> + <code>action</code> (services, balance, add, status, refill, cancel; add <code>runs</code> + <code>interval</code> for drip-feed). Full docs are in the API tab. Generating a new key disables the old one.</p>
         {apiKey && <div className="toast toast-ok"><code style={{ overflowWrap: "anywhere" }}>{apiKey}</code>
           <button className="btn btn-sm" style={{ marginInlineStart: 10 }} onClick={() => { navigator.clipboard.writeText(apiKey); ok("API key copied."); }}><Copy size={14} aria-hidden /> Copy</button></div>}
-        <button className="btn" onClick={async () => {
+        <button className="btn btn-primary" disabled={apiBusy} onClick={async () => {
           if (!(await askConfirm("Generate a new API key? The old key stops working immediately."))) return;
-          try { const r = await run({ action: "c.api-key" }); setApiKey(r.apiKey); ok(r.message); } catch (ex) { err(ex); }
-        }}>Generate API key</button>
+          setApiBusy(true); try { const r = await run({ action: "c.api-key" }); setApiKey(r.apiKey); ok(r.message); } catch (ex) { err(ex); } finally { setApiBusy(false); }
+        }}>{apiBusy ? <Processing /> : "Generate API key"}</button>
       </div>}
       <form className="card" onSubmit={async (e) => {
         e.preventDefault();
@@ -1129,7 +1129,7 @@ function DripFeed({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => 
 }
 
 function ApiTab({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void; ok: (t: string) => void; slug: string }) {
-  const [apiKey, setApiKey] = useState("");
+  const [apiKey, setApiKey] = useState(""); const [apiBusy, setApiBusy] = useState(false);
   const endpoint = `https://${data.tenant.address}/api/v2`;
   return (<div className="grid grid-2" style={{ alignItems: "start" }}>
     <div className="card">
@@ -1139,10 +1139,10 @@ function ApiTab({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string)
       <p className="small muted">On the preview domain use <code>POST /api/v2?panel={slug}</code> instead — same key, same actions.</p>
       {apiKey && <div className="toast toast-ok"><code style={{ overflowWrap: "anywhere" }}>{apiKey}</code>
         <span style={{ marginInlineStart: 10 }}><CopyBtn text={apiKey} label="Copy key" /></span></div>}
-      <button className="btn btn-primary" onClick={async () => {
+      <button className="btn btn-primary" disabled={apiBusy} onClick={async () => {
         if (!(await askConfirm("Generate a new API key? The old key stops working immediately."))) return;
-        try { const r = await run({ action: "c.api-key" }); setApiKey(r.apiKey); ok(r.message); } catch (e) { err(e); }
-      }}>Generate API key</button>
+        setApiBusy(true); try { const r = await run({ action: "c.api-key" }); setApiKey(r.apiKey); ok(r.message); } catch (e) { err(e); } finally { setApiBusy(false); }
+      }}>{apiBusy ? <Processing /> : "Generate API key"}</button>
       <p className="small muted" style={{ marginTop: 12 }}>Keys are stored hashed and shown once. Balance: <strong>{money(data.balance)}</strong>.</p>
     </div>
     <div className="card">

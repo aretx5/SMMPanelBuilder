@@ -194,3 +194,5 @@ ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS excerpt text NOT NULL DEFAULT 
 ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS cover_url text NOT NULL DEFAULT '';
 ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS show_in_footer boolean NOT NULL DEFAULT true;
 CREATE INDEX IF NOT EXISTS idx_tenant_pages_kind ON tenant_pages(tenant_id, kind, status, sort);
+CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
+INSERT INTO pf_schema_meta(id,version) VALUES(1,7) ON CONFLICT(id) DO UPDATE SET version=7;

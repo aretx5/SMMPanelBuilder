@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal } from "lucide-react";
-import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, Modal, Collapsible, PageHead, askConfirm, notify, type R } from "./ui";
+import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, Modal, Collapsible, PageHead, askConfirm, notify, type R } from "./ui";
 import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, TIMEZONES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 export function Admin({ slug }: { slug: string }) {
@@ -867,6 +867,7 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
     lowBalanceThreshold: String(t.low_balance_threshold ?? "2"),
   });
   const [busy, setBusy] = useState(false);
+  const [section, setSection] = useState<string | null>(null);
   const set = (k: string, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true);
@@ -882,8 +883,15 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
     </label>
   );
   return (<div style={{ display: "grid", gap: 14 }}><form onSubmit={save} style={{ display: "grid", gap: 14 }}>
-    <PageHead title="General" desc="Panel name, logo, meta (SEO), selling rules, registration and currency. Tap a group to open it — then Save at the bottom." />
-    <Collapsible title="Panel identity" summary={`${form.name} · ${t.address}`}>
+    <PageHead title="General" desc="Choose a section. Each section opens as its own page — save at the bottom." />
+    {!section && <nav className="general-menu" aria-label="General sections">
+      {([["identity","Panel identity",`${form.name} · ${t.address}`],["meta","Meta settings (SEO)",form.seoTitle || "Smart defaults from panel name"],["selling","Selling rules",`Min deposit $${form.minDeposit} · markup ${form.markupPct}%`],["registration","Registration & maintenance",form.maintenanceMode ? "Maintenance ON" : form.registrationEnabled ? "Registration open" : "Registration closed"],["language","Language, currency & timezone",`${form.language.toUpperCase()} · ${form.currency} · ${form.timezone}`],["fields","Custom registration fields","Extra fields customers fill when signing up"]] as [string,string,string][]).map(([key,title,summary]) => (
+        <button key={key} type="button" className="general-item" onClick={() => setSection(key)}>
+          <span style={{flex:1}}><strong>{title}</strong><span>{summary}</span></span><span aria-hidden>›</span>
+        </button>))}
+    </nav>}
+    {section && <div className="row"><button type="button" className="btn btn-sm" onClick={() => setSection(null)}>← All general sections</button></div>}
+    {section === "identity" && <section className="card" style={{display:"grid",gap:14}}><h3 style={{fontSize:"1.2rem"}}>Panel identity</h3>
       <div className="grid grid-2">
         <Field label="Panel name"><input className="input" name="name" required value={form.name} onChange={(e) => set("name", e.target.value)} /></Field>
         <Field label="Panel address"><input className="input" value={t.address} disabled /></Field>
@@ -894,8 +902,8 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
         <Field label="Website logo"><ImageUpload slug={t.slug} value={form.logoUrl} onChange={(url) => set("logoUrl", url)} label="Upload logo" /></Field>
         <Field label="Favicon (browser tab icon)"><ImageUpload slug={t.slug} value={form.faviconUrl} onChange={(url) => set("faviconUrl", url)} label="Upload favicon" /></Field>
       </div>
-    </Collapsible>
-    <Collapsible title="Meta settings (SEO)" summary={form.seoTitle || "Smart defaults from panel name"}>
+    </section>}
+    {section === "meta" && <section className="card" style={{display:"grid",gap:14}}><h3 style={{fontSize:"1.2rem"}}>Meta settings (SEO)</h3>
       <p className="muted small" style={{ margin: 0 }}>How your panel appears on Google, WhatsApp and Facebook when shared. Blank = smart defaults.</p>
       <Field label="Meta title"><input className="input" name="seoTitle" value={form.seoTitle} onChange={(e) => set("seoTitle", e.target.value)} placeholder={`${t.name} — Cheap SMM Panel | Followers, Likes, Views`} /></Field>
       <Field label="Meta description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => set("seoDescription", e.target.value)} placeholder="Buy Instagram followers, TikTok views and YouTube subscribers at honest prices…" /></Field>
@@ -903,8 +911,8 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
         <Field label="Meta keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => set("seoKeywords", e.target.value)} placeholder="smm panel, instagram followers, tiktok views" /></Field>
         <Field label="Share image (OG image)"><ImageUpload slug={t.slug} value={form.ogImageUrl} onChange={(url) => set("ogImageUrl", url)} label="Upload share image" /></Field>
       </div>
-    </Collapsible>
-    <Collapsible title="Selling rules" summary={`Min deposit $${form.minDeposit} · markup ${form.markupPct}%`}>
+    </section>}
+    {section === "selling" && <section className="card" style={{display:"grid",gap:14}}><h3 style={{fontSize:"1.2rem"}}>Selling rules</h3>
       <div className="grid grid-2">
         <Field label="Minimum deposit (USD)"><input className="input" name="minDeposit" inputMode="decimal" value={form.minDeposit} onChange={(e) => set("minDeposit", e.target.value)} /></Field>
         <Field label="Default service markup % (provider import)"><input className="input" name="markupPct" inputMode="decimal" value={form.markupPct} onChange={(e) => set("markupPct", e.target.value)} /></Field>
@@ -915,14 +923,14 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
       <Field label="Announcement banner (shown to customers)"><textarea className="input" name="announcement" value={form.announcement} onChange={(e) => set("announcement", e.target.value)} /></Field>
       <Field label="Payment details (shown on Add funds)" hint="Your Easypaisa / JazzCash / bank details. Customers pay you directly, then submit proof.">
         <textarea className="input" name="paymentDetails" value={form.paymentDetails} onChange={(e) => set("paymentDetails", e.target.value)} /></Field>
-    </Collapsible>
-    <Collapsible title="Registration & maintenance" summary={form.maintenanceMode ? "Maintenance ON" : form.registrationEnabled ? "Registration open" : "Registration closed"}>
+    </section>}
+    {section === "registration" && <section className="card" style={{display:"grid",gap:14}}><h3 style={{fontSize:"1.2rem"}}>Registration & maintenance</h3>
       {check("Registration open", "registrationEnabled", "New customers can create an account on your panel. Turn off to stop new signups (existing customers keep working).")}
       {check("Maintenance mode", "maintenanceMode", "New signups are blocked with your message below. Use it while you change prices or providers.")}
       <Field label="Maintenance message"><input className="input" name="maintenanceMessage" value={form.maintenanceMessage}
         onChange={(e) => set("maintenanceMessage", e.target.value)} placeholder="We are updating prices — back in 1 hour." /></Field>
-    </Collapsible>
-    <Collapsible title="Language, currency & timezone" summary={`${form.language.toUpperCase()} · ${form.currency} · ${form.timezone}`}>
+    </section>}
+    {section === "language" && <section className="card" style={{display:"grid",gap:14}}><h3 style={{fontSize:"1.2rem"}}>Language, currency & timezone</h3>
       <div className="grid grid-2">
         <Field label="Panel language"><select className="input" name="language" value={form.language} onChange={(e) => set("language", e.target.value)}>
           {LANGUAGES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></Field>
@@ -932,10 +940,10 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
           {TIMEZONES.map((z) => <option key={z} value={z}>{z}</option>)}</select></Field>
       </div>
       <p className="small muted" style={{ margin: 0 }}>{LANGUAGES.length} languages · {CURRENCY_OPTIONS.length} currencies with live rates. Wallet accounting stays in USD; customers can pick their own display currency in Account.</p>
-    </Collapsible>
-    <div className="save-bar"><BusyBtn busy={busy} busyLabel="Processing Request">Save general settings</BusyBtn></div>
+    </section>}
+    {section && section !== "fields" && <div className="save-bar"><BusyBtn busy={busy} busyLabel="Processing Request">Save general settings</BusyBtn></div>}
   </form>
-  <RegistrationFields data={data} run={run} err={err} />
+  {section === "fields" && <RegistrationFields data={data} run={run} err={err} />}
   </div>);
 }
 
@@ -1463,7 +1471,7 @@ function Domain({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) =
 function ApiDocs({ data, slug, run, err, ok }: { data: R; slug: string; run: Run; err: (e: unknown) => void; ok: (t: string) => void }) {
   const endpoint = `https://${data.tenant.address}/api/v2`;
   const adminEndpoint = `/api/admin-api?panel=${slug}`;
-  const [adminKey, setAdminKey] = useState("");
+  const [adminKey, setAdminKey] = useState(""); const [apiBusy, setApiBusy] = useState(false);
   return (<div className="grid grid-2" style={{ alignItems: "start" }}>
     <div className="card">
       <h2 style={{ fontSize: "1.35rem", marginBottom: 8 }}>Panel API for resellers</h2>
@@ -1482,11 +1490,12 @@ function ApiDocs({ data, slug, run, err, ok }: { data: R; slug: string; run: Run
         Header <code>x-admin-api-key</code>. Key shown once, stored hashed.</p>
       <Field label="Admin API endpoint"><div className="row"><code style={{ overflowWrap: "anywhere" }}>POST {adminEndpoint}</code><CopyBtn text={adminEndpoint} /></div></Field>
       <div className="row">
-        <button className="btn btn-primary" onClick={async () => {
+        <button className="btn btn-primary" disabled={apiBusy} onClick={async () => {
           if (!(await askConfirm("Generate a new Admin API key? The old key stops working."))) return;
+          setApiBusy(true);
           try { const r = await run({ action: "a.api-key-admin" }); setAdminKey(r.apiKey); ok("Admin API key generated — copy it now."); }
-          catch (e) { err(e); }
-        }}>Generate Admin API key</button>
+          catch (e) { err(e); } finally { setApiBusy(false); }
+        }}>{apiBusy ? <Processing /> : "Generate Admin API key"}</button>
         {data.integrationsConfigured?.adminApiKey && <span className="chip">key active</span>}
       </div>
       {adminKey && <div className="toast" style={{ marginTop: 12 }}>

@@ -199,8 +199,6 @@ export function themeStyle(tenant: R): React.CSSProperties {
     "--accent": tenant?.accent || t.accent,
     "--accent-soft": t.accentSoft,
     "--radius": t.radius,
-    "--sidebar-bg": t.sidebarBg,
-    "--sidebar-ink": t.sidebarInk,
     "--heading-font": t.headingFont,
     "--body-font": t.font,
   } as React.CSSProperties;
