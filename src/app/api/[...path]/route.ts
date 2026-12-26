@@ -13,6 +13,7 @@ import {
 import { id, token, sha256, hashPassword, verifyPassword, newTotpSecret, verifyTotp, decryptSecret } from "@/lib/crypto";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { toMicro, fromMicro } from "@/lib/money";
+import { storageConfigured, storagePut, storageGet } from "@/lib/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -171,10 +172,13 @@ async function runCron() {
 export async function GET(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const earlyPath = (await ctx.params).path.join("/");
   if (earlyPath.startsWith("media/")) {
-    const row = await one("SELECT mime,data_url FROM media_assets WHERE id=$1", [earlyPath.slice(6)]).catch(() => null);
-    if (!row?.data_url) return new NextResponse("Not found", { status: 404 });
+    const row = await one("SELECT mime,data_url,storage_key FROM media_assets WHERE id=$1", [earlyPath.slice(6)]).catch(() => null);
+    if (!row) return new NextResponse("Not found", { status: 404 });
+    const headers = { "content-type": String(row.mime || "image/png"), "cache-control": "public, max-age=31536000, immutable" };
+    if (row.storage_key) { const buf = await storageGet(String(row.storage_key)); if (buf) return new NextResponse(new Uint8Array(buf), { headers }); }
+    if (!row.data_url) return new NextResponse("Not found", { status: 404 });
     const b64 = String(row.data_url).split(",")[1] || "";
-    return new NextResponse(Buffer.from(b64, "base64"), { headers: { "content-type": String(row.mime || "image/png"), "cache-control": "public, max-age=31536000, immutable" } });
+    return new NextResponse(Buffer.from(b64, "base64"), { headers });
   }
   try {
     const path = (await ctx.params).path.join("/");
@@ -184,7 +188,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
       if (secret && req.headers.get("authorization") !== `Bearer ${secret}`) throw new HttpError(401, "Bad cron secret.");
       return json(await runCron());
     }
-    if (path === "health") { await one("SELECT 1 AS ok"); return json({ ok: true, mode: isDemo() ? "demo" : "neon" }); }
+    if (path === "health") { await one("SELECT 1 AS ok"); return json({ ok: true, mode: isDemo() ? "demo" : "neon", storage: storageConfigured() }); }
     if (path === "me") {
       const user = await userFromSession(req.cookies.get(COOKIE)?.value);
       if (!user) return json({ user: null, demo: isDemo() });
@@ -1164,12 +1168,13 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         if (!m) throw new HttpError(400, "Upload a PNG, JPG, WEBP, GIF or SVG image.");
         if (m[2].length > 700000) throw new HttpError(400, "Image must be under 512 KB.");
         const mid = id();
-        // Stored in Neon media_assets now; when OBJECT_STORAGE_* bucket env
-        // vars are configured this is the single place to switch to bucket PUT.
+        const key = `media/${tid}/${mid}`;
+        const inBucket = await storagePut(key, Buffer.from(m[2], "base64"), m[1]);
+        // Bucket when configured; Neon data_url fallback so uploads never break.
         await query("INSERT INTO media_assets(id,tenant_id,kind,mime,data_url,storage_key) VALUES($1,$2,$3,$4,$5,$6)",
-          [mid, tid, s(b.kind) || "image", m[1], dataUrl, process.env.OBJECT_STORAGE_BUCKET ? `media/${tid}/${mid}` : ""]);
+          [mid, tid, s(b.kind) || "image", m[1], inBucket ? "" : dataUrl, inBucket ? key : ""]);
         await audit(s(user.id), tid, "media.upload", m[1]);
-        return { ok: true, url: `/api/media/${mid}`, bucketConfigured: Boolean(process.env.OBJECT_STORAGE_BUCKET) };
+        return { ok: true, url: `/api/media/${mid}`, bucketConfigured: storageConfigured(), bucketUsed: inBucket };
       }
       case "a.appearance": {
         const landing = ["classic", "centered", "shop", "bold", "minimal", "split"].includes(s(b.landingLayout)) ? s(b.landingLayout) : "";
