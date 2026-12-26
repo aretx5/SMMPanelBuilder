@@ -8,8 +8,8 @@ import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, LANDING_LAYOUTS, theme
 
 const isPremiumPanel = (t: R) => (t?.is_premium === true || t?.is_premium === 1 || t?.is_premium === "true")
   && !(t?.premium_until && new Date(String(t.premium_until)).getTime() <= Date.now());
-const FREE_FEATURES = ["Up to 1,000 services", "Fast support", "“Built on SmmBuild” watermark"];
-const PREMIUM_FEATURES = ["Unlimited services", "No branding / watermark", "Edit branding (logo, logo text, favicon, OG image)",
+const FREE_FEATURES = ["Up to 1,000 services", "Fast support", "Your own logo, logo text, favicon & OG share image", "“Built on SmmBuild” watermark"];
+const PREMIUM_FEATURES = ["Unlimited services", "No watermark — “Built on SmmBuild” removed",
   "IP / country blacklist", "Priority support"];
 
 function PasswordField({ label, value, onChange, autoComplete, hint }: {

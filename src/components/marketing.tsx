@@ -36,17 +36,16 @@ const FREE_FEATURES = [
   "Announcements, pop-ups and promocodes",
   "Drip-feed, mass orders and reseller API",
   "All layout themes + landing layouts",
+  "Your own logo, favicon & share image",
   "Small “Built on SmmBuild” watermark",
 ];
 const PREMIUM_FEATURES = [
   "Everything in Free",
   "Unlimited services",
-  "No branding or watermark",
-  "Edit your branding and logo",
+  "No watermark",
   "IP / country blacklist",
   "Priority support",
   "Custom domain",
-  "Default initial-letter logo replaced by your own logo",
 ];
 const PLAN_COMPARISON: [string, string, string][] = [
   ["Price", "Free forever", "$0.99 / month"],
@@ -54,8 +53,8 @@ const PLAN_COMPARISON: [string, string, string][] = [
   ["Services", "Up to 1,000", "Unlimited"],
   ["Customer support", "Fast Customer Support + live chat", "Priority support + live chat"],
   ["Payment gateways", "All gateways + manual methods", "All gateways + manual methods"],
-  ["Branding / watermark", "“Built on SmmBuild” watermark", "No branding or watermark"],
-  ["Logo", "Default initial-letter logo", "Your own logo + branding"],
+  ["Watermark", "“Built on SmmBuild” watermark", "No watermark"],
+  ["Logo & favicon", "Your own logo + favicon", "Your own logo + favicon"],
   ["IP / country blacklist", "—", "Included"],
   ["Custom domain", "—", "Included"],
   ["Announcements & pop-ups", "Included", "Included"],
@@ -311,7 +310,7 @@ export function Home() {
       <section className="section"><div className="wrap-wide">
         <span className="eyebrow">Honest pricing</span>
         <h2 style={{ marginTop: 14 }}>Free forever. Premium $0.99/month. No commission.</h2>
-        <p className="sub" style={{ maxWidth: "66ch" }}>Create free and sell from day one — up to 1,000 services, Fast Customer Support with live chat and all payment gateways included. Upgrade to Premium for unlimited services, your own branding and logo with no watermark, IP/country blacklist, priority support and a custom domain.</p>
+        <p className="sub" style={{ maxWidth: "66ch" }}>Create free and sell from day one — up to 1,000 services, Fast Customer Support with live chat and all payment gateways included. Upgrade to Premium for unlimited services, no watermark, IP/country blacklist, priority support and a custom domain.</p>
         <div style={{ marginTop: 26 }}><PlanCards /></div>
         <PlanComparison />
         <p style={{ marginTop: 20 }}><Link className="btn" href="/pricing">Full pricing</Link></p>
@@ -486,7 +485,7 @@ export function Pakistan() {
     <section className="section"><div className="wrap-wide">
       <p className="eyebrow">SMM panel in Pakistan</p>
       <h1 style={{ fontSize: "2.4rem", marginTop: 14, maxWidth: "22ch" }}>Start your own SMM panel in Pakistan — Secure payments ready</h1>
-      <p className="sub" style={{ maxWidth: "66ch" }}>Create your panel free, connect a provider, and sell Instagram, TikTok and YouTube services to customers worldwide. Free forever with no commission: up to 1,000 services, Fast Customer Support with live chat and all payment gateways. Premium is only $0.99/month for unlimited services, your own branding and logo, and no watermark.</p>
+      <p className="sub" style={{ maxWidth: "66ch" }}>Create your panel free, connect a provider, and sell Instagram, TikTok and YouTube services to customers worldwide. Free forever with no commission: up to 1,000 services, Fast Customer Support with live chat and all payment gateways. Premium is only $0.99/month for unlimited services, no watermark.</p>
       <div className="row" style={{ marginTop: 20 }}>
         <Link className="btn btn-primary btn-lg" href="/signup">Create free panel</Link>
         <Link className="btn btn-lg" href="/panel/demo">View demo panel</Link>
@@ -515,7 +514,7 @@ export function Pakistan() {
           <p className="muted" style={{ margin: 0 }}>Run everything from your phone: approve customer deposits, check orders, answer tickets and edit prices. Your customers get their own login and signup pages, drip-feed, mass orders and an API for resellers.</p></div>
         <div className="card"><h2 style={{ fontSize: "1.25rem" }}>Questions</h2>
           <p className="muted"><strong>Do I need a domain?</strong> No — start on your panel link, attach your own domain any time.</p>
-          <p className="muted"><strong>Is there an activation fee?</strong> No. The Free plan is free forever with no commission. Premium ($0.99/month) removes the watermark and unlocks unlimited services, your own logo/branding, IP/country blacklist, priority support and a custom domain.</p>
+          <p className="muted"><strong>Is there an activation fee?</strong> No. The Free plan is free forever with no commission. Premium ($0.99/month) removes the watermark and unlocks unlimited services, IP/country blacklist, priority support and a custom domain.</p>
           <p className="muted" style={{ margin: 0 }}><strong>Can I sell child panels?</strong> Yes — sell ready sub-panels with your catalogue copied at your markup.</p></div>
       </div>
     </div></section>
@@ -529,7 +528,7 @@ export function Pricing() {
     <p className="muted" style={{ maxWidth: "66ch", fontSize: "1.05rem" }}>
       Create and set up your panel free and sell from day one — <strong>no commission on either plan</strong>, no activation fee.
       Free includes up to 1,000 services, Fast Customer Support with live chat and all payment gateways.
-      Premium adds unlimited services, no branding or watermark, editable branding/logo, IP/country blacklist, priority support and a custom domain.</p>
+      Premium adds unlimited services, no watermark, IP/country blacklist, priority support and a custom domain.</p>
     <div style={{ marginTop: 26 }}><PlanCards /></div>
     <PlanComparison />
     <div className="grid grid-3" style={{ marginTop: 22 }}>
@@ -555,8 +554,8 @@ const FAQS: [string, string][] = [
   ["Do I need coding or hosting?", "No. You create the panel here, it opens on your panel link with its own landing page, and we run the servers, database and updates."],
   ["Where do services come from?", "You connect your own SMM provider with its API URL and key, then import its services with your markup. You can also sell custom services you deliver yourself, like logo design or editing."],
   ["How do my customers pay me?", "Money goes to you directly. Add your own methods in Admin → Payment Methods (none are pre-added) and approve proof, or paste your own Stripe, PayPal or NOWPayments keys for gateway checkout with verified-webhook credit. Balance credits exactly once, with fee/bonus/promo rules you set."],
-  ["What does the free plan cost?", "Nothing — Free is free forever with no commission. It includes up to 1,000 services, Fast Customer Support with live chat, all payment gateways, announcements, drip-feed, promocodes and the reseller API. Free panels show a small “Built on SmmBuild” watermark and a default initial-letter logo."],
-  ["What does Premium add?", "Premium is $0.99/month: unlimited services, no branding or watermark, editable branding and your own logo, IP/country blacklist, priority support and a custom domain. Still no commission. Optional add-ons: Banner $0.49 and Notification $0.19."],
+  ["What does the free plan cost?", "Nothing — Free is free forever with no commission. It includes up to 1,000 services, Fast Customer Support with live chat, all payment gateways, announcements, drip-feed, promocodes and the reseller API. Free panels include your own logo and favicon and show a small “Built on SmmBuild” watermark."],
+  ["What does Premium add?", "Premium is $0.99/month: unlimited services, no watermark, IP/country blacklist, priority support and a custom domain. Still no commission. Optional add-ons: Banner $0.49 and Notification $0.19."],
   ["Is my panel on a subdomain or a link?", "Today your panel opens on a link: smm-panel-builder.vercel.app/panel/yourname. When the platform owner attaches a domain, the same panel also opens on yourname subdomain with no change from you. You can also connect your own custom domain."],
   ["Can I use my own domain?", "Yes, on Premium ($0.99/month). Add the domain in Admin → Domain, paste the exact DNS records we show, and press Verify. We check the real DNS records before marking it verified."],
   ["What is drip-feed?", "An order split into runs over time — for example 10,000 views in 10 runs of 1,000 every hour. Each run is charged when it starts; you can pause or cancel any time, and it pauses itself if balance runs out."],
@@ -616,7 +615,7 @@ key=YOUR_KEY&action=cancel&order=ORDER_ID`}</pre>
         <li>Balances are stored in USD; other currencies are display conversions at live rates.</li>
         <li>Every balance change writes a ledger entry with before/after amounts.</li>
         <li>Refunds and payment credits happen exactly once, even on double-clicks.</li>
-        <li>Neither plan takes commission: Free is free forever (up to 1,000 services, watermark shown) and Premium is $0.99/month (unlimited services, no watermark, own logo/branding, IP/country blacklist, priority support, custom domain). Drip-feed runs charge when each run starts. Child-panel catalogue copies parent prices + markup; child fulfilment is manual unless the child connects a provider.</li>
+        <li>Neither plan takes commission: Free is free forever (up to 1,000 services, watermark shown) and Premium is $0.99/month (unlimited services, no watermark, IP/country blacklist, priority support, custom domain). Drip-feed runs charge when each run starts. Child-panel catalogue copies parent prices + markup; child fulfilment is manual unless the child connects a provider.</li>
       </ul></section>
   </div></main><Footer /></>);
 }

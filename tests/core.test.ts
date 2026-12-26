@@ -6,7 +6,7 @@ import {
   signupPlatform, signupCustomer, createPanel, tenantBySlug, slugAvailable, placeOrder,
   refundOrder, completeOrder, approvePayment, adjustBalance, walletBalance, providerCall, s,
   splitDrip, createDripOrder, processDripRun, isPopupActive, ensurePaymentMethods,
-  platformWalletState, createChildPanel, activePopup, login,
+  platformWalletState, createChildPanel, activePopup, sanitizePopupHtml, normalizePopupInput, login,
   normalizeServiceSettings, normalizeRegistrationFields, validateCustomFields, ensureSystemPages,
   discountTierPct, effectiveRate,
   normalizeProviderUrl, importProviderServices,
@@ -200,6 +200,47 @@ async function main() {
   check("popup future start hidden", !isPopupActive({ popup_enabled: true, popup_title: "Sale", popup_starts_at: "2026-12-27T00:00:00Z" }, now));
   check("popup past end hidden", !isPopupActive({ popup_enabled: true, popup_title: "Sale", popup_ends_at: "2026-12-25T00:00:00Z" }, now));
   check("popup inside window shows", isPopupActive({ popup_enabled: true, popup_title: "Sale", popup_starts_at: "2026-12-26T00:00:00Z", popup_ends_at: "2026-12-27T00:00:00Z" }, now));
+
+  // ---- v12: popup HTML sanitiser + input validation (pure) ----
+  const cleanHtml = sanitizePopupHtml(
+    `<p style="color:#ff0000;position:fixed;background:url(javascript:alert(1))">Hi <b>bold</b> <i>it</i> <u>u</u> <s>s</s> <code>c</code></p>` +
+    `<script>alert(1)</script><style>body{display:none}</style><iframe src="https://evil.example"></iframe>` +
+    `<object data="x"></object><embed src="x"><div onclick="alert(1)">tap</div>` +
+    `<a href="javascript:alert(1)" onclick="x()">bad link</a> <a href="&#106;avascript:alert(1)">bad2</a>` +
+    `<a href="https://example.com/?a=1&b=2" target="_blank">good link</a>` +
+    `<img src="/api/media/abc" alt="pic" onerror="alert(1)" width="120">` +
+    `<img src="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">` +
+    `<font color="#00aa00" size="5" face="Arial">green</font><ul><li>one</li></ul>` +
+    `<marquee>unwrap me</marquee> 1 < 2 <span style="font-size:20px;text-align:center">big</span>`);
+  check("sanitize keeps allowed popup formatting", cleanHtml.includes("<b>bold</b>") &&
+    cleanHtml.includes('style="color: #ff0000"') && cleanHtml.includes('href="https://example.com/?a=1&amp;b=2"') &&
+    cleanHtml.includes('rel="noopener noreferrer"') && cleanHtml.includes('<img src="/api/media/abc"') &&
+    cleanHtml.includes('width="120"') && cleanHtml.includes('<font color="#00aa00" size="5" face="Arial">green</font>') &&
+    cleanHtml.includes("<li>one</li>") && cleanHtml.includes("unwrap me") && !cleanHtml.includes("<marquee") &&
+    cleanHtml.includes("1 &lt; 2") && cleanHtml.includes("font-size: 20px"));
+  check("sanitize strips script/style/iframe/object/embed + handlers + js urls",
+    !/script|iframe|object|embed|onclick|onerror|javascript:|data:text\/html|position:|url\(/i.test(cleanHtml) &&
+    !cleanHtml.includes("alert(1)") && !cleanHtml.includes("display:none"));
+  check("sanitize closes unclosed tags, drops stray closers",
+    sanitizePopupHtml("<b>bold") === "<b>bold</b>" && sanitizePopupHtml("hi</b>") === "hi");
+  const popDefaults = normalizePopupInput({ title: " Hello ", body: "<b>Hi</b><script>x</script>" });
+  check("normalizePopupInput defaults + sanitised body", popDefaults.title === "Hello" &&
+    popDefaults.kind === "standard" && popDefaults.body === "<b>Hi</b>" && popDefaults.enabled === true &&
+    popDefaults.discountPct === 0 && popDefaults.onlyCustomers === false && popDefaults.serviceIds === "");
+  const popSnake = normalizePopupInput({ title: "Deal", kind: "service", service_ids: "svc-1, svc-2,svc-1",
+    discount_pct: "12.5", only_customers: "true", icon: "gift" });
+  check("normalizePopupInput snake_case aliases", popSnake.serviceIds === "svc-1,svc-2" &&
+    popSnake.discountPct === 12.5 && popSnake.onlyCustomers === true && popSnake.icon === "gift");
+  check("normalizePopupInput service discount-only + promo uppercase",
+    normalizePopupInput({ title: "S", kind: "service", discountPct: 10 }).discountPct === 10 &&
+    normalizePopupInput({ title: "P", kind: "promo", promoCode: " save10 " }).promoCode === "SAVE10");
+  assert.throws(() => normalizePopupInput({ title: " " }), /title required/);
+  assert.throws(() => normalizePopupInput({ title: "X", kind: "banner" }), /kind must be/);
+  assert.throws(() => normalizePopupInput({ title: "X", discountPct: 91 }), /between 0 and 90/);
+  assert.throws(() => normalizePopupInput({ title: "X", discountPct: -1 }), /between 0 and 90/);
+  assert.throws(() => normalizePopupInput({ title: "X", kind: "promo" }), /promo code/);
+  assert.throws(() => normalizePopupInput({ title: "X", kind: "service" }), /service ID or a discount/);
+  check("normalizePopupInput rejects bad title/kind/discount/promo/service", true);
 
   // ---- V2: drip-feed splitting + charging per run ----
   check("drip split even", JSON.stringify(splitDrip(10000, 10)) === JSON.stringify(Array(10).fill(1000)));
@@ -660,6 +701,13 @@ async function main() {
   const freePlan = await one("SELECT * FROM plans WHERE id='free'");
   check("plans seeded premium $0.99, commission 0", Number(premiumPlan?.price_usd) === 0.99 &&
     Number(premiumPlan?.commission_pct) === 0 && Number(freePlan?.commission_pct) === 0);
+  const v12cols = await one(`SELECT count(*)::int AS c FROM information_schema.columns
+    WHERE table_name='popups' AND column_name IN
+      ('icon','kind','service_ids','discount_pct','promo_code','only_customers')`);
+  check("v12 popup columns exist + schema version 12", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 12);
+  check("plan seed text: free own logo/favicon + watermark, premium no watermark",
+    String(freePlan?.features).includes("own logo/favicon") && String(freePlan?.features).includes("watermark") &&
+    !String(freePlan?.features).includes("no watermark") && String(premiumPlan?.features).includes("no watermark"));
   // New panel: no payment methods by default
   const freshOwner = await signupPlatform(`fresh-${suffix}@test.local`, "Fresh", "Password123!");
   const freshPanel = await createPanel((await one("SELECT * FROM users WHERE id=$1", [freshOwner.user.id]))!,
@@ -667,14 +715,54 @@ async function main() {
   check("new panel starts with zero payment methods",
     (await ensurePaymentMethods(await tenantBySlug(s(freshPanel.slug)))).length === 0);
   check("publicTenant premium fields on free panel", freshPanel.is_premium === false &&
-    freshPanel.service_limit === 1000 && freshPanel.branding_enabled === false);
+    freshPanel.service_limit === 1000 && freshPanel.branding_enabled === true);
 
-  // Branding + blacklist are premium-only on free panel A
-  check("free branding logo change 403", (await act({ action: "a.appearance",
-    logoUrl: "/api/media/abc", logoText: "Panel A" })).status === 403);
-  check("free branding logo text change 403", (await act({ action: "a.settings",
-    logoText: "New Brand" })).status === 403);
+  // v12: own branding is free on panel A; blacklist stays premium-only
+  check("free branding logo/favicon/og change allowed", (await act({ action: "a.appearance",
+    logoUrl: "/api/media/abc", logoText: "Panel A",
+    faviconUrl: "/api/media/fav", ogImageUrl: "/api/media/og" })).status === 200);
+  const tenantABranding = await tenantBySlug(s(panelA.slug));
+  check("free branding logo text change allowed", (await act({ action: "a.settings",
+    logoText: "New Brand", announcement: tenantABranding.announcement,
+    paymentDetails: tenantABranding.payment_details, whatsapp: tenantABranding.whatsapp,
+    telegram: tenantABranding.telegram })).status === 200);
   check("free ip-blacklist 403", (await act({ action: "a.ip-blacklist", list: ["PK"] })).status === 403);
+
+  // ---- v12: popup add/update validation, sanitising, only-customers ----
+  check("popup promo without code 400", (await act({ action: "a.popup-add",
+    title: "Promo", kind: "promo" })).status === 400);
+  check("popup service without ids/discount 400", (await act({ action: "a.popup-add",
+    title: "Svc", kind: "service" })).status === 400);
+  check("popup discount over 90 400", (await act({ action: "a.popup-add",
+    title: "Big", kind: "service", serviceIds: [svcId], discountPct: 95 })).status === 400);
+  check("popup bad kind 400", (await act({ action: "a.popup-add",
+    title: "Bad", kind: "banner" })).status === 400);
+  const popAdd = await act({ action: "a.popup-add", title: "Members deal", kind: "service",
+    icon: "gift", serviceIds: [svcId], discountPct: 25, onlyCustomers: true,
+    body: `<p><b>25% off</b></p><script>alert(1)</script><a href="javascript:alert(1)" onclick="x()">x</a>` });
+  const popRow = popAdd.data.popupId
+    ? await one("SELECT * FROM popups WHERE id=$1", [popAdd.data.popupId]) : null;
+  check("popup-add stores v12 fields + sanitised body", popAdd.status === 200 && Boolean(popRow) &&
+    popRow?.kind === "service" && popRow?.icon === "gift" && popRow?.service_ids === svcId &&
+    Number(popRow?.discount_pct) === 25 && popRow?.only_customers === true &&
+    String(popRow?.body).includes("<b>25% off</b>") &&
+    !/script|onclick|javascript:/i.test(String(popRow?.body)));
+  const tenantAPopup = await tenantBySlug(s(panelA.slug));
+  const guestV12 = await activePopup(tenantAPopup, "guest");
+  const customerV12 = await activePopup(tenantAPopup, "customer");
+  check("only_customers popup hidden from guests, shown to customers with fields",
+    guestV12?.title !== "Members deal" && customerV12?.title === "Members deal" &&
+    customerV12?.kind === "service" && customerV12?.icon === "gift" &&
+    customerV12?.serviceIds === svcId && customerV12?.discountPct === 25 &&
+    customerV12?.onlyCustomers === true);
+  const popUpdate = await act({ action: "a.popup-update", popupId: popAdd.data.popupId,
+    title: "Members promo", kind: "promo", promoCode: "save10", discountPct: 10,
+    onlyCustomers: false, enabled: true, body: "<i>Use the code</i>" });
+  const popRow2 = await one("SELECT * FROM popups WHERE id=$1", [popAdd.data.popupId]);
+  check("popup-update promo fields stored", popUpdate.status === 200 && popRow2?.kind === "promo" &&
+    popRow2?.promo_code === "SAVE10" && Number(popRow2?.discount_pct) === 10 &&
+    popRow2?.only_customers === false);
+  await act({ action: "a.popup-delete", popupId: popAdd.data.popupId });
 
   // Service limit: fill panel A to 1000, next save + import rejected
   const svcNow = await one("SELECT count(*)::int AS c FROM services WHERE tenant_id=$1", [tenantA.id]);

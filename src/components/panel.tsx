@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard, ShoppingCart, Layers, ListOrdered, Wallet, History, LifeBuoy, UserRound,
   Bell, Copy, Repeat, Code2, Search, ShieldCheck, Zap, BadgePercent, MessageCircle, Send,
-  Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, Store, AtSign, MessagesSquare,
+  Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, Store, AtSign, MessagesSquare, ChevronDown,
 } from "lucide-react";
 import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, themeStyle, PopupModal, BusyBtn, Processing, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, PaymentLogo, DisplayCurrencyProvider, useDisplayCurrency, PasswordField, CopyField, SearchField, FundsSheet, MoneyInput, type R } from "./ui";
 import { CURRENCIES, themeBySlug } from "@/lib/themes";
@@ -327,9 +327,9 @@ function AuthForm({ slug, tenant, compact = false, initialMode = "signup", redir
 // announcement_id; c.poll returns balance/unread/latest ticket/announcement)
 const truthy = (v: unknown) => v === true || v === 1 || v === "1" || v === "true";
 export const isPremiumTenant = (tenant: R) => truthy(tenant?.is_premium ?? tenant?.isPremium);
-/** Own logo is a Premium feature; free panels show the default initial-letter
-    logo (Logo renders mark's first letter when logoUrl is empty). */
-const panelLogoUrl = (tenant: R) => (isPremiumTenant(tenant) ? tenant.logo_url : undefined);
+/** Own logo is free for every panel (v12); only the watermark is Premium.
+    Logo renders mark's first letter when logoUrl is empty. */
+const panelLogoUrl = (tenant: R) => tenant.logo_url || undefined;
 
 export function announcementInfo(tenant: R): { text: string; id: string; expiresAt: string; active: boolean } {
   const raw = tenant?.announcement;
@@ -737,7 +737,7 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
   const activeTab = nav.some((n) => n.key === tab) || (tab === "fast" && cfg.fastOrderEnabled) ? tab : "dashboard";
   return (
     <Shell title={tenant.name} subtitle={`Welcome, ${user.name} · ${tenant.address}`} logoutSlug={slug}
-      tenant={{ ...tenant, logo_url: isPremiumTenant(tenant) ? (cfg.darkLogoUrl && typeof document !== "undefined" && document.documentElement.dataset.theme === "dark" ? cfg.darkLogoUrl : tenant.logo_url) : undefined }}
+      tenant={{ ...tenant, logo_url: cfg.darkLogoUrl && typeof document !== "undefined" && document.documentElement.dataset.theme === "dark" ? cfg.darkLogoUrl : tenant.logo_url }}
       balance={money(liveBalance)} onBalancePlus={() => setFundsSheet(true)}
       nav={nav} tab={activeTab} setTab={setTab}
       headerRight={<button className="btn btn-sm" onClick={async () => { setTab("dashboard"); await run({ action: "c.notif-read" }); }}>
@@ -1326,6 +1326,7 @@ function Tickets({ data, run, err }: { data: R; run: (b: R, m?: string) => Promi
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [sending, setSending] = useState("");
   const [page, setPage] = useState(0);
+  const [openId, setOpenId] = useState<string | null>(null); // conversations collapsed by default
   const tickets: R[] = data.tickets ?? [];
   const msgs: R[] = data.ticketMessages ?? [];
   return (<div className="grid grid-2" style={{ alignItems: "start" }}>
@@ -1359,14 +1360,33 @@ function Tickets({ data, run, err }: { data: R; run: (b: R, m?: string) => Promi
       {tickets.slice(page * 10, page * 10 + 10).map((t: R) => {
         const st = String(t.status ?? "").toLowerCase();
         const solved = ["solved", "closed", "resolved"].includes(st);
+        const open = openId === String(t.id);
+        const thread = msgs.filter((m) => m.ticket_id === t.id);
+        const last = thread[thread.length - 1];
         return (
         <article key={t.id} className="card">
-          <div className="spread"><strong>{t.subject}</strong>
-            <span className="row"><span className="chip">{t.category || "general"}</span><span className="chip">{t.priority || "normal"}</span>
-              {solved
-                ? <span className="chip chip-ok"><Check size={13} aria-hidden /> Solved</span>
-                : <StatusChip status={t.status} />}</span></div>
-          <ChatThread messages={msgs.filter((m) => m.ticket_id === t.id)} />
+          <button type="button" aria-expanded={open}
+            aria-label={`${open ? "Close" : "Open"} conversation: ${t.subject}`}
+            onClick={() => setOpenId(open ? null : String(t.id))}
+            style={{ width: "100%", background: "none", border: "none", color: "inherit",
+              textAlign: "start", cursor: "pointer", padding: 0, font: "inherit" }}>
+            <span className="spread"><strong>{t.subject}</strong>
+              <span className="row"><span className="chip">{t.category || "general"}</span><span className="chip">{t.priority || "normal"}</span>
+                {solved
+                  ? <span className="chip chip-ok"><Check size={13} aria-hidden /> Solved</span>
+                  : <StatusChip status={t.status} />}
+                <ChevronDown size={18} aria-hidden
+                  style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform .15s" }} /></span></span>
+            {!open && last && (
+              <span className="small muted" style={{ display: "block", marginTop: 6,
+                whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {last.author_role === "admin" ? "Support: " : "You: "}{last.body}
+                {thread.length > 1 ? ` · ${thread.length} messages` : ""}
+              </span>
+            )}
+          </button>
+          {open && <>
+          <ChatThread messages={thread} />
           {solved && <p className="small muted" style={{ margin: "0 0 10px" }}>
             This conversation is marked solved. Reply below and it will reopen automatically.</p>}
           <form className="row" onSubmit={async (e) => {
@@ -1380,6 +1400,7 @@ function Tickets({ data, run, err }: { data: R; run: (b: R, m?: string) => Promi
             <button className="btn btn-primary" disabled={sending === String(t.id)}>
               {sending === String(t.id) ? <Processing /> : <><Send size={15} aria-hidden /> Send</>}</button>
           </form>
+          </>}
         </article>
         ); })}
       <Pager page={page} setPage={setPage} total={tickets.length} />

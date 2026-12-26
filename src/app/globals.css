@@ -1073,3 +1073,22 @@ details.faq{border-radius:20px}
 @media(max-width:640px){.pf6-hero-center{padding-top:44px}.pf6-hero-bigstat strong{font-size:1.7rem}}
 
 @media(max-width:560px){.balance-pill{font-size:.86rem;padding:6px 6px 6px 11px}.balance-pill>svg{display:none}}
+
+/* Modal-window (pop-up) rich editor + type cards + golden premium badge */
+.rt-editor{border:1.5px solid var(--line);border-radius:20px;background:var(--surface);overflow:hidden}
+.rt-toolbar{display:flex;flex-wrap:wrap;gap:2px;align-items:center;padding:8px;border-bottom:1px solid var(--line);background:var(--surface2)}
+.rt-toolbar button{min-width:36px;height:36px;padding:0 8px;border:0;border-radius:10px;background:none;color:var(--ink);cursor:pointer;font:inherit;font-weight:700;display:grid;place-items:center}
+.rt-toolbar button:hover{background:var(--surface);color:var(--primary)}
+.rt-toolbar select,.rt-toolbar input[type=color]{height:36px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);padding:0 6px}
+.rt-body{min-height:150px;padding:16px;outline:none;line-height:1.55;overflow-wrap:anywhere}
+.rt-body:focus{box-shadow:inset 0 0 0 2px var(--primary)}
+.rt-body img{max-width:100%;border-radius:12px}
+.popup-type-card{display:grid;gap:10px;width:100%;text-align:center;padding:18px 14px;border:1.5px solid var(--line);border-radius:20px;background:var(--surface);color:var(--ink);cursor:pointer;font:inherit}
+.popup-type-card.on{border-color:var(--green,#16a34a);box-shadow:0 0 0 2px var(--green-soft)}
+.popup-type-dot{width:26px;height:26px;border-radius:50%;border:2px solid var(--line);margin:0 auto;display:grid;place-items:center}
+.popup-type-card.on .popup-type-dot{border-color:var(--green,#16a34a);background:var(--green,#16a34a);color:#fff}
+.popup-preview-row{display:flex;justify-content:space-between;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;text-align:start}
+.premium-gold{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;font-size:.8rem;font-weight:850;color:#451a03;background:linear-gradient(92deg,#fde68a,#f59e0b 55%,#fbbf24);border:1px solid #d97706;white-space:nowrap}
+.watermark-row{display:flex;gap:12px;align-items:flex-start;padding:14px;border:1.5px solid #f59e0b;border-radius:18px;background:var(--amber-soft,#fffbeb)}
+[data-theme="dark"] .watermark-row{background:rgba(245,158,11,.12)}
+.popup-promo-code{font-size:1.5rem;font-weight:850;letter-spacing:.04em;text-align:center;padding:16px;border:1.5px dashed var(--primary);border-radius:16px;overflow-wrap:anywhere}

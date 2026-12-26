@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet, ChevronDown, ChevronRight, ArrowLeft, MoreVertical, Eye, EyeOff, Plus, TicketPercent, Search } from "lucide-react";
+import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet, ChevronDown, ChevronRight, ArrowLeft, MoreVertical, Eye, EyeOff, Plus, TicketPercent, Search, Gift, Tag, Percent, Sparkles, Megaphone, Star, Heart, Zap, Bell } from "lucide-react";
 import type { Theme } from "@/lib/themes";
 import { themeBySlug } from "@/lib/themes";
 import { formatDisplayMoney, currencySymbol, displayToUsd } from "@/lib/money";
@@ -442,6 +442,40 @@ export function ActionMenu({ label = "Actions", children }: { label?: string; ch
     {open && <span className="action-menu-pop" role="menu" onClick={() => setOpen(false)}>{children}</span>}
   </span>;
 }
+/** Belt-and-braces client strip. The server already sanitises pop-up HTML
+ *  (sanitizePopupHtml in core.ts); this only guards legacy/cached payloads. */
+function cleanPopupBody(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/<(script|style|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<(script|style|iframe|object|embed)\b[^>]*\/?>/gi, "")
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript|vbscript|data:text\/html)[^"']*\2/gi, "$1=\"#\"");
+}
+const POPUP_ICONS: Record<string, React.ReactNode> = {
+  gift: <Gift size={30} aria-hidden />, tag: <Tag size={30} aria-hidden />,
+  percent: <Percent size={30} aria-hidden />, discount: <Percent size={30} aria-hidden />,
+  sparkles: <Sparkles size={30} aria-hidden />, megaphone: <Megaphone size={30} aria-hidden />,
+  announcement: <Megaphone size={30} aria-hidden />, star: <Star size={30} aria-hidden />,
+  heart: <Heart size={30} aria-hidden />, zap: <Zap size={30} aria-hidden />,
+  bell: <Bell size={30} aria-hidden />, wallet: <Wallet size={30} aria-hidden />,
+  ticket: <TicketPercent size={30} aria-hidden />, promo: <TicketPercent size={30} aria-hidden />,
+};
+function PopupIcon({ icon }: { icon: string }) {
+  const value = icon.trim();
+  if (!value) return null;
+  const named = POPUP_ICONS[value.toLowerCase()];
+  return (
+    <div aria-hidden style={{ display: "flex", justifyContent: "center", marginTop: 6 }}>
+      <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center",
+        width: 62, height: 62, borderRadius: 18, overflow: "hidden", fontSize: 32, lineHeight: 1,
+        background: "var(--accent-soft, rgba(79,70,229,.12))", color: "var(--accent, #4f46e5)" }}>
+        {/^(?:https?:\/\/|\/|data:image\/)/i.test(value)
+          ? <img src={value} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          : named ?? value.slice(0, 8)}
+      </span>
+    </div>
+  );
+}
 export function PopupModal({ popup, storageKey, slug }: { popup: R | null; storageKey: string; slug?: string }) {
   const [dismissedKey, setDismissedKey] = useState("");
   const [seenKey] = useState(() => {
@@ -459,14 +493,65 @@ export function PopupModal({ popup, storageKey, slug }: { popup: R | null; stora
     if (slug && popup.id) void api("/api/popup-event", { slug, popupId: popup.id, event: "dismiss" }).catch(() => {});
     setDismissedKey(storageKey);
   };
+  const kind = String(popup.kind || "standard").toLowerCase();
+  const discount = Number(popup.discount_pct ?? popup.discountPct ?? 0);
+  const discountLabel = discount > 0 ? `${String(Math.round(discount * 100) / 100)}% OFF` : "";
+  const serviceIds: string[] = (Array.isArray(popup.serviceIds ?? popup.service_ids)
+    ? (popup.serviceIds ?? popup.service_ids) : String(popup.service_ids ?? popup.serviceIds ?? "").split(/[,\n]/))
+    .map((x: unknown) => String(x).trim()).filter(Boolean);
+  const promoCode = String(popup.promo_code ?? popup.promoCode ?? "").trim();
+  const eyebrow = kind === "service" ? "Service offer" : kind === "promo" ? "Promo code" : "Announcement";
   return (
     <div className="modal-back" role="dialog" aria-modal="true" aria-label={String(popup.title)} onClick={close}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <div className="spread"><span className="eyebrow">Announcement</span>
+        <div className="spread"><span className="eyebrow">{eyebrow}</span>
           <button className="btn btn-sm" aria-label="Close announcement" onClick={close}><X size={16} aria-hidden /></button></div>
-        <h2 style={{ fontSize: "1.6rem", margin: "14px 0 8px" }}>{popup.title}</h2>
-        <p className="muted" style={{ whiteSpace: "pre-wrap" }}>{popup.body}</p>
-        <button className="btn btn-primary" style={{ width: "100%", marginTop: 14 }} onClick={close}>Got it</button>
+        <PopupIcon icon={String(popup.icon ?? "")} />
+        <h2 style={{ fontSize: "1.6rem", margin: "14px 0 8px", textAlign: popup.icon ? "center" : undefined }}>{popup.title}</h2>
+        {discountLabel && (
+          <div style={{ textAlign: "center", margin: "4px 0 10px" }}>
+            <span className="chip chip-ok" style={{ fontSize: ".95rem", fontWeight: 800, padding: "6px 14px" }}>
+              <Percent size={15} aria-hidden /> {discountLabel}
+            </span>
+          </div>
+        )}
+        {/* Body is server-sanitised HTML (sanitizePopupHtml); cleanPopupBody is a client belt. */}
+        <div className="muted" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+          dangerouslySetInnerHTML={{ __html: cleanPopupBody(popup.body) }} />
+        {kind === "service" && serviceIds.length > 0 && (
+          <div style={{ marginTop: 14 }}>
+            <div className="small muted" style={{ fontWeight: 700, marginBottom: 6 }}>
+              {serviceIds.length === 1 ? "Service ID" : "Service IDs"}</div>
+            <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+              {serviceIds.map((serviceId) => (
+                <span key={serviceId} className="chip" style={{ fontFamily: "monospace" }}>{serviceId}</span>
+              ))}
+            </div>
+          </div>
+        )}
+        {kind === "promo" && promoCode && (
+          <div style={{ marginTop: 16, textAlign: "center", padding: "16px 12px", borderRadius: 14,
+            border: "2px dashed var(--accent, #4f46e5)", background: "var(--accent-soft, rgba(79,70,229,.08))" }}>
+            <div className="small muted" style={{ fontWeight: 700, letterSpacing: ".08em" }}>YOUR CODE</div>
+            <div style={{ fontSize: "1.9rem", fontWeight: 900, letterSpacing: ".06em",
+              fontFamily: "monospace", overflowWrap: "anywhere", margin: "4px 0 10px" }}>{promoCode}</div>
+            <CopyBtn text={promoCode} label="Copy code" />
+          </div>
+        )}
+        {kind === "service" && slug ? (
+          <>
+            <Link className="btn btn-primary" href={`/panel/${slug}`}
+              style={{ width: "100%", marginTop: 16, justifyContent: "center" }}
+              onClick={() => {
+                if (popup.id) void api("/api/popup-event", { slug, popupId: popup.id, event: "click" }).catch(() => {});
+                try { sessionStorage.setItem(storageKey, "1"); } catch { /* ignore */ }
+                setDismissedKey(storageKey);
+              }}>Order now</Link>
+            <button className="btn" style={{ width: "100%", marginTop: 8 }} onClick={close}>Got it</button>
+          </>
+        ) : (
+          <button className="btn btn-primary" style={{ width: "100%", marginTop: 14 }} onClick={close}>Got it</button>
+        )}
       </div>
     </div>
   );

@@ -6,7 +6,7 @@ import {
   completeOrder, approvePayment, adjustBalance, providerCall, importProviderServices, syncOrderFromProvider, normalizeProviderUrl,
   getRates, verifyDomain, audit, walletBalance, encryptSecret, ensurePaymentMethods,
   isPopupActive, createDripOrder, processDueDrips, platformSetting, baseDomain,
-  activePopup, gatewayConfig, publicPaymentMethod, createChildPanel, platformWalletState,
+  activePopup, normalizePopupInput, sanitizePopupHtml, gatewayConfig, publicPaymentMethod, createChildPanel, platformWalletState,
   submitOrderToProvider, logOrderEvent,
   normalizeServiceSettings, normalizeRegistrationFields, ensureSystemPages, SYSTEM_PAGES,
   parseServiceSettings, discountTierPct, effectiveDiscountPct,
@@ -218,14 +218,12 @@ async function ticketStatsFor(tenantId: string) {
     recovered: Number(row?.recovered ?? 0), open: Number(row?.open ?? 0),
     answered: Number(row?.answered ?? 0), solved: Number(row?.solved ?? 0), closed: Number(row?.closed ?? 0) };
 }
-/** Branding (logo/logo text/favicon/share image) is premium-only. Any change
- *  from the saved value on a free panel -> 403 upgrade error. */
-function assertBrandingAllowed(tenant: Row, changes: [string, string, string][]): void {
-  if (isPremium(tenant)) return;
-  for (const [label, next, current] of changes) {
-    if (next !== current)
-      throw new HttpError(403, `${label} is a Premium feature. Upgrade to Premium ($${PREMIUM_PRICE_USD}/30 days, from My Wallet) to use your own branding.`);
-  }
+/** v12: own branding (logo/logo text/favicon/share image, incl. the dark
+ *  logo kept in service_settings) is free for every panel. The watermark is
+ *  the only premium branding gate, so this is deliberately a no-op; the
+ *  calls stay so settings/appearance keep one obvious place to re-gate. */
+function assertBrandingAllowed(_tenant: Row, _changes: [string, string, string][]): void {
+  return;
 }
 
 
@@ -1413,7 +1411,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       }
       case "a.popup-save": {
         await query(`UPDATE tenants SET popup_title=$1,popup_body=$2,popup_enabled=$3,popup_starts_at=$4,popup_ends_at=$5 WHERE id=$6`,
-          [s(b.title).trim(), s(b.body), Boolean(b.enabled),
+          [s(b.title).trim(), sanitizePopupHtml(s(b.body).slice(0, 20000)), Boolean(b.enabled),
            s(b.startsAt) ? new Date(s(b.startsAt)).toISOString() : null,
            s(b.endsAt) ? new Date(s(b.endsAt)).toISOString() : null, tid]);
         await audit(s(user.id), tid, "popup.save", s(b.title));
@@ -1831,22 +1829,26 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         throw new HttpError(400, "Pick enable, disable, markup or category.");
       }
       case "a.popup-add": {
-        if (!s(b.title).trim()) throw new HttpError(400, "Pop-up title required.");
-        const target = ["all", "guest", "customer"].includes(s(b.target)) ? s(b.target) : "all";
-        await query(`INSERT INTO popups(id,tenant_id,title,body,target,enabled,starts_at,ends_at)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [id(), tid, s(b.title).trim(), s(b.body), target, b.enabled !== false,
-           s(b.startsAt) ? new Date(s(b.startsAt)).toISOString() : null,
-           s(b.endsAt) ? new Date(s(b.endsAt)).toISOString() : null]);
-        await audit(s(user.id), tid, "popup.add", s(b.title));
-        return { ok: true };
+        // v12 fields: icon/kind/serviceIds/discountPct/promoCode/onlyCustomers
+        // (snake_case accepted too); body HTML sanitised in normalizePopupInput.
+        const pop = normalizePopupInput(b);
+        const popupId = id();
+        await query(`INSERT INTO popups(id,tenant_id,title,body,target,enabled,starts_at,ends_at,
+            icon,kind,service_ids,discount_pct,promo_code,only_customers)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+          [popupId, tid, pop.title, pop.body, pop.target, pop.enabled, pop.startsAt, pop.endsAt,
+           pop.icon, pop.kind, pop.serviceIds, pop.discountPct, pop.promoCode, pop.onlyCustomers]);
+        await audit(s(user.id), tid, "popup.add", pop.title);
+        return { ok: true, popupId, id: popupId };
       }
       case "a.popup-update": {
-        const rows = await query(`UPDATE popups SET title=$1,body=$2,target=$3,enabled=$4,starts_at=$5,ends_at=$6,updated_at=now()
-          WHERE id=$7 AND tenant_id=$8 RETURNING id`,
-          [s(b.title).trim(), s(b.body), ["all", "guest", "customer"].includes(s(b.target)) ? s(b.target) : "all",
-           Boolean(b.enabled), s(b.startsAt) ? new Date(s(b.startsAt)).toISOString() : null,
-           s(b.endsAt) ? new Date(s(b.endsAt)).toISOString() : null, s(b.popupId), tid]);
+        const pop = normalizePopupInput(b, { enabledDefault: false });
+        const rows = await query(`UPDATE popups SET title=$1,body=$2,target=$3,enabled=$4,starts_at=$5,ends_at=$6,
+            icon=$7,kind=$8,service_ids=$9,discount_pct=$10,promo_code=$11,only_customers=$12,updated_at=now()
+          WHERE id=$13 AND tenant_id=$14 RETURNING id`,
+          [pop.title, pop.body, pop.target, pop.enabled, pop.startsAt, pop.endsAt,
+           pop.icon, pop.kind, pop.serviceIds, pop.discountPct, pop.promoCode, pop.onlyCustomers,
+           s(b.popupId ?? b.id), tid]);
         if (!rows.length) throw new HttpError(404, "Pop-up not found.");
         return { ok: true };
       }

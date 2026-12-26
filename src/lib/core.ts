@@ -15,8 +15,10 @@ export const PREMIUM_DAYS = 30;
 export const ANNOUNCE_PRICES = { notification: 0.19, banner: 0.49, both: 0.68 } as const;
 export type AnnounceKind = keyof typeof ANNOUNCE_PRICES;
 /** Premium = plan_id 'premium' (owner-granted, no expiry) OR an unexpired
- *  premium_until bought with the platform wallet. Branding + IP blacklist
- *  derive from this; there is no separate branding_enabled column. */
+ *  premium_until bought with the platform wallet. Watermark removal, the
+ *  service limit and IP blacklist derive from this. Own logo/logo text/
+ *  favicon/share image are free for every panel (v12) — the watermark is
+ *  the only premium branding gate. */
 export function isPremium(tenant: Row | null | undefined, now = new Date()): boolean {
   if (!tenant) return false;
   if (s(tenant.plan_id) === "premium") return true;
@@ -470,7 +472,7 @@ export const publicTenant = (t: Row) => ({
   announcement: t.announcement_expires_at && new Date(s(t.announcement_expires_at)) <= new Date() ? "" : t.announcement,
   announcement_expires_at: t.announcement_expires_at ?? null, announcement_id: t.announcement_id ?? null,
   is_premium: isPremium(t), premium_until: t.premium_until ?? null,
-  branding_enabled: isPremium(t), premium_price_usd: PREMIUM_PRICE_USD,
+  branding_enabled: true, premium_price_usd: PREMIUM_PRICE_USD, // v12: own branding is free; premium only removes the watermark
   service_limit: isPremium(t) ? null : FREE_SERVICE_LIMIT, free_service_limit: FREE_SERVICE_LIMIT,
   ip_blacklist: parseIpBlacklist(t.ip_blacklist_json),
   announce_prices: { ...ANNOUNCE_PRICES },
@@ -1224,15 +1226,239 @@ export async function verifyDomain(tenant: Row): Promise<{ verified: boolean; de
 }
 export { encryptSecret };
 
+// ---- Popup body HTML sanitiser + input validation (v12) ----
+// Tenant admins write rich-text pop-ups; customers render the body as HTML,
+// so the server strips everything except a small formatting allow-list:
+// b/strong, i/em, u, s, code, a, img, ul/ol/li, p, div, span, br, font and a
+// limited set of inline styles. script/style/iframe/object/embed (and other
+// active-content containers) are removed with their contents, on* handlers
+// and javascript:/data:text/html URLs never survive.
+const POPUP_ALLOWED_TAGS = new Set(["b", "strong", "i", "em", "u", "s", "code", "a", "img",
+  "ul", "ol", "li", "p", "div", "span", "br", "font"]);
+const POPUP_DROP_CONTENT_TAGS = new Set(["script", "style", "iframe", "object", "embed",
+  "svg", "math", "template", "noscript", "form", "head", "title", "textarea", "select",
+  "video", "audio", "canvas", "frameset", "frame", "applet"]);
+const POPUP_VOID_TAGS = new Set(["br", "img", "embed", "link", "meta", "base", "input", "hr", "source", "track", "wbr", "col"]);
+const POPUP_STYLE_PROPS = new Set(["color", "background-color", "font-size", "font-weight",
+  "font-style", "text-decoration", "text-align", "line-height"]);
+const decodeHtmlEntities = (v: string): string => v
+  .replace(/&#x([0-9a-fA-F]+);?/g, (_m, h: string) => String.fromCodePoint(parseInt(h, 16) || 0))
+  .replace(/&#(\d+);?/g, (_m, d: string) => String.fromCodePoint(parseInt(d, 10) || 0))
+  .replace(/&(amp|lt|gt|quot|apos|nbsp|colon|tab|newline);/gi, (_m, n: string) =>
+    ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", colon: ":", tab: "\t", newline: "\n" } as Record<string, string>)[n.toLowerCase()] ?? _m);
+const escapeHtmlText = (v: string): string => v
+  .replace(/&(?!(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);)/g, "&amp;")
+  .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const escapeHtmlAttr = (v: string): string => v
+  .replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function safePopupUrl(raw: string, kind: "href" | "src"): string | null {
+  // Decode entities and drop control/space chars first so obfuscated schemes
+  // (&#106;avascript:, java\tscript:) are judged as the browser would see them.
+  const url = decodeHtmlEntities(raw).replace(/[\u0000-\u0020\u007f]/g, "");
+  if (!url || url.startsWith("\\")) return null;
+  const scheme = url.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
+  if (scheme) {
+    if (kind === "href" && ["http", "https", "mailto", "tel"].includes(scheme)) return url;
+    if (kind === "src" && ["http", "https"].includes(scheme)) return url;
+    if (kind === "src" && scheme === "data" && /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(url)) return url;
+    return null;
+  }
+  return url; // relative path, /path, #anchor, ?query or //host
+}
+function safePopupStyle(raw: string): string {
+  const out: string[] = [];
+  for (const decl of decodeHtmlEntities(raw).split(";")) {
+    const idx = decl.indexOf(":");
+    if (idx < 0) continue;
+    const prop = decl.slice(0, idx).trim().toLowerCase();
+    const value = decl.slice(idx + 1).trim();
+    if (!POPUP_STYLE_PROPS.has(prop) || !value) continue;
+    if (/url\s*\(|expression|javascript:|behavior|-moz-binding|[<>"'\\]/i.test(value)) continue;
+    if (!/^[a-zA-Z0-9#(),.%+\- ]+$/.test(value)) continue;
+    out.push(`${prop}: ${value}`);
+  }
+  return out.join("; ");
+}
+const safePopupColor = (raw: string): string | null => {
+  const v = decodeHtmlEntities(raw).trim();
+  return /^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]{1,30}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\))$/.test(v) ? v : null;
+};
+export function sanitizePopupHtml(input: unknown): string {
+  const html = s(input);
+  let out = "";
+  const stack: string[] = [];
+  let dropTag = ""; let dropDepth = 0;
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0) { if (!dropTag) out += escapeHtmlText(html.slice(i)); break; }
+    if (lt > i && !dropTag) out += escapeHtmlText(html.slice(i, lt));
+    if (html.startsWith("<!--", lt)) {
+      const end = html.indexOf("-->", lt + 4);
+      i = end < 0 ? html.length : end + 3;
+      continue;
+    }
+    const tagMatch = html.slice(lt).match(/^<(\/?)([a-zA-Z][a-zA-Z0-9-]*)/);
+    if (!tagMatch) { if (!dropTag) out += "&lt;"; i = lt + 1; continue; }
+    // Scan to the closing '>' respecting quoted attribute values.
+    let j = lt + tagMatch[0].length; let quote = "";
+    while (j < html.length) {
+      const c = html[j];
+      if (quote) { if (c === quote) quote = ""; }
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === ">") break;
+      j++;
+    }
+    if (j >= html.length) { if (!dropTag) out += escapeHtmlText(html.slice(lt)); break; }
+    const rawAttrs = html.slice(lt + tagMatch[0].length, j);
+    const closing = tagMatch[1] === "/";
+    const tag = tagMatch[2].toLowerCase();
+    const selfClosing = /\/\s*$/.test(rawAttrs) || POPUP_VOID_TAGS.has(tag);
+    i = j + 1;
+    if (dropTag) {
+      if (tag === dropTag && !POPUP_VOID_TAGS.has(tag)) {
+        if (closing) { dropDepth--; if (dropDepth <= 0) dropTag = ""; }
+        else if (!selfClosing) dropDepth++;
+      }
+      continue;
+    }
+    if (POPUP_DROP_CONTENT_TAGS.has(tag)) {
+      if (!closing && !selfClosing) { dropTag = tag; dropDepth = 1; }
+      continue;
+    }
+    if (!POPUP_ALLOWED_TAGS.has(tag)) continue; // unwrap: keep inner text/children
+    if (closing) {
+      const at = stack.lastIndexOf(tag);
+      if (at < 0) continue; // stray closer
+      while (stack.length > at) out += `</${stack.pop()}>`;
+      continue;
+    }
+    const attrs = new Map<string, string>();
+    for (const m of rawAttrs.matchAll(/([a-zA-Z_:][a-zA-Z0-9_:\-.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g))
+      if (!attrs.has(m[1].toLowerCase())) attrs.set(m[1].toLowerCase(), m[2] ?? m[3] ?? m[4] ?? "");
+    const parts: string[] = [];
+    const style = attrs.has("style") ? safePopupStyle(attrs.get("style")!) : "";
+    if (style) parts.push(`style="${escapeHtmlAttr(style)}"`);
+    if ((tag === "p" || tag === "div") && /^(?:left|center|right|justify)$/.test(attrs.get("align") ?? ""))
+      parts.push(`align="${attrs.get("align")}"`);
+    if (tag === "a") {
+      const href = attrs.has("href") ? safePopupUrl(attrs.get("href")!, "href") : null;
+      if (href) parts.push(`href="${escapeHtmlAttr(href)}"`);
+      if (attrs.get("target") === "_blank") parts.push(`target="_blank"`, `rel="noopener noreferrer"`);
+      const title = decodeHtmlEntities(attrs.get("title") ?? "").trim().slice(0, 200);
+      if (title) parts.push(`title="${escapeHtmlAttr(title)}"`);
+    }
+    if (tag === "img") {
+      const src = attrs.has("src") ? safePopupUrl(attrs.get("src")!, "src") : null;
+      if (!src) continue; // an image with an unsafe/missing src is dropped whole
+      parts.push(`src="${escapeHtmlAttr(src)}"`);
+      const alt = decodeHtmlEntities(attrs.get("alt") ?? "").trim().slice(0, 200);
+      parts.push(`alt="${escapeHtmlAttr(alt)}"`);
+      for (const dim of ["width", "height"]) {
+        const v = Number(attrs.get(dim));
+        if (Number.isInteger(v) && v > 0 && v <= 2000) parts.push(`${dim}="${v}"`);
+      }
+    }
+    if (tag === "font") {
+      const color = attrs.has("color") ? safePopupColor(attrs.get("color")!) : null;
+      if (color) parts.push(`color="${escapeHtmlAttr(color)}"`);
+      if (/^[1-7]$/.test(attrs.get("size") ?? "")) parts.push(`size="${attrs.get("size")}"`);
+      const face = decodeHtmlEntities(attrs.get("face") ?? "").trim();
+      if (/^[a-zA-Z0-9 ,\-]{1,80}$/.test(face)) parts.push(`face="${escapeHtmlAttr(face)}"`);
+    }
+    out += `<${tag}${parts.length ? " " + parts.join(" ") : ""}>`;
+    if (POPUP_VOID_TAGS.has(tag)) continue;
+    if (selfClosing) { out += `</${tag}>`; continue; }
+    stack.push(tag);
+  }
+  while (stack.length) out += `</${stack.pop()}>`;
+  return out.trim();
+}
+
+export const POPUP_KINDS = ["standard", "service", "promo"] as const;
+export type PopupKind = typeof POPUP_KINDS[number];
+export type NormalizedPopup = {
+  title: string; body: string; target: string; enabled: boolean;
+  startsAt: string | null; endsAt: string | null;
+  icon: string; kind: PopupKind; serviceIds: string; discountPct: number;
+  promoCode: string; onlyCustomers: boolean;
+};
+/** Validate + normalise a pop-up add/update payload (camelCase or snake_case
+ *  keys). Body HTML is sanitised here so every write path stores safe HTML. */
+export function normalizePopupInput(input: Record<string, unknown>,
+  opts: { enabledDefault?: boolean } = {}): NormalizedPopup {
+  const pick = (...keys: string[]) => {
+    for (const k of keys) if (input[k] !== undefined) return input[k];
+    return undefined;
+  };
+  const asBool = (v: unknown) => v === true || v === 1 || v === "1" || v === "true";
+  const title = s(input.title).trim().slice(0, 200);
+  if (!title) throw new HttpError(400, "Pop-up title required.");
+  const kindRaw = s(pick("kind")).trim().toLowerCase();
+  const kind = (kindRaw || "standard") as PopupKind;
+  if (!POPUP_KINDS.includes(kind))
+    throw new HttpError(400, "Pop-up kind must be standard, service or promo.");
+  const discountRaw = pick("discountPct", "discount_pct", "discount");
+  const discountPct = discountRaw === undefined || discountRaw === "" ? 0 : Number(discountRaw);
+  if (!Number.isFinite(discountPct) || discountPct < 0 || discountPct > 90)
+    throw new HttpError(400, "Pop-up discount must be between 0 and 90%.");
+  const serviceRaw = pick("serviceIds", "service_ids", "serviceId", "service_id");
+  const serviceList = Array.isArray(serviceRaw) ? serviceRaw
+    : s(serviceRaw).split(/[,\n]/);
+  const serviceIds = [...new Set(serviceList.map((x) => s(x).trim().slice(0, 100)).filter(Boolean))]
+    .slice(0, 50).join(",");
+  const promoCode = s(pick("promoCode", "promo_code")).trim().toUpperCase().slice(0, 64);
+  if (kind === "promo" && !promoCode)
+    throw new HttpError(400, "Promo pop-ups need a promo code.");
+  if (kind === "service" && !serviceIds && discountPct <= 0)
+    throw new HttpError(400, "Service pop-ups need at least one service ID or a discount above 0%.");
+  const dateOrNull = (v: unknown, label: string): string | null => {
+    if (v === undefined || v === null || s(v).trim() === "") return null;
+    const d = new Date(s(v));
+    if (Number.isNaN(d.getTime())) throw new HttpError(400, `Pop-up ${label} date is invalid.`);
+    return d.toISOString();
+  };
+  const enabledRaw = pick("enabled");
+  return {
+    title,
+    body: sanitizePopupHtml(s(input.body).slice(0, 20000)),
+    target: ["all", "guest", "customer"].includes(s(input.target)) ? s(input.target) : "all",
+    enabled: enabledRaw === undefined ? (opts.enabledDefault ?? true) : asBool(enabledRaw),
+    startsAt: dateOrNull(pick("startsAt", "starts_at"), "start"),
+    endsAt: dateOrNull(pick("endsAt", "ends_at"), "end"),
+    icon: s(pick("icon")).trim().replace(/[<>"']/g, "").slice(0, 500),
+    kind, serviceIds,
+    discountPct: Math.round(discountPct * 10000) / 10000,
+    promoCode,
+    onlyCustomers: asBool(pick("onlyCustomers", "only_customers")),
+  };
+}
+
 // ---- Pop-ups manager (targeted, scheduled, stats) ----
 export async function activePopup(tenant: Row, target: "guest" | "customer"): Promise<Row | null> {
-  const rows = await query(`SELECT id,title,body,target FROM popups
+  // only_customers pop-ups are for signed-in customers only: the guest query
+  // excludes them outright, the customer query may return them.
+  const rows = await query(`SELECT id,title,body,target,icon,kind,service_ids,discount_pct,promo_code,only_customers FROM popups
     WHERE tenant_id=$1 AND enabled=true AND (target='all' OR target=$2)
+      ${target === "guest" ? "AND only_customers=false" : ""}
       AND (starts_at IS NULL OR starts_at <= now()) AND (ends_at IS NULL OR ends_at >= now())
     ORDER BY created_at DESC LIMIT 1`, [tenant.id, target]).catch(() => []);
-  if (rows.length) return rows[0];
+  if (rows.length) {
+    const r = rows[0];
+    // Sanitise on read too: rows written before v12 stored raw body text.
+    return { ...r, body: sanitizePopupHtml(r.body),
+      icon: r.icon || "", kind: r.kind || "standard",
+      service_ids: r.service_ids || "", serviceIds: r.service_ids || "",
+      discount_pct: Number(r.discount_pct ?? 0), discountPct: Number(r.discount_pct ?? 0),
+      promo_code: r.promo_code || "", promoCode: r.promo_code || "",
+      only_customers: Boolean(r.only_customers), onlyCustomers: Boolean(r.only_customers) };
+  }
   // Legacy single pop-up from earlier v2 keeps working until manager rows exist.
-  if (isPopupActive(tenant)) return { id: null, title: tenant.popup_title, body: tenant.popup_body, target: "all" };
+  if (isPopupActive(tenant)) return { id: null, title: tenant.popup_title,
+    body: sanitizePopupHtml(tenant.popup_body), target: "all",
+    icon: "", kind: "standard", service_ids: "", serviceIds: "",
+    discount_pct: 0, discountPct: 0, promo_code: "", promoCode: "",
+    only_customers: false, onlyCustomers: false };
   return null;
 }
 

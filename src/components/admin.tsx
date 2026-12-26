@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, Images, Upload, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2, Lock, Crown } from "lucide-react";
+import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, Images, Upload, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2, Lock, Crown, Gift, Flame, Percent } from "lucide-react";
 import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, askConfirm, notify, SubHead, SettingRow, SwitchRow, DisplayCurrencyProvider, useDisplayCurrency, FundsSheet, MoneyInput, SearchField, type R } from "./ui";
 import { formatDisplayMoney } from "@/lib/money";
 /** Provider balances are in the provider's own currency — never convert them. */
@@ -54,6 +54,7 @@ export function Admin({ slug }: { slug: string }) {
     { key: "payments", label: "Payment methods", icon: <Wallet key="Wallet" size={20} aria-hidden /> },
     { key: "coupons", label: "Promo codes", icon: <TicketPercent key="TicketPercent" size={20} aria-hidden /> },
     { key: "wallet", label: "Profile / Wallet", icon: <Wallet key="Wallet" size={20} aria-hidden /> },
+    { key: "plans", label: "Plans", icon: <Crown key="Crown" size={20} aria-hidden />, group: "Money" },
     { key: "tickets", label: "Support", icon: <LifeBuoy key="LifeBuoy" size={20} aria-hidden />, group: "Support", badge: openTickets, bottom: true },
     { key: "announce", label: "Send announcement", icon: <Megaphone key="Megaphone" size={20} aria-hidden /> },
     { key: "popups", label: "Ads / Pop-ups", icon: <Megaphone key="Megaphone" size={20} aria-hidden /> },
@@ -94,7 +95,7 @@ export function Admin({ slug }: { slug: string }) {
         {tab === "tickets" && <Tickets data={data} run={run} err={err} slug={slug} reload={reload} />}
         {tab === "drip" && <DripAdmin data={data} run={run} err={err} />}
         {tab === "announce" && <Announcements data={data} run={run} err={err} ok={ok} />}
-        {tab === "appearance" && <Appearance data={data} run={run} err={err} slug={slug} />}
+        {tab === "appearance" && <Appearance data={data} run={run} err={err} slug={slug} go={setTab} />}
         {tab === "library" && <Library data={data} run={run} err={err} slug={slug} />}
         {tab === "integrations" && <Integrations data={data} run={run} err={err} />}
         {tab === "domain" && <Domain data={data} run={run} err={err} ok={ok} />}
@@ -109,7 +110,8 @@ export function Admin({ slug }: { slug: string }) {
         {(tab === "extra-pages" || tab === "pages") && <PagesAdmin data={data} run={run} err={err} slug={slug} mode="pages" go={setTab} />}
         {tab === "seo-blog" && <PagesAdmin data={data} run={run} err={err} slug={slug} mode="blog" go={setTab} />}
         {tab === "services-settings" && <ServicesSettings data={data} run={run} err={err} />}
-        {tab === "wallet" && <WalletPlans data={data} run={run} err={err} slug={slug} />}
+        {tab === "wallet" && <WalletPlans data={data} run={run} err={err} slug={slug} go={setTab} />}
+        {tab === "plans" && <PlansPage data={data} run={run} err={err} go={setTab} />}
         {tab === "api" && <ApiDocs data={data} slug={slug} run={run} err={err} ok={ok} />}
         {tab === "settings" && <Settings data={data} run={run} err={err} ok={ok} go={setTab} />}
         <FundsSheet open={fundsSheet} onClose={() => setFundsSheet(false)}
@@ -162,14 +164,14 @@ function PremiumLock({ data, run, err, title, children }: {
   return (<div style={{ display: "grid", gap: 12 }}>
     <div className="toast" style={{ margin: 0, display: "grid", gap: 8 }}>
       <strong className="row" style={{ gap: 8 }}><Lock size={16} aria-hidden /> {title} is a Premium feature</strong>
-      <span className="small muted">Free panels keep the default branding. Upgrade to edit this — $0.99 / 30 days from your platform wallet.</span>
+      <span className="small muted">Upgrade to use this — $0.99 / 30 days from your platform wallet.</span>
       <PremiumUpgradeBtn data={data} run={run} err={err} />
     </div>
     <fieldset disabled aria-disabled style={{ border: 0, margin: 0, padding: 0, opacity: 0.55 }}>{children}</fieldset>
   </div>);
 }
-const FREE_FEATURES = ["Up to 1,000 services", "Fast support", "“Built on SmmBuild” watermark"];
-const PREMIUM_FEATURES = ["Unlimited services", "No branding / watermark", "Edit branding (logo, logo text, favicon, OG image)",
+const FREE_FEATURES = ["Up to 1,000 services", "Your own logo, logo text, favicon & OG share image", "Fast support", "“Built on SmmBuild” watermark"];
+const PREMIUM_FEATURES = ["Unlimited services", "No watermark — “Built on SmmBuild” removed",
   "IP / country blacklist", "Priority support"];
 function PlanComparison({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const premium = isPremiumTenant(data.tenant);
@@ -196,12 +198,42 @@ function PlanComparison({ data, run, err }: { data: R; run: Run; err: (e: unknow
 }
 
 
+/** Watermark is the only branding item behind Premium — logo/favicon/OG are free.
+    No buy button here; buying lives on the separate Plans page. */
+function WatermarkRow({ data, go }: { data: R; go: (t: string) => void }) {
+  const premium = isPremiumTenant(data.tenant);
+  return (<div className="spread" style={{ gap: 12, flexWrap: "wrap", padding: "12px 14px", borderRadius: 14,
+      border: "1px solid #f59e0b", background: "linear-gradient(135deg, rgba(245,158,11,.14), rgba(234,179,8,.06))" }}>
+    <div style={{ display: "grid", gap: 4 }}>
+      <strong className="row" style={{ gap: 8 }}>Watermark
+        <span className="chip" style={{ background: "linear-gradient(135deg,#f59e0b,#eab308)", color: "#422006",
+          border: "none", fontWeight: 800 }}><Crown size={13} aria-hidden /> Premium</span></strong>
+      <span className="small muted">{premium
+        ? "Premium is active — the “Built on SmmBuild” watermark is removed from your panel."
+        : "Free panels show a “Built on SmmBuild” watermark. Removing the watermark is a Premium feature — your own logo, favicon and share image stay free. See the separate Plans page for Premium."}</span>
+    </div>
+    <button type="button" className="btn btn-sm" onClick={() => go("plans")}>See Plans page</button>
+  </div>);
+}
+function PlansPage({ data, run, err, go }: { data: R; run: Run; err: (e: unknown) => void; go: (t: string) => void }) {
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Plans" desc="Free vs Premium. Your logo, favicon and share image are free on every plan — Premium removes the “Built on SmmBuild” watermark and unlocks the IP / country blacklist." />
+    <div className="card"><PlanComparison data={data} run={run} err={err} /></div>
+    <div className="card spread" style={{ flexWrap: "wrap", gap: 12 }}>
+      <div><div className="small muted">Platform wallet balance</div>
+        <div className="stat-num">{money(data.tenant.platform_balance)}</div>
+        <div className="small muted">Premium is charged from this wallet.</div></div>
+      <button type="button" className="btn btn-primary" onClick={() => go("wallet")}>Top up wallet</button>
+    </div>
+  </div>);
+}
+
 /** Control Panel destinations -> sub-page title (back arrow returns to the list). */
 const CONTROL_TITLES: Record<string, string> = {
   providers: "Providers", payments: "Payment methods",
   appearance: "Design", library: "Library", managers: "Managers", language: "Languages",
   "support-faq": "Support and FAQ", integrations: "Integrations",
-  notifications: "Notifications", announce: "Notify users", coupons: "Promo codes",
+  notifications: "Notifications", announce: "Notify users", coupons: "Promo codes", plans: "Plans",
   "extra-pages": "Extra pages", "seo-blog": "Meta / SEO / Blog", api: "API",
 };
 const TILE = ["#2563eb", "#0891b2", "#db2777", "#ea580c", "#16a34a", "#7c3aed", "#ca8a04", "#dc2626", "#0d9488", "#4f46e5", "#c026d3", "#65a30d", "#0284c7", "#9333ea"];
@@ -221,6 +253,7 @@ function ControlPanel({ data, go, onPlus }: { data: R; go: (t: string) => void; 
     ["coupons", "Promo codes", `${(data.coupons ?? []).length} codes`, <TicketPercent key="TicketPercent" size={20} aria-hidden />],
     ["extra-pages", "Extra pages", "Terms, privacy and custom pages", <FileText key="FileText" size={20} aria-hidden />],
     ["seo-blog", "Meta / SEO / Blog", "Search listing and blog posts", <Newspaper key="Newspaper" size={20} aria-hidden />],
+    ["plans", "Plans", isPremiumTenant(data.tenant) ? "Premium active — compare plans" : "Free plan — see Premium & watermark removal", <Crown key="Crown" size={20} aria-hidden />],
     ["api", "API", "Reseller API and admin key", <Code2 key="Code2" size={20} aria-hidden />],
   ];
   return (<div>
@@ -339,7 +372,7 @@ const SEARCH_INDEX: [string, string, string][] = [
   ["add user customer balance", "customers", "Users"], ["add service price", "services", "Services"],
   ["provider api key import", "providers", "Providers"], ["promocode coupon", "coupons", "Promocodes"],
   ["domain subdomain dns", "domain", "Domain"], ["manager permissions", "managers", "Managers"],
-  ["child panel sell", "child-panels", "Child Panels"], ["wallet premium plan top up announcement charges", "wallet", "Profile / Wallet & Premium"],
+  ["child panel sell", "child-panels", "Child Panels"], ["wallet top up announcement charges balance", "wallet", "Profile / Wallet"],
   ["announcement banner", "announce", "Announcements"], ["popup pop-up", "popups", "Pop-ups"],
   ["faq canned replies support", "support-faq", "Support & FAQ"], ["language currency", "language", "Language & Currency"],
   ["api key reseller", "api", "API Settings"], ["notifications matrix", "notifications", "Notifications"],
@@ -348,6 +381,7 @@ const SEARCH_INDEX: [string, string, string][] = [
   ["services settings packages drip feed average completion price per 1000", "services-settings", "Services settings"],
   ["registration fields signup custom fields", "settings", "Custom registration fields"],
   ["statistics revenue profit", "statistics", "Statistics"],
+  ["plans premium free watermark upgrade buy premium", "plans", "Plans"],
 ];
 function AdminSearch({ go }: { go: (t: string) => void }) {
   const [q, setQ] = useState("");
@@ -1349,6 +1383,7 @@ function Tickets({ data, run, err, slug, reload }: {
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState("all"); const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
+  const [openId, setOpenId] = useState<string | null>(null);
   const [lastSync, setLastSync] = useState("");
   const [newIds, setNewIds] = useState<Set<string>>(new Set());
   const seenRef = useRef<Set<string> | null>(null);
@@ -1407,12 +1442,20 @@ function Tickets({ data, run, err, slug, reload }: {
     tickets.slice(page * 10, page * 10 + 10).map((t: R) => {
       const thread = msgs.filter((m) => m.ticket_id === t.id);
       const hasNew = thread.some((m) => newIds.has(String(m.id)));
+      const open = openId === String(t.id);
+      const toggle = () => setOpenId(open ? null : String(t.id));
       return (
       <article key={t.id} className="card" style={hasNew ? { outline: "2px solid var(--accent)" } : undefined}>
-        <div className="spread"><div><strong>{t.subject}</strong>{hasNew && <span className="chip chip-accent" style={{ marginLeft: 8 }}>New message</span>}
-          <div className="small muted">{t.customer_email} · {dateStr(t.created_at)}</div></div>
+        <div className="spread" role="button" tabIndex={0} aria-expanded={open} onClick={toggle}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } }}
+          style={{ cursor: "pointer" }}>
+          <div><strong>{t.subject}</strong>{hasNew && <span className="chip chip-accent" style={{ marginLeft: 8 }}>New message</span>}
+          <div className="small muted">{t.customer_email} · {dateStr(t.created_at)} · {thread.length} message{thread.length === 1 ? "" : "s"}</div></div>
           <span className="row"><span className="chip">{t.category || "general"}</span>
-            <span className="chip">{t.priority || "normal"}</span><StatusChip status={solved(t) ? "solved" : t.status} /></span></div>
+            <span className="chip">{t.priority || "normal"}</span><StatusChip status={solved(t) ? "solved" : t.status} />
+            <button type="button" className="btn btn-sm" aria-expanded={open}
+              onClick={(e) => { e.stopPropagation(); toggle(); }}>{open ? "Close chat" : "Open chat"}</button></span></div>
+        {open && <>
         <div aria-live="polite" ref={(el) => { if (el && hasNew) el.scrollTop = el.scrollHeight; }}
           style={{ display: "grid", gap: 10, margin: "12px 0", padding: 14, borderRadius: 18,
             background: "var(--paper)", border: "1px solid var(--line)", maxHeight: 440, overflowY: "auto" }}>
@@ -1463,6 +1506,7 @@ function Tickets({ data, run, err, slug, reload }: {
           <span className="chip chip-ok">Recovered (Solved)</span>
           <button type="button" className="btn" onClick={() => act({ action: "a.ticket-reopen", ticketId: t.id }, "Ticket reopened.")}>Reopen</button>
         </div>}
+        </>}
       </article>);
     })}
     <Pager page={page} setPage={setPage} total={tickets.length} />
@@ -1490,11 +1534,8 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
   const set = (k: string, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
   const setC = (patch: Partial<SvcCfg>) => setCfg((c) => ({ ...c, ...patch }));
   const saveGeneral = async (message = "General settings saved.") => {
-    // Branding is Premium: free panels always send the saved values back unchanged.
-    const branding = isPremiumTenant(t) ? {} : {
-      logoText: t.logo_text || "", logoUrl: t.logo_url || "", faviconUrl: t.favicon_url || "", ogImageUrl: t.og_image_url || "",
-    };
-    await run({ action: "a.settings", theme: t.theme, accent: t.accent, whatsapp: t.whatsapp, telegram: t.telegram, ...form, ...branding }, message);
+    // Logo, logo text, favicon and OG image are free on every plan — always send form values.
+    await run({ action: "a.settings", theme: t.theme, accent: t.accent, whatsapp: t.whatsapp, telegram: t.telegram, ...form }, message);
   };
   const saveSvc = async (message: string) => {
     await run({ action: "a.service-settings", settings: svcPayload(raw, cfg) }, message);
@@ -1573,13 +1614,12 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
         <Field label="Panel address"><input className="input" value={t.address} disabled /></Field>
         <Field label="Support email"><input className="input" type="email" name="supportEmail" value={form.supportEmail} onChange={(e) => set("supportEmail", e.target.value)} placeholder="support@yourpanel.com" /></Field>
       </div>
-      <PremiumLock data={data} run={run} err={err} title="Branding (logo, logo text, favicon)">
-        <div className="grid grid-2">
+      <div className="grid grid-2">
           <Field label="Logo text (shown next to logo)"><input className="input" name="logoText" value={form.logoText} onChange={(e) => set("logoText", e.target.value)} placeholder={t.name} /></Field>
           <Field label="Website logo"><ImageUpload slug={t.slug} value={form.logoUrl} onChange={(url) => set("logoUrl", url)} kind="logo" label="Upload logo" /></Field>
           <Field label="Favicon (browser tab icon)"><ImageUpload slug={t.slug} value={form.faviconUrl} onChange={(url) => set("faviconUrl", url)} kind="favicon" label="Upload favicon" /></Field>
         </div>
-      </PremiumLock>
+      <WatermarkRow data={data} go={go} />
     </section>{saveBtn("Save", () => saveGeneral())}</>}
     {section === "selling" && <><section className="card" style={{ display: "grid", gap: 6 }}>
       <div className="grid grid-2">
@@ -1720,9 +1760,7 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
       <Field label="Meta description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => set("seoDescription", e.target.value)} placeholder="Buy Instagram followers, TikTok views and YouTube subscribers at honest prices…" /></Field>
       <div className="grid grid-2">
         <Field label="Meta keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => set("seoKeywords", e.target.value)} placeholder="smm panel, instagram followers, tiktok views" /></Field>
-        <PremiumLock data={data} run={run} err={err} title="Share image (OG image)">
-          <Field label="Share image (OG image)"><ImageUpload slug={t.slug} value={form.ogImageUrl} onChange={(url) => set("ogImageUrl", url)} kind="share image" label="Upload share image" /></Field>
-        </PremiumLock>
+        <Field label="Share image (OG image)"><ImageUpload slug={t.slug} value={form.ogImageUrl} onChange={(url) => set("ogImageUrl", url)} kind="share image" label="Upload share image" /></Field>
       </div>
     </section>{saveBtn("Save meta data", () => saveGeneral("Meta data saved."))}</>}
     {section === "security" && <IpBlacklist data={data} run={run} err={err} />}
@@ -2064,7 +2102,7 @@ function Announcements({ data, run, err, ok }: { data: R; run: Run; err: (e: unk
   </div>);
 }
 
-function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unknown) => void; slug: string }) {
+function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: unknown) => void; slug: string; go: (t: string) => void }) {
   const t = data.tenant;
   let faq0: { q: string; a: string }[] = [];
   try { faq0 = JSON.parse(t.faq_json || "[]"); } catch { faq0 = []; }
@@ -2081,13 +2119,10 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true);
     try {
-      const branding = isPremiumTenant(t) ? {} : {
-        logoText: t.logo_text || "", logoUrl: t.logo_url || "", faviconUrl: t.favicon_url || "",
-        ogImageUrl: t.og_image_url || "", darkLogoUrl: readSvcSettings(t).cfg.darkLogoUrl,
-      };
-      await run({ action: "a.appearance", ...form, ...branding, faq }, "Appearance saved.");
+      // Logo, dark logo, favicon and OG image are free — always send form values.
+      await run({ action: "a.appearance", ...form, faq }, "Appearance saved.");
       const { raw, cfg } = readSvcSettings(t);
-      if (isPremiumTenant(t) && cfg.darkLogoUrl !== form.darkLogoUrl)
+      if (cfg.darkLogoUrl !== form.darkLogoUrl)
         await run({ action: "a.service-settings", settings: svcPayload(raw, { ...cfg, darkLogoUrl: form.darkLogoUrl }) });
       setTimeout(() => location.reload(), 700);
     } catch (ex) { err(ex); setBusy(false); }
@@ -2167,9 +2202,8 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
         </p>
       </div>
     </Collapsible>
-    <Collapsible title="Logo & favicon" summary={isPremiumTenant(t) ? (form.logoText || t.name) : "Premium feature"}>
+    <Collapsible title="Logo & favicon" summary={form.logoText || t.name}>
       <div style={{ display: "grid", gap: 16 }}>
-      <PremiumLock data={data} run={run} err={err} title="Branding (logo, logo text, favicon)">
       <div style={{ display: "grid", gap: 16 }}>
         <div className="soc-media-box">
           <strong>Logo</strong>
@@ -2196,8 +2230,8 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
           <ImageUpload slug={slug} kind="favicon" value={form.faviconUrl} onChange={(url) => setForm({ ...form, faviconUrl: url })} label="Upload" />
         </div>
         <Field label="Logo text"><input className="input" name="logoText" value={form.logoText} onChange={(e) => setForm({ ...form, logoText: e.target.value })} placeholder={t.name} /></Field>
+        <WatermarkRow data={data} go={go} />
       </div>
-      </PremiumLock>
         <Field label="Hero title"><input className="input" name="heroTitle" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder={`Grow your accounts with ${t.name}…`} /></Field>
         <Field label="Hero subtitle"><textarea className="input" name="heroSubtitle" value={form.heroSubtitle} onChange={(e) => setForm({ ...form, heroSubtitle: e.target.value })} placeholder="Followers, likes and views at honest prices…" /></Field>
       </div>
@@ -2226,9 +2260,7 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
       <Field label="SEO description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => setForm({ ...form, seoDescription: e.target.value })} placeholder="Buy Instagram followers, TikTok views, YouTube subscribers at honest prices. Fast delivery, secure payments accepted." /></Field>
       <div className="grid grid-2">
         <Field label="SEO keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => setForm({ ...form, seoKeywords: e.target.value })} placeholder="smm panel, instagram followers, tiktok views" /></Field>
-        <PremiumLock data={data} run={run} err={err} title="Share image (OG image)">
-          <Field label="Share image (OG image)"><ImageUpload slug={slug} value={form.ogImageUrl} onChange={(url) => setForm({ ...form, ogImageUrl: url })} kind="share image" label="Upload share image" /></Field>
-        </PremiumLock>
+        <Field label="Share image (OG image)"><ImageUpload slug={slug} value={form.ogImageUrl} onChange={(url) => setForm({ ...form, ogImageUrl: url })} kind="share image" label="Upload share image" /></Field>
       </div>
       </div>
     </Collapsible>
@@ -2756,49 +2788,237 @@ function NotificationSettings({ data, run, err }: { data: R; run: Run; err: (e: 
   </div>);
 }
 
+const POPUP_ICONS: [string, string][] = [["none", "No icon"], ["gift", "Gift"], ["flame", "Flame"],
+  ["star", "Star"], ["percent", "Percent"], ["megaphone", "Megaphone"], ["heart", "Heart"], ["zap", "Zap"]];
+function popupIcon(icon: unknown, size = 18) {
+  switch (String(icon || "none")) {
+    case "gift": return <Gift size={size} aria-hidden />;
+    case "flame": return <Flame size={size} aria-hidden />;
+    case "star": return <Star size={size} aria-hidden />;
+    case "percent": return <Percent size={size} aria-hidden />;
+    case "megaphone": return <Megaphone size={size} aria-hidden />;
+    case "heart": return <Heart size={size} aria-hidden />;
+    case "zap": return <Zap size={size} aria-hidden />;
+    default: return null;
+  }
+}
+const popupKindLabel = (k: unknown) =>
+  k === "service" ? "Service offer" : k === "promo" ? "Promo code" : "Standard";
+const stripHtml = (v: unknown) => String(v ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+
 function Popups({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
-  const empty = { popupId: "", title: "", body: "", target: "all", enabled: true, startsAt: "", endsAt: "" };
+  const empty: R = { popupId: "", title: "", body: "", icon: "none", kind: "standard",
+    serviceIds: "", discountPct: "", promoCode: "", onlyCustomers: false,
+    target: "all", enabled: true, startsAt: "", endsAt: "" };
   const [form, setForm] = useState<R>(empty);
-  const act = async (b: R, m: string) => { try { await run(b, m); return true; } catch (e) { err(e); return false; } };
   const [page, setPage] = useState(0);
+  const [editorKey, setEditorKey] = useState(0);
+  const [linkOpen, setLinkOpen] = useState(false); const [linkUrl, setLinkUrl] = useState("");
+  const [imageOpen, setImageOpen] = useState(false); const [imageUrl, setImageUrl] = useState("");
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const rangeRef = useRef<Range | null>(null);
+  const act = async (b: R, m: string) => { try { await run(b, m); return true; } catch (e) { err(e); return false; } };
+  const set = (patch: R) => setForm((f: R) => ({ ...f, ...patch }));
+  const reset = () => { setForm(empty); setEditorKey((k) => k + 1); setLinkOpen(false); setImageOpen(false); };
+  const syncBody = () => set({ body: editorRef.current?.innerHTML || "" });
+  const saveSel = () => {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && editorRef.current?.contains(sel.anchorNode))
+      rangeRef.current = sel.getRangeAt(0).cloneRange();
+  };
+  const exec = (cmd: string, value?: string) => {
+    editorRef.current?.focus();
+    if (rangeRef.current) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges(); sel?.addRange(rangeRef.current);
+    }
+    if (cmd === "foreColor" || cmd === "fontSize") document.execCommand("styleWithCSS", false, "true");
+    document.execCommand(cmd, false, value);
+    saveSel(); syncBody();
+  };
+  const toolBtn = (label: React.ReactNode, title: string, cmd: string, value?: string, style?: React.CSSProperties) => (
+    <button type="button" className="btn btn-sm" title={title} aria-label={title} style={{ padding: "4px 10px", ...style }}
+      onMouseDown={(e) => e.preventDefault()} onClick={() => exec(cmd, value)}>{label}</button>
+  );
+  const plain = stripHtml(form.body);
+  const previewServiceIds = String(form.serviceIds || "").split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  const typeCard = (kind: string, label: string, preview: React.ReactNode) => (
+    <label key={kind} className="card card-flat" style={{ padding: 12, display: "grid", gap: 8, cursor: "pointer",
+      outline: form.kind === kind ? "3px solid var(--accent)" : "none" }}>
+      <span className="row" style={{ gap: 8 }}>
+        <input type="radio" name="popupKind" checked={form.kind === kind} onChange={() => set({ kind })} />
+        <strong>{label}</strong></span>
+      {preview}
+    </label>
+  );
   return (<div style={{ display: "grid", gap: 16 }}>
-    <PageHead title="Pop-ups" desc="Scheduled pop-up messages for guests and customers."
-      action={<AddGate label="+ Create pop-up" title={form.popupId ? "Edit pop-up" : "Create pop-up"} forceOpen={Boolean(form.popupId)}>
+    <PageHead title="Pop-ups" desc="Pop-ups are offers and messages shown inside your panel. Announcements are separate — use Send announcement to message customers."
+      action={<AddGate label="+ Create pop-up" title={form.popupId ? "Edit modal window" : "Creating modal window"} forceOpen={Boolean(form.popupId)}>
     <form onSubmit={async (e) => {
       e.preventDefault();
-      const payload = { title: form.title, body: form.body, target: form.target, enabled: form.enabled,
+      const payload = { title: form.title, body: form.body, icon: form.icon, kind: form.kind,
+        serviceIds: String(form.serviceIds || "").trim(),
+        discountPct: Number(form.discountPct) || 0, promoCode: String(form.promoCode || "").trim(),
+        onlyCustomers: Boolean(form.onlyCustomers), target: form.target, enabled: Boolean(form.enabled),
         startsAt: form.startsAt ? new Date(form.startsAt).toISOString() : "",
         endsAt: form.endsAt ? new Date(form.endsAt).toISOString() : "" };
       const done = form.popupId
         ? await act({ action: "a.popup-update", popupId: form.popupId, ...payload }, "Pop-up updated.")
         : await act({ action: "a.popup-add", ...payload }, "Pop-up created.");
-      if (done) setForm(empty);
+      if (done) reset();
     }}>
-      <p className="muted small">Target guests, logged-in customers, or everyone. Schedule sales; views and dismissals are counted.</p>
-      <Field label="Title"><input className="input" name="title" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
-      <Field label="Message"><textarea className="input" name="body" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} /></Field>
+      <p className="muted small">Pop-ups are for offers and messages shown in the panel. Announcements are separate — “Send announcement” messages customers directly.</p>
       <div className="grid grid-2">
-        <Field label="Target"><select className="input" name="target" value={form.target} onChange={(e) => setForm({ ...form, target: e.target.value })}>
+        <Field label="Title"><input className="input" name="title" required value={form.title}
+          onChange={(e) => set({ title: e.target.value })} placeholder="Big sale today…" /></Field>
+        <Field label="Icon"><select className="input" name="icon" value={form.icon}
+          onChange={(e) => set({ icon: e.target.value })}>
+          {POPUP_ICONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></Field>
+      </div>
+      <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
+        <strong className="small">Content</strong>
+        <div className="row" style={{ gap: 4, flexWrap: "wrap" }} role="toolbar" aria-label="Content formatting">
+          {toolBtn(<strong>B</strong>, "Bold", "bold")}
+          {toolBtn(<em>i</em>, "Italic", "italic")}
+          {toolBtn(<u>U</u>, "Underline", "underline")}
+          {toolBtn(<s>S</s>, "Strikethrough", "strikeThrough")}
+          {toolBtn("</>", "Code", "formatBlock", "<pre>")}
+          <button type="button" className="btn btn-sm" style={{ padding: "4px 10px" }} title="Insert link"
+            onMouseDown={(e) => { e.preventDefault(); saveSel(); }}
+            onClick={() => { setLinkOpen(!linkOpen); setImageOpen(false); }}>Link</button>
+          <button type="button" className="btn btn-sm" style={{ padding: "4px 10px" }} title="Insert image by URL"
+            onMouseDown={(e) => { e.preventDefault(); saveSel(); }}
+            onClick={() => { setImageOpen(!imageOpen); setLinkOpen(false); }}>Image</button>
+          {toolBtn("Left", "Align left", "justifyLeft")}
+          {toolBtn("Center", "Align center", "justifyCenter")}
+          {toolBtn("Right", "Align right", "justifyRight")}
+          {toolBtn("• List", "Bulleted list", "insertUnorderedList")}
+          {toolBtn("1. List", "Numbered list", "insertOrderedList")}
+          <select className="input" aria-label="Font size" defaultValue=""
+            style={{ width: 110, minHeight: 34, padding: "4px 8px" }}
+            onChange={(e) => { if (e.target.value) exec("fontSize", e.target.value); e.target.value = ""; }}>
+            <option value="">Font size</option><option value="2">Small</option><option value="3">Normal</option>
+            <option value="4">Large</option><option value="5">Bigger</option><option value="6">Huge</option>
+          </select>
+          <input type="color" aria-label="Text colour" defaultValue="#2563eb"
+            style={{ width: 42, height: 34, border: "1px solid var(--line)", borderRadius: 10, background: "var(--surface)", cursor: "pointer" }}
+            onChange={(e) => exec("foreColor", e.target.value)} />
+          {toolBtn("↩", "Undo", "undo")}
+          {toolBtn("↪", "Redo", "redo")}
+        </div>
+        <div className="row" style={{ gap: 4, flexWrap: "wrap" }} aria-label="Insert emoji">
+          {["🎁", "🔥", "⭐", "💸", "🚀", "❤️", "⚡", "🎉", "💰", "👍"].map((em) => (
+            <button key={em} type="button" className="btn btn-sm" style={{ padding: "4px 8px" }}
+              aria-label={`Insert ${em}`} onMouseDown={(e) => e.preventDefault()}
+              onClick={() => exec("insertText", em)}>{em}</button>
+          ))}
+        </div>
+        {linkOpen && <div className="row" style={{ gap: 6 }}>
+          <input className="input" style={{ flex: 1, minWidth: 180 }} aria-label="Link URL" placeholder="https://…"
+            value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} />
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => {
+            if (linkUrl.trim()) exec("createLink", linkUrl.trim());
+            setLinkUrl(""); setLinkOpen(false);
+          }}>Insert link</button>
+        </div>}
+        {imageOpen && <div className="row" style={{ gap: 6 }}>
+          <input className="input" style={{ flex: 1, minWidth: 180 }} aria-label="Image URL" placeholder="Image URL https://…"
+            value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} />
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => {
+            if (imageUrl.trim()) exec("insertImage", imageUrl.trim());
+            setImageUrl(""); setImageOpen(false);
+          }}>Insert image</button>
+        </div>}
+        <div ref={(el) => {
+            editorRef.current = el;
+            if (el && el.dataset.loadedFor !== String(editorKey)) {
+              el.innerHTML = form.body || ""; el.dataset.loadedFor = String(editorKey);
+            }
+          }}
+          contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" aria-label="Pop-up content"
+          onInput={syncBody} onMouseUp={saveSel} onKeyUp={saveSel} onBlur={() => { saveSel(); syncBody(); }}
+          style={{ minHeight: 140, padding: 14, borderRadius: 14, border: "1px solid var(--line)",
+            background: "var(--surface)", overflowWrap: "anywhere" }} />
+        <span className="small muted">Select text, then use the toolbar. Formatting is saved as HTML.</span>
+      </div>
+      <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
+        <strong className="small">Type</strong>
+        <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
+          {typeCard("standard", "Standard", (
+            <span style={{ display: "grid", gap: 4, textAlign: "center", padding: "10px 6px",
+              border: "1px solid var(--line)", borderRadius: 12 }}>
+              {popupIcon(form.icon, 22) && <span style={{ display: "grid", placeItems: "center" }}>{popupIcon(form.icon, 22)}</span>}
+              <strong className="small">{form.title || "Your title"}</strong>
+              <span className="small muted">{plain.slice(0, 80) || "Your message shows here."}</span>
+            </span>))}
+          {typeCard("service", "Service offer", (
+            <span style={{ display: "grid", gap: 4, padding: "10px 6px",
+              border: "1px solid var(--line)", borderRadius: 12 }}>
+              {(previewServiceIds.length ? previewServiceIds.slice(0, 3) : ["101", "102"]).map((id) => (
+                <span key={id} className="spread small"><span>Service ID {id}</span>
+                  <strong>{Number(form.discountPct) ? `-${Number(form.discountPct)}%` : "discount"}</strong></span>
+              ))}
+            </span>))}
+          {typeCard("promo", "Promo code", (
+            <span style={{ display: "grid", placeItems: "center", padding: "14px 6px",
+              border: "2px dashed var(--accent)", borderRadius: 12 }}>
+              <strong style={{ fontSize: "1.3rem", letterSpacing: 2 }}>{String(form.promoCode || "CODE").toUpperCase()}</strong>
+              <span className="small muted">customers copy this code</span>
+            </span>))}
+        </div>
+      </div>
+      {form.kind === "promo" && <Field label="Promo code" hint="Shown big in the pop-up so customers can copy it.">
+        <input className="input" name="promoCode" value={form.promoCode} spellCheck={false}
+          onChange={(e) => set({ promoCode: e.target.value })} placeholder="SALE20" /></Field>}
+      {form.kind === "service" && <div className="grid grid-2">
+        <Field label="Service IDs" hint="Comma separated, for example: 101, 102, 205">
+          <input className="input" name="serviceIds" value={form.serviceIds} spellCheck={false}
+            onChange={(e) => set({ serviceIds: e.target.value })} placeholder="101, 102" /></Field>
+        <Field label="Discount %">
+          <input className="input" name="discountPct" inputMode="decimal" value={form.discountPct}
+            onChange={(e) => set({ discountPct: e.target.value })} placeholder="20" /></Field>
+      </div>}
+      <div style={{ display: "grid", gap: 4, marginBottom: 8 }}>
+        <strong className="small">Options</strong>
+        <SwitchRow label="Only for customers" hint="Show only to logged-in customers, not guests."
+          checked={Boolean(form.onlyCustomers)} onChange={(v) => set({ onlyCustomers: v })} />
+        <SwitchRow label="Enabled" hint="Turn off to hide this pop-up without deleting it."
+          checked={Boolean(form.enabled)} onChange={(v) => set({ enabled: v })} />
+      </div>
+      <div className="grid grid-2">
+        <Field label="Target"><select className="input" name="target" value={form.target} onChange={(e) => set({ target: e.target.value })}>
           <option value="all">Everyone</option><option value="guest">Guests (landing)</option><option value="customer">Customers</option></select></Field>
-        <Field label="Enabled"><select className="input" name="enabled" value={form.enabled ? "yes" : "no"} onChange={(e) => setForm({ ...form, enabled: e.target.value === "yes" })}>
-          <option value="yes">Enabled</option><option value="no">Disabled</option></select></Field>
-        <Field label="Starts"><input className="input" type="datetime-local" name="startsAt" value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} /></Field>
-        <Field label="Ends"><input className="input" type="datetime-local" name="endsAt" value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} /></Field>
+        <Field label="Starts"><input className="input" type="datetime-local" name="startsAt" value={form.startsAt} onChange={(e) => set({ startsAt: e.target.value })} /></Field>
+        <Field label="Offer ending"><input className="input" type="datetime-local" name="endsAt" value={form.endsAt} onChange={(e) => set({ endsAt: e.target.value })} /></Field>
       </div>
       <div className="row"><button className="btn btn-primary">{form.popupId ? "Save pop-up" : "Create pop-up"}</button>
-        {form.popupId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
+        {form.popupId && <button type="button" className="btn" onClick={reset}>Cancel edit</button>}</div>
     </form></AddGate>} />
     <div className="card">
-      {(data.popups ?? []).length === 0 ? <Empty title="No pop-ups yet." body="Tap + Create pop-up for a sale or announcement." /> :
+      {(data.popups ?? []).length === 0 ? <Empty title="No pop-ups yet." body="Tap + Create pop-up for a sale or offer. Announcements are separate — use Send announcement to message customers." /> :
         (data.popups as R[]).slice(page * 10, page * 10 + 10).map((p: R) => (
           <div key={p.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
-            <div><strong>{p.title}</strong> <StatusChip status={p.enabled ? "active" : "disabled"} />
+            <div><span className="row" style={{ gap: 8 }}>{popupIcon(p.icon)}<strong>{p.title}</strong>
+              <StatusChip status={p.enabled ? "active" : "disabled"} />
+              <span className="chip">{popupKindLabel(p.kind)}</span>
+              {p.icon && p.icon !== "none" && <span className="chip">{String(p.icon)}</span>}
+              {Number(p.discount_pct) > 0 && <span className="chip chip-accent">-{Number(p.discount_pct)}%</span>}
+              {p.promo_code && <span className="chip">{String(p.promo_code)}</span>}
+              {truthy(p.only_customers) && <span className="chip">customers only</span>}</span>
               <div className="small muted">{p.target} · views {p.views} · dismissals {p.dismissals} · clicks {p.clicks}</div>
-              <div className="small muted">{p.body}</div></div>
+              <div className="small muted">{stripHtml(p.body).slice(0, 160)}</div></div>
             <div className="row">
-              <button className="btn btn-sm" onClick={() => setForm({ popupId: p.id, title: p.title, body: p.body, target: p.target,
-                enabled: Boolean(p.enabled), startsAt: p.starts_at ? String(p.starts_at).slice(0, 16) : "",
-                endsAt: p.ends_at ? String(p.ends_at).slice(0, 16) : "" })}>Edit</button>
+              <button className="btn btn-sm" onClick={() => {
+                setForm({ popupId: p.id, title: p.title, body: p.body || "", icon: p.icon || "none",
+                  kind: p.kind || "standard",
+                  serviceIds: Array.isArray(p.service_ids) ? p.service_ids.join(", ") : String(p.service_ids ?? ""),
+                  discountPct: p.discount_pct == null ? "" : String(p.discount_pct),
+                  promoCode: p.promo_code || "", onlyCustomers: truthy(p.only_customers),
+                  target: p.target, enabled: Boolean(p.enabled),
+                  startsAt: p.starts_at ? String(p.starts_at).slice(0, 16) : "",
+                  endsAt: p.ends_at ? String(p.ends_at).slice(0, 16) : "" });
+                setEditorKey((k) => k + 1);
+              }}>Edit</button>
               <button className="btn btn-sm btn-danger" onClick={() => void askConfirm("Delete this pop-up?").then(ok => { if (ok) void act({ action: "a.popup-delete", popupId: p.id }, "Pop-up deleted."); })}>Delete</button>
             </div>
           </div>))}
@@ -3139,7 +3359,7 @@ function PagesAdmin({ data, run, err, slug, mode, go }: {
   </div>);
 }
 
-function WalletPlans({ data, run, err, slug }: { data: R; run: Run; err: (e: unknown) => void; slug: string }) {
+function WalletPlans({ data, run, err, slug, go }: { data: R; run: Run; err: (e: unknown) => void; slug: string; go: (t: string) => void }) {
   const [form, setForm] = useState({ amount: "10", method: "Bank transfer", proof: "" });
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0); const [topPage, setTopPage] = useState(0);
@@ -3153,7 +3373,11 @@ function WalletPlans({ data, run, err, slug }: { data: R; run: Run; err: (e: unk
             <div className="small muted">until {dateStr(data.tenant.premium_until)}</div>}</div>
       ))}
     </div>
-    <div className="card"><PlanComparison data={data} run={run} err={err} /></div>
+    <div className="card spread" style={{ flexWrap: "wrap", gap: 12 }}>
+      <div><strong>Plans</strong>
+        <div className="small muted">Compare Free vs Premium and buy Premium on the separate Plans page.</div></div>
+      <button type="button" className="btn" onClick={() => go("plans")}><Crown size={16} aria-hidden /> See Plans</button>
+    </div>
     <Collapsible title="Top up platform wallet" summary={`Balance ${money(data.tenant.platform_balance)}`}>
       <form onSubmit={async (e) => {
         e.preventDefault(); setBusy(true);

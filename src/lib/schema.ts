@@ -1,5 +1,5 @@
 /** Bump whenever SCHEMA_SQL gains tables/columns; db.ts migrates below this. */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 1, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 1, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
@@ -197,8 +197,15 @@ CREATE TABLE IF NOT EXISTS announcement_dismissals (user_id text NOT NULL, annou
 CREATE INDEX IF NOT EXISTS idx_announcements_tenant ON announcements(tenant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tickets_tenant_lastmsg ON tickets(tenant_id, last_message_at DESC);
 UPDATE tickets SET last_message_at=updated_at WHERE last_message_at IS NULL;
-INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('free','Free','free',0,0,1,'1 panel, subdomain, all themes, manual payments, 1000 services, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0;
-INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('premium','Premium','monthly',0.99,0,3,'Unlimited services, custom branding (logo/favicon/share image), IP blacklist, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0;
+-- v12 popup offers (additive): icon/kind/service offer/promo/only-customers
+ALTER TABLE popups ADD COLUMN IF NOT EXISTS icon text NOT NULL DEFAULT '';
+ALTER TABLE popups ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'standard';
+ALTER TABLE popups ADD COLUMN IF NOT EXISTS service_ids text NOT NULL DEFAULT '';
+ALTER TABLE popups ADD COLUMN IF NOT EXISTS discount_pct numeric(8,4) NOT NULL DEFAULT 0;
+ALTER TABLE popups ADD COLUMN IF NOT EXISTS promo_code text NOT NULL DEFAULT '';
+ALTER TABLE popups ADD COLUMN IF NOT EXISTS only_customers boolean NOT NULL DEFAULT false;
+INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('free','Free','free',0,0,1,'1 panel, subdomain, all themes, manual payments, 1000 services, own logo/favicon, watermark, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, features=EXCLUDED.features;
+INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('premium','Premium','monthly',0.99,0,3,'Unlimited services, own logo/favicon, no watermark, IP blacklist, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, features=EXCLUDED.features;
 UPDATE plans SET commission_pct=0;
 UPDATE tenants SET commission_pct_override=0 WHERE commission_pct_override IS NOT NULL;
 `;
@@ -222,5 +229,5 @@ DROP POLICY IF EXISTS tenant_isolation ON tickets;
 CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
 
 CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,11) ON CONFLICT(id) DO UPDATE SET version=11;
+INSERT INTO pf_schema_meta(id,version) VALUES(1,12) ON CONFLICT(id) DO UPDATE SET version=12;
 `;
