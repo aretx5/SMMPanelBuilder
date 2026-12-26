@@ -6,7 +6,7 @@ import {
   Megaphone, Repeat, Blocks, ListOrdered, CreditCard, Languages, Gauge, LayoutDashboard,
   Users, LifeBuoy, BadgePercent, MonitorSmartphone, Search,
 } from "lucide-react";
-import { Header, Footer, api, useLoad, useMsg, Field, Loading, money, ThemePreview, BusyBtn, type R } from "./ui";
+import { Header, Footer, api, useLoad, useMsg, Field, Loading, money, ThemePreview, BusyBtn, SocialBadge, navColor, type R } from "./ui";
 import { THEMES } from "@/lib/themes";
 
 const FEATURES = [
@@ -82,20 +82,22 @@ export function Home() {
             <span className="tick"><Check size={16} aria-hidden /> 5% only on completed orders</span>
             <span className="tick"><Check size={16} aria-hidden /> No sale, no fee</span>
           </div>
-          <div className="grid grid-4" style={{ marginTop: 30, gap: 12 }}>
-            {[[st.panels ?? "—", "Panels created"], [st.customers ?? "—", "Customers"], [st.orders ?? "—", "Orders placed"], [st.services ?? "—", "Live services"]].map(([v, k]) => (
-              <div key={String(k)}><div className="stat-num">{String(v)}</div><div className="small muted">{k}</div></div>
+          <div className="trust-grid">
+            {[["6", "Layout themes, light + dark"], ["20+", "Payment methods built in"], ["16", "Currencies, live rates"], ["API v2", "Reseller + admin API"]].map(([v, k]) => (
+              <div key={k} className="trust-card"><div className="stat-num">{v}</div><div className="small muted">{k}</div></div>
             ))}
           </div>
-          <p className="small muted">Live counts from this platform, updated as panels grow.</p>
         </div>
         <DashboardMock />
       </div></section>
 
       <section className="section" style={{ paddingTop: 10 }}><div className="wrap-wide">
-        <div className="logo-strip" aria-label="What panels sell">
-          {["Instagram", "TikTok", "YouTube", "Facebook", "X / Twitter", "Telegram", "Spotify", "Custom services"].map((x) => <span key={x}>{x}</span>)}
-        </div>
+        <p className="small muted" style={{ textAlign: "center", fontWeight: 700, marginBottom: 12 }}>Sell services for every platform your customers use</p>
+        <div className="social-marquee" aria-label="What panels sell"><div className="social-track">
+          {[0, 1].map((copy) => ["YouTube", "TikTok", "Instagram", "Telegram", "Facebook", "WhatsApp", "X / Twitter", "Spotify", "Discord", "Twitch", "Snapchat", "LinkedIn", "Pinterest"].map((x) => (
+            <span key={`${copy}-${x}`} className="social-item"><SocialBadge name={x} />{x}</span>
+          )))}
+        </div></div>
       </div></section>
 
       <section className="section band"><div className="wrap-wide">
@@ -121,9 +123,9 @@ export function Home() {
         <h2 style={{ marginTop: 14 }}>Everything a serious panel needs</h2>
         <p className="sub">The full management set: orders, services, providers, users, payments, promocodes, pop-ups, drip-feed, integrations, appearance and tickets — every option working, nothing decorative.</p>
         <div className="grid grid-3" style={{ marginTop: 28 }}>
-          {FEATURES.map(([Icon, title, body]) => (
+          {FEATURES.map(([Icon, title, body], i) => (
             <article key={title} className="card">
-              <span className="feature-ic"><Icon size={20} aria-hidden /></span>
+              <span className="feature-ic" style={{ background: navColor(i) + "1f", color: navColor(i) }}><Icon size={20} aria-hidden /></span>
               <h3 style={{ margin: "12px 0 6px", fontSize: "1.12rem" }}>{title}</h3>
               <p className="muted" style={{ margin: 0 }}>{body}</p>
             </article>
@@ -267,8 +269,8 @@ export function Features() {
     </div></section>
     <section className="section" style={{ paddingTop: 10 }}><div className="wrap-wide">
       <div className="grid grid-3">
-        {FEATURES.map(([Icon, title, body]) => (
-          <article key={title} className="card"><span className="feature-ic"><Icon size={20} aria-hidden /></span>
+        {FEATURES.map(([Icon, title, body], i) => (
+          <article key={title} className="card"><span className="feature-ic" style={{ background: navColor(i) + "1f", color: navColor(i) }}><Icon size={20} aria-hidden /></span>
             <h2 style={{ fontSize: "1.18rem", margin: "12px 0 6px" }}>{title}</h2>
             <p className="muted" style={{ margin: 0 }}>{body}</p></article>
         ))}

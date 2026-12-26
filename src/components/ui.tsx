@@ -74,6 +74,7 @@ export function SocialBadge({ name = "", iconUrl, size }: { name?: string; iconU
     {iconUrl ? <img src={iconUrl} alt="" /> : <svg viewBox="0 0 24 24" fill="currentColor"><path d={brand[1]} /></svg>}
   </span>;
 }
+
 /** Upload an image (logo/icon) — stored via API (Neon media table now,
     object-storage bucket when its env vars are configured). */
 export function ImageUpload({ slug, value, onChange, label = "Upload image" }: {
@@ -110,14 +111,14 @@ export function Header() {
       <div className="wrap-wide header-in">
         <Logo />
         <nav className="nav-links" aria-label="Main">{links.map(([label, href]) => <Link key={href} href={href}>{label}</Link>)}</nav>
-        <div style={{ marginInlineStart: "auto" }} className="row">
+        <div style={{ marginInlineStart: "auto" }} className="header-actions">
           <ThemeToggle />
           {user ? <>
-            <Link className="btn btn-sm" href={user.role === "owner" ? "/owner" : "/dashboard"}>Dashboard</Link>
-            <button className="btn btn-sm" onClick={async () => { await api("/api/auth/logout", {}); location.href = "/"; }}><LogOut size={16} aria-hidden /> Log out</button>
+            <Link className="btn btn-sm header-hide-sm" href={user.role === "owner" ? "/owner" : "/dashboard"}>Dashboard</Link>
+            <button className="btn btn-sm header-hide-sm" onClick={async () => { await api("/api/auth/logout", {}); location.href = "/"; }}><LogOut size={16} aria-hidden /> Log out</button>
           </> : <>
-            <Link className="btn btn-sm" href="/login">Log in</Link>
-            <Link className="btn btn-sm btn-primary" href="/signup">Create your panel</Link>
+            <Link className="btn btn-sm header-hide-sm" href="/login">Log in</Link>
+            <Link className="btn btn-sm btn-primary header-hide-sm" href="/signup">Create your panel</Link>
           </>}
           <button className="btn btn-sm" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <X size={17} /> : <Menu size={17} />}</button>
         </div>
@@ -125,6 +126,10 @@ export function Header() {
       {open && <nav className="wrap mobile-menu" aria-label="Mobile">
         {links.map(([label, href]) => <Link key={href} href={href} onClick={() => setOpen(false)}>{label}</Link>)}
         <Link href="/contact" onClick={() => setOpen(false)}>Contact</Link>
+        {user ? <><Link href={user.role === "owner" ? "/owner" : "/dashboard"} onClick={() => setOpen(false)}>Dashboard</Link>
+        <button className="mobile-menu-btn" onClick={async () => { await api("/api/auth/logout", {}); location.href = "/"; }}>Log out</button></>
+        : <><Link href="/login" onClick={() => setOpen(false)}>Log in</Link>
+        <Link href="/signup" onClick={() => setOpen(false)}>Create your panel</Link></>}
       </nav>}
     </header>
   );
@@ -281,7 +286,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
             <h1 style={{ fontSize: "1.45rem" }}>{title}</h1>
             {subtitle && <p className="muted small" style={{ margin: "2px 0 0" }}>{subtitle}</p>}
           </div>
-          <div style={{ marginInlineStart: "auto" }} className="row">
+          <div style={{ marginInlineStart: "auto" }} className="header-actions">
             {balance !== undefined && <span className="balance-pill"><Wallet size={16} aria-hidden /> {balance}</span>}
             {headerRight}<ThemeToggle />
           </div>
