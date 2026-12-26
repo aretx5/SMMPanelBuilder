@@ -11,7 +11,7 @@ import {
 } from "../src/lib/core";
 import { parseTenantHost, panelAddress } from "../src/lib/host";
 import { THEMES, LANDING_LAYOUTS } from "../src/lib/themes";
-import { id, newTotpSecret, verifyTotp, encryptSecret } from "../src/lib/crypto";
+import { id, newTotpSecret, verifyTotp, encryptSecret, currentTotp } from "../src/lib/crypto";
 import { NextRequest } from "next/server";
 import { GET as apiGet, POST as apiPost } from "../src/app/api/[...path]/route";
 
@@ -129,7 +129,7 @@ async function main() {
   check("no base domain shows vercel panel address", panelAddress("demo", "", null, null) === "smm-panel-builder.vercel.app/panel/demo");
 
   // ---- V2: themes change layout ----
-  check("six themes", THEMES.length === 6);
+  check("twelve themes", THEMES.length === 12);
   check("at least four distinct shell layouts", new Set(THEMES.map((x) => x.layout)).size >= 4);
   check("six distinct landing layouts", new Set(LANDING_LAYOUTS.map((x) => x.slug)).size === 6 && new Set(THEMES.map((x) => x.landing)).size >= 3);
   check("every theme has sidebar colours/fonts/radius", THEMES.every((x) => x.sidebarBg && x.sidebarInk && x.headingFont && x.font && x.radius));
@@ -247,8 +247,18 @@ async function main() {
   check("totp secret generated", secret.length >= 16);
   check("totp wrong code rejected", !verifyTotp(secret, "000000") || verifyTotp(secret, "000000") === false);
   await query("UPDATE users SET totp_secret_enc=$1, totp_enabled=true WHERE id=$2", [encryptSecret(secret), custB.user.id]);
-  await assert.rejects(() => login(s(panelB.slug), "same@test.local", "Password123!", ""), /authenticator/);
-  check("login requires TOTP code when enabled", true);
+  const step1 = await login(s(panelB.slug), "same@test.local", "Password123!", "");
+  check("2FA step 1: password ok -> challenge, no session yet",
+    step1.requires2fa === true && Boolean(step1.challenge) && !step1.session && !step1.user);
+  await assert.rejects(() => login(s(panelB.slug), "", "", "000000", step1.challenge), /not correct|authenticator/);
+  check("2FA step 2: wrong code rejected", true);
+  const step2 = await login(s(panelB.slug), "", "", currentTotp(secret), step1.challenge);
+  check("2FA step 2: correct code logs in", Boolean(step2.session) && step2.user?.email === "same@test.local");
+  await assert.rejects(() => login(s(panelB.slug), "", "", currentTotp(secret), step1.challenge), /expired/);
+  check("2FA challenge is single-use", true);
+  const sessRow = await one("SELECT expires_at, now() AS now FROM sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1", [custB.user.id]);
+  const days = (new Date(String(sessRow!.expires_at)).getTime() - new Date(String(sessRow!.now)).getTime()) / 86400000;
+  check("server session lasts 7 days", days > 6.9 && days <= 7.01);
   await query("INSERT INTO blocked_identities(id,kind,value,reason) VALUES($1,'domain','blocked.test','test')", [id()]);
   await assert.rejects(() => signupPlatform(`x-${suffix}@blocked.test`, "Blocked", "Password123!"), /Registration is not available/);
   check("blocked domain signup rejected", true);
@@ -394,6 +404,29 @@ async function main() {
   // Reset so later/manual checks see defaults again
   await act({ action: "a.registration-fields", fields: [] });
   await act({ action: "a.service-settings", settings: {} });
+
+  // ---- V8: scoped session cookies (admin + customer stay logged in together) ----
+  const loginReq = (body: Record<string, unknown>) => apiPost(new NextRequest("https://example.com/api/auth/login", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    { params: Promise.resolve({ path: ["auth", "login"] }) });
+  const adminLogin = await loginReq({ email: `a-${suffix}@test.local`, password: "Password123!" });
+  const adminCookie = adminLogin.headers.get("set-cookie") || "";
+  check("platform login sets pf_session 7-day httpOnly cookie",
+    adminCookie.includes("pf_session=") && /Max-Age=604800/i.test(adminCookie) && /HttpOnly/i.test(adminCookie));
+  const custLogin = await loginReq({ slug: panelA.slug, email: "same@test.local", password: "Password123!" });
+  const custCookie = custLogin.headers.get("set-cookie") || "";
+  check("customer login sets separate panel cookie (admin session untouched)",
+    custCookie.includes(`pf_c_${panelA.slug}=`) && !custCookie.startsWith("pf_session="));
+  const adminToken = /pf_session=([^;]+)/.exec(adminCookie)?.[1] || "";
+  const custToken = new RegExp(`pf_c_${panelA.slug}=([^;]+)`).exec(custCookie)?.[1] || "";
+  const both = `pf_session=${adminToken}; pf_c_${panelA.slug}=${custToken}`;
+  const adminAfter = await apiGet(new NextRequest(`https://example.com/api/admin/${panelA.slug}`,
+    { headers: { cookie: both } }), { params: Promise.resolve({ path: ["admin", s(panelA.slug)] }) });
+  check("admin still logged in after customer login (refresh-safe)", adminAfter.status === 200);
+  const custAfter = await apiGet(new NextRequest(`https://example.com/api/customer/${panelA.slug}`,
+    { headers: { cookie: both } }), { params: Promise.resolve({ path: ["customer", s(panelA.slug)] }) });
+  check("customer still logged in alongside admin", custAfter.status === 200);
+  check("12 pre-built themes", THEMES.length >= 12);
 
   console.log(`\n${passed}/${passed} tests passed`);
 }

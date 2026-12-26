@@ -19,12 +19,21 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const COOKIE = "pf_session";
-function json(data: unknown, status = 200, session?: string | null, req?: NextRequest) {
+export const SESSION_MAX_AGE = 7 * 24 * 3600; // 7 days, matches server session expiry
+// Platform (owner/tenant-admin) and each panel's customer login use SEPARATE
+// cookies. With one shared cookie, logging in as a customer overwrote the
+// admin session (and vice versa), so a refresh asked for login again.
+const customerCookie = (slug: string) => `pf_c_${slug.toLowerCase().replace(/[^a-z0-9-]/g, "-")}`;
+function json(data: unknown, status = 200, session?: string | null, req?: NextRequest, cookieName = COOKIE) {
   const res = NextResponse.json(data, { status });
   if (session !== undefined) {
-    const proto = req?.headers.get("x-forwarded-proto") || (req ? new URL(req.url).protocol.replace(":", "") : "https");
-    if (session) res.cookies.set(COOKIE, session, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 30 * 24 * 3600, secure: proto === "https" });
-    else res.cookies.set(COOKIE, "", { httpOnly: true, path: "/", maxAge: 0 });
+    const proto = (req?.headers.get("x-forwarded-proto") || "").split(",")[0].trim()
+      || (req ? new URL(req.url).protocol.replace(":", "") : "https");
+    if (session) res.cookies.set(cookieName, session, { httpOnly: true, sameSite: "lax", path: "/",
+      maxAge: SESSION_MAX_AGE, expires: new Date(Date.now() + SESSION_MAX_AGE * 1000),
+      secure: proto === "https", priority: "high" });
+    else res.cookies.set(cookieName, "", { httpOnly: true, sameSite: "lax", path: "/", maxAge: 0,
+      expires: new Date(0), secure: proto === "https" });
   }
   return res;
 }
@@ -79,16 +88,23 @@ function httpsUrl(value: string, label: string, hosts?: string[]): string {
 }
 const DISCORD_HOSTS = ["discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"];
 const SLACK_HOSTS = ["hooks.slack.com"];
-async function sessionInfo(req: NextRequest) {
-  const raw = req.cookies.get(COOKIE)?.value;
-  if (!raw) return null;
-  return one(`SELECT se.impersonator_id, se.impersonator_role, se.return_path, u.email AS impersonator_email
-    FROM sessions se LEFT JOIN users u ON u.id=se.impersonator_id WHERE se.token_hash=$1`, [sha256(raw)]);
+async function sessionInfo(req: NextRequest, cookieName?: string) {
+  const names = cookieName ? [cookieName]
+    : req.cookies.getAll().map((c) => c.name).filter((n) => n === COOKIE || n.startsWith("pf_c_"));
+  for (const name of names) {
+    const raw = req.cookies.get(name)?.value;
+    if (!raw) continue;
+    const row = await one(`SELECT se.impersonator_id, se.impersonator_role, se.return_path, u.email AS impersonator_email
+      FROM sessions se LEFT JOIN users u ON u.id=se.impersonator_id WHERE se.token_hash=$1`, [sha256(raw)]);
+    if (row?.impersonator_id) return { ...row, cookie_name: name };
+    if (cookieName) return row;
+  }
+  return null;
 }
 async function makeSessionFor(userId: string, impersonator?: Row, returnPath = ""): Promise<string> {
   const raw = token();
   await query(`INSERT INTO sessions(token_hash,user_id,expires_at,impersonator_id,impersonator_role,return_path)
-    VALUES($1,$2,now() + interval '30 days',$3,$4,$5)`,
+    VALUES($1,$2,now() + interval '7 days',$3,$4,$5)`,
     [sha256(raw), userId, impersonator ? s(impersonator.id) : null, impersonator ? s(impersonator.role) : null, returnPath || null]);
   return raw;
 }
@@ -117,6 +133,13 @@ async function requireUser(req: NextRequest): Promise<Row> {
   if (!user) throw new HttpError(401, "Log in first.");
   return user;
 }
+async function requireCustomerUser(req: NextRequest, slug: string): Promise<Row> {
+  // Panel cookie first, legacy shared cookie as fallback for old logins.
+  const user = await userFromSession(req.cookies.get(customerCookie(slug))?.value)
+    ?? await userFromSession(req.cookies.get(COOKIE)?.value);
+  if (!user) throw new HttpError(401, "Log in first.");
+  return user;
+}
 async function requireTenantAdmin(req: NextRequest, slug: string): Promise<{ user: Row; tenant: Row; permissions: string[] | null }> {
   const user = await requireUser(req);
   const tenant = await tenantBySlug(slug);
@@ -130,7 +153,7 @@ async function requireTenantAdmin(req: NextRequest, slug: string): Promise<{ use
   return { user, tenant, permissions };
 }
 async function requireCustomer(req: NextRequest, slug: string): Promise<{ user: Row; tenant: Row }> {
-  const user = await requireUser(req);
+  const user = await requireCustomerUser(req, slug);
   const tenant = await tenantBySlug(slug);
   if (user.role !== "customer" || s(user.tenant_id) !== s(tenant.id)) throw new HttpError(403, "Log in on this panel first.");
   return { user, tenant };
@@ -433,7 +456,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
         [id(), tenant.id, owner.owner_user_id, `$${charge.toFixed(2)} guest order: ${s(svc.name)}`]);
       return json({ ok: true, tempPassword, charge: charge.toFixed(6),
         message: "Guest order saved and payment proof submitted. Save your temporary password, log in, and confirm the order after admin approves payment." },
-        200, signup.session, req);
+        200, signup.session, req, customerCookie(s(body.slug)));
     }
     if (path === "cron/sync") {
       const secret = process.env.CRON_SECRET;
@@ -441,9 +464,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
       return json(await runCron());
     }
     if (path === "auth/signup") { const r = await signupPlatform(s(body.email), s(body.name), s(body.password)); const { session, ...rest } = r; return json(rest, 200, session, req); }
-    if (path === "auth/signup-customer") { const r = await signupCustomer(s(body.slug), s(body.email), s(body.name), s(body.password), s(body.ref), { customFields: body.customFields ?? body.custom_fields }); const { session, ...rest } = r; return json(rest, 200, session, req); }
-    if (path === "auth/login") { const r = await login(body.slug ? s(body.slug) : null, s(body.email), s(body.password), s(body.totpCode)); const { session, ...rest } = r; return json(rest, 200, session, req); }
-    if (path === "auth/logout") { await logout(req.cookies.get(COOKIE)?.value); return json({ ok: true }, 200, null, req); }
+    if (path === "auth/signup-customer") { const r = await signupCustomer(s(body.slug), s(body.email), s(body.name), s(body.password), s(body.ref), { customFields: body.customFields ?? body.custom_fields }); const { session, ...rest } = r; return json(rest, 200, session, req, customerCookie(s(body.slug))); }
+    if (path === "auth/login") { const r = await login(body.slug ? s(body.slug) : null, s(body.email), s(body.password), s(body.totpCode), s(body.challenge)); const { session, ...rest } = r;
+      if (r.requires2fa) return json(rest); // no session cookie until code step passes
+      return json(rest, 200, session, req, body.slug ? customerCookie(s(body.slug)) : COOKIE); }
+    if (path === "auth/logout") { const name = body.slug ? customerCookie(s(body.slug)) : COOKIE;
+      await logout(req.cookies.get(name)?.value); return json({ ok: true }, 200, null, req, name); }
     if (path === "contact") {
       if (!s(body.email).includes("@") || s(body.message).trim().length < 5) throw new HttpError(400, "Enter your email and a short message.");
       const owners = await query("SELECT id FROM users WHERE role='owner'");
@@ -459,8 +485,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
     if (path === "action") {
       const result = await runAction(req, body);
       const session = typeof result.__session === "string" ? result.__session : undefined;
-      const { __session: _drop, ...rest } = result;
-      return json(rest, 200, session, req);
+      const cookieName = typeof result.__cookie === "string" ? result.__cookie : COOKIE;
+      const { __session: _drop, __cookie: _dropCookie, ...rest } = result;
+      return json(rest, 200, session, req, cookieName);
     }
     throw new HttpError(404, "Not found.");
   } catch (e) { return errorJson(e); }
@@ -471,9 +498,9 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
   if (action === "auth.stop-impersonation") {
     const info = await sessionInfo(req);
     if (!info?.impersonator_id) throw new HttpError(400, "You are not in a login-as session.");
-    const current = await requireUser(req);
+    const current = await userFromSession(req.cookies.get(s(info.cookie_name) || COOKIE)?.value) ?? await requireUser(req);
     await audit(s(info.impersonator_id), s(current.tenant_id) || null, "impersonation.stop", s(current.email));
-    const raw = req.cookies.get(COOKIE)?.value;
+    const raw = req.cookies.get(s(info.cookie_name) || COOKIE)?.value;
     if (raw) await query("DELETE FROM sessions WHERE token_hash=$1", [sha256(raw)]);
     return { ok: true, redirect: s(info.return_path) || "/dashboard",
       __session: await makeSessionFor(s(info.impersonator_id)) };
@@ -1411,7 +1438,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         if (!cust) throw new HttpError(404, "Customer not found.");
         await audit(s(user.id), tid, "admin.login_as_customer", s(cust.email));
         return { ok: true, redirect: `/panel/${slug}`,
-          __session: await makeSessionFor(s(cust.id), user, `/panel/${slug}/admin`) };
+          __session: await makeSessionFor(s(cust.id), user, `/panel/${slug}/admin`), __cookie: customerCookie(slug) };
       }
       case "a.customers-bulk": {
         const ids = Array.isArray(b.customerIds) ? b.customerIds.map(s).slice(0, 500) : [];

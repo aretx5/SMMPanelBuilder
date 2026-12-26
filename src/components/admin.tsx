@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal } from "lucide-react";
-import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, Modal, Collapsible, PageHead, askConfirm, notify, type R } from "./ui";
+import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, Modal, Collapsible, PageHead, ActionMenu, askConfirm, notify, type R } from "./ui";
 import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, TIMEZONES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 export function Admin({ slug }: { slug: string }) {
@@ -370,6 +370,7 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
   const [forms, setForms] = useState<Record<string, { amount: string; reason: string; discount: string }>>({});
   const [add, setAdd] = useState({ name: "", email: "", password: "", balance: "0", discountPct: "0" });
   const [bulkMsg, setBulkMsg] = useState({ title: "", body: "" });
+  const [manage, setManage] = useState<R | null>(null);
   const all: R[] = data.customers ?? [];
   const isOnline = (c: R) => Boolean(c.is_online ?? c.online) ||
     Boolean(c.last_seen_at && Date.now() - new Date(c.last_seen_at).getTime() < 5 * 60 * 1000);
@@ -398,7 +399,7 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
       </div>
     </form></AddGate>} />
     <div className="card">
-      <div className="row" role="tablist" aria-label="User status" style={{ marginBottom: 12 }}>
+      <div className="filter-row" role="tablist" aria-label="User status" style={{ marginBottom: 12 }}>
         {[["all", "All users"], ["active", "Active"], ["online", "Online"], ["suspended", "Banned"]].map(([v, label]) => (
           <button key={v} role="tab" aria-selected={tab === v} className={`btn btn-sm${tab === v ? " btn-primary" : ""}`}
             onClick={() => { setTab(v); setPage(0); }}>{label} ({v === "all" ? all.length
@@ -428,55 +429,63 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
         <div className="small muted" style={{ marginTop: 6 }}>Email sends only when SMTP is saved in Integrations; in-app always sends.</div>
       </div>}
       {customers.length === 0 ? <Empty title="No users here." body="Share your panel link — registrations appear here." /> : (
-        <div className="tbl-wrap"><table className="tbl"><thead><tr><th></th><th>User</th><th>Balance / spent</th><th>Status</th><th>Add / deduct funds</th><th>Discount</th><th>Access</th><th></th></tr></thead>
-          <tbody>{pageRows.map((c) => {
-            const f = forms[c.id] ?? { amount: "", reason: "", discount: String(c.discount_pct ?? 0) };
-            return <tr key={c.id}>
-              <td><input type="checkbox" aria-label={`Select ${c.email}`} checked={selected.includes(c.id)} onChange={() => toggle(c.id)} /></td>
-              <td><div className="row" style={{ alignItems: "center", gap: 10, flexWrap: "nowrap" }}>
-                <span aria-hidden style={{ width: 38, height: 38, borderRadius: "50%", flex: "0 0 auto",
-                  display: "grid", placeItems: "center", fontWeight: 800, color: "var(--on-accent, #fff)",
-                  background: "var(--accent, #6d28d9)" }}>
-                  {String(c.name || c.email || "?").trim().split(/\s+/).slice(0, 2).map((w: string) => w[0]?.toUpperCase()).join("")}</span>
-                <span><strong>{c.name || c.email}</strong>{isOnline(c) && <span className="chip chip-ok" style={{ marginLeft: 6 }}>online</span>}
-                  <span className="small muted" style={{ display: "block" }}>{c.email} · joined {dateStr(c.created_at)}</span>
-                  <span className="small tnum" style={{ display: "block" }}>
-                    Balance <strong>{money(c.balance ?? 0)}</strong> · Spent <strong>{money(c.spent ?? 0)}</strong></span>
-                  <span className="small muted tnum" style={{ display: "block" }}>{c.orders_count ?? 0} orders · referral {c.referral_code || "—"}{c.totp_enabled ? " · 2FA on" : ""}</span>
-                </span></div></td>
-              <td className="tnum"><div className="small muted">Balance</div><strong>{money(c.balance ?? 0)}</strong>
-                <div className="small muted" style={{ marginTop: 4 }}>Spent</div><strong>{money(c.spent ?? 0)}</strong></td>
-              <td><StatusChip status={c.status} /></td>
-              <td><div className="row">
-                <input className="input" style={{ width: 90, minHeight: 36 }} name="amount" aria-label="Amount" inputMode="decimal" value={f.amount}
-                  onChange={(e) => setForms({ ...forms, [c.id]: { ...f, amount: e.target.value } })} placeholder="+5 / -2…" />
-                <input className="input" style={{ width: 150, minHeight: 36 }} name="reason" aria-label="Reason" value={f.reason}
-                  onChange={(e) => setForms({ ...forms, [c.id]: { ...f, reason: e.target.value } })} placeholder="Reason (ledger)…" />
-                <button className="btn btn-sm" onClick={() => act({ action: "a.customer-adjust", customerId: c.id, amount: f.amount, reason: f.reason }, "Balance adjusted with ledger entry.")}>Apply</button>
-              </div></td>
-              <td><div className="row">
-                <input className="input" style={{ width: 70, minHeight: 36 }} name="discount" aria-label="Discount percent" inputMode="decimal" value={f.discount}
-                  onChange={(e) => setForms({ ...forms, [c.id]: { ...f, discount: e.target.value } })} />
-                <button className="btn btn-sm" onClick={() => act({ action: "a.customer-discount", customerId: c.id, discountPct: Number(f.discount) }, "Discount saved. Applies to new orders.")}>Save %</button>
-              </div></td>
-              <td><div className="row">
-                <button className="btn btn-sm" onClick={async () => {
-                  if (!(await askConfirm(`Login as ${c.email}? Audit-logged; use Stop banner to return.`))) return;
-                  const r = await act({ action: "a.customer-login-as", customerId: c.id }, "Opening customer view…");
-                  if (r?.redirect) location.href = r.redirect;
-                }}>Login as user</button>
-                <button className="btn btn-sm" onClick={async () => {
-                  if (!(await askConfirm(`Reset password for ${c.email}? A temporary password will be shown once.`))) return;
-                  const r = await act({ action: "a.customer-reset-password", customerId: c.id }, "Password reset.");
-                  if (r?.message) notify(r.message);
-                }}>Reset password</button>
-                <button className="btn btn-sm" onClick={() => void askConfirm(`Disable API key for ${c.email}?`).then(ok => { if (ok) void act({ action: "a.customer-api-reset", customerId: c.id }, "API key disabled."); })}>Reset API key</button>
-              </div></td>
-              <td>{c.status === "active"
-                ? <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Ban ${c.email}? Sessions and API key are disabled.`).then(ok => { if (ok) void act({ action: "a.customer-status", customerId: c.id, status: "suspended" }, "User banned."); })}>Ban</button>
-                : <button className="btn btn-sm" onClick={() => act({ action: "a.customer-status", customerId: c.id, status: "active" }, "User unbanned.")}>Unban</button>}</td>
-            </tr>;
-          })}</tbody></table></div>)}
+        <div className="user-list">{pageRows.map((c) => (
+          <div className="user-row" key={c.id}>
+            <input type="checkbox" aria-label={`Select ${c.email}`} checked={selected.includes(c.id)} onChange={() => toggle(c.id)} />
+            <span className="user-avatar" aria-hidden>{String(c.name || c.email || "?").trim().split(/\s+/).slice(0, 2).map((w: string) => w[0]?.toUpperCase()).join("")}</span>
+            <span className="user-main">
+              <span className="user-name">{c.name || c.email}{isOnline(c) && <span className="chip chip-ok">online</span>}</span>
+              <span className="user-sub">{c.email} · {c.orders_count ?? 0} orders · joined {dateStr(c.created_at)}</span>
+            </span>
+            <span className="user-money"><strong>{money(c.balance ?? 0)}</strong>
+              <span className="user-spent">spent {money(c.spent ?? 0)}</span></span>
+            <StatusChip status={c.status} />
+            <ActionMenu label={`Manage ${c.email}`}>
+              <button className="btn btn-sm" onClick={() => setManage(c)}>Adjust balance / discount</button>
+              <button className="btn btn-sm" onClick={async () => {
+                if (!(await askConfirm(`Login as ${c.email}? Audit-logged; use Stop banner to return.`))) return;
+                const r = await act({ action: "a.customer-login-as", customerId: c.id }, "Opening customer view…");
+                if (r?.redirect) location.href = r.redirect;
+              }}>Login as user</button>
+              <button className="btn btn-sm" onClick={async () => {
+                if (!(await askConfirm(`Reset password for ${c.email}? A temporary password will be shown once.`))) return;
+                const r = await act({ action: "a.customer-reset-password", customerId: c.id }, "Password reset.");
+                if (r?.message) notify(r.message);
+              }}>Reset password</button>
+              <button className="btn btn-sm" onClick={() => void askConfirm(`Disable API key for ${c.email}?`).then(ok => { if (ok) void act({ action: "a.customer-api-reset", customerId: c.id }, "API key disabled."); })}>Reset API key</button>
+              {c.status === "active"
+                ? <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Ban ${c.email}? Sessions and API key are disabled.`).then(ok => { if (ok) void act({ action: "a.customer-status", customerId: c.id, status: "suspended" }, "User banned."); })}>Ban user</button>
+                : <button className="btn btn-sm" onClick={() => act({ action: "a.customer-status", customerId: c.id, status: "active" }, "User unbanned.")}>Unban user</button>}
+            </ActionMenu>
+          </div>))}
+        </div>)}
+      {manage && (() => {
+        const c = manage;
+        const f = forms[c.id] ?? { amount: "", reason: "", discount: String(c.discount_pct ?? 0) };
+        const setF = (patch: Partial<typeof f>) => setForms({ ...forms, [c.id]: { ...f, ...patch } });
+        return <Modal title={`Manage ${c.name || c.email}`} onClose={() => setManage(null)}>
+          <p className="small muted" style={{ margin: 0 }}>{c.email} · Balance <strong>{money(c.balance ?? 0)}</strong> ·
+            Spent <strong>{money(c.spent ?? 0)}</strong> · {c.orders_count ?? 0} orders ·
+            referral {c.referral_code || "—"}{c.totp_enabled ? " · 2FA on" : ""}</p>
+          <Field label="Add / deduct funds (USD, example +5 or -2)">
+            <input className="input" name="amount" inputMode="decimal" value={f.amount}
+              onChange={(e) => setF({ amount: e.target.value })} placeholder="+5 / -2…" /></Field>
+          <Field label="Reason (shown in ledger)">
+            <input className="input" name="reason" value={f.reason}
+              onChange={(e) => setF({ reason: e.target.value })} placeholder="Reason…" /></Field>
+          <button className="btn btn-primary" onClick={async () => {
+            const r = await act({ action: "a.customer-adjust", customerId: c.id, amount: f.amount, reason: f.reason }, "Balance adjusted with ledger entry.");
+            if (r) setManage(null);
+          }}>Apply balance change</button>
+          <Field label="Discount % on new orders">
+            <input className="input" name="discount" inputMode="decimal" value={f.discount}
+              onChange={(e) => setF({ discount: e.target.value })} /></Field>
+          <button className="btn" onClick={async () => {
+            const r = await act({ action: "a.customer-discount", customerId: c.id, discountPct: Number(f.discount) }, "Discount saved. Applies to new orders.");
+            if (r) setManage(null);
+          }}>Save discount</button>
+        </Modal>;
+      })()}
       <Pager page={page} setPage={setPage} total={customers.length} />
     </div>
   </div>);

@@ -159,3 +159,15 @@ get trial allowance, not falsely activated. `schema.sql` regenerated
   server-side and UI sections should be treated as visible-but-guarded.
 - Demo seed panel is activated with $25 platform balance for trying flows;
   production tenants follow trial→activation.
+
+## V8 (26 Dec 2026 evening, Anas screenshots)
+- Users: compact single-line rows + 3-dot action menu; adjust/discount popup; 10/page.
+- No cut-off content: global wrap rules, API endpoint/key wrap, filter chips scroll, tables scroll inside card.
+- Sidebar closed by default on PC and phone; hamburger toggles both.
+- Session root cause: platform admin and per-panel customer logins now use separate
+  cookies (pf_session vs pf_c_<slug>); customer login no longer overwrites admin
+  session, refresh keeps both logged in. 7-day httpOnly cookie + 7-day server session.
+- 2FA two-step: password first, separate code screen only when 2FA enabled
+  (5-minute single-use login_challenges, schema v8).
+- 12 pre-built themes (6 new), customizable accent, sidebar colours applied.
+- Tests 113/113, build passes; lint 10 pre-existing errors unchanged.

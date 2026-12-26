@@ -166,6 +166,7 @@ function AuthForm({ slug, tenant, compact = false }: { slug: string; tenant: R; 
   const { err, node } = useMsg();
   const [mode, setMode] = useState<"login" | "signup">("signup");
   const [form, setForm] = useState({ name: "", email: "", password: "", ref: "", totpCode: "" });
+  const [challenge, setChallenge] = useState("");
   const [customFields, setCustomFields] = useState<Record<string, string | boolean>>({});
   const fields = regFields(tenant);
   const [busy, setBusy] = useState(false);
@@ -173,18 +174,28 @@ function AuthForm({ slug, tenant, compact = false }: { slug: string; tenant: R; 
     <form className="card" id="join" onSubmit={async (e) => {
       e.preventDefault(); setBusy(true);
       try {
+        if (challenge) { await api("/api/auth/login", { slug, challenge, totpCode: form.totpCode }); location.reload(); return; }
         if (mode === "signup") await api("/api/auth/signup-customer", { slug, ...form, customFields });
-        else await api("/api/auth/login", { slug, email: form.email, password: form.password, totpCode: form.totpCode });
+        else {
+          const r = await api("/api/auth/login", { slug, email: form.email, password: form.password });
+          if (r.requires2fa) { setChallenge(r.challenge); setBusy(false); return; }
+        }
         location.reload();
       } catch (ex) { err(ex); setBusy(false); }
     }}>
-      <h2 style={{ fontSize: "1.4rem", marginBottom: 4 }}>{mode === "signup" ? `Join ${tenant.name}` : "Welcome back"}</h2>
-      <p className="muted small" style={{ marginTop: 0 }}>{mode === "signup" ? "Free account. Add funds and order in minutes." : "Log in to your balance and orders."}</p>
+      <h2 style={{ fontSize: "1.4rem", marginBottom: 4 }}>{challenge ? "Two-factor authentication" : mode === "signup" ? `Join ${tenant.name}` : "Welcome back"}</h2>
+      <p className="muted small" style={{ marginTop: 0 }}>{challenge ? "Enter the 6-digit code from your authenticator app to finish logging in." : mode === "signup" ? "Free account. Add funds and order in minutes." : "Log in to your balance and orders."}</p>
       {node}
+      {challenge && <>
+        <Field label="Authenticator code"><input className="input" name="totpCode" inputMode="numeric" autoComplete="one-time-code" required autoFocus value={form.totpCode} onChange={(e) => setForm({ ...form, totpCode: e.target.value })} placeholder="123456…" /></Field>
+        <BusyBtn busy={busy} busyLabel="Processing Request" className="btn btn-primary btn-lg">Verify & log in</BusyBtn>
+        <p className="small muted" style={{ marginTop: 12, textAlign: "center" }}><button type="button" className="btn btn-sm"
+          onClick={() => { setChallenge(""); setForm({ ...form, totpCode: "" }); }}>Back to email & password</button></p>
+      </>}
+      {!challenge && <>
       {mode === "signup" && <Field label="Your name"><input className="input" name="name" autoComplete="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Your name…" /></Field>}
       <Field label="Email"><input className="input" type="email" name="email" autoComplete="email" spellCheck={false} required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@example.com…" /></Field>
       <Field label="Password"><input className="input" type="password" name="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} required minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
-      {mode === "login" && <Field label="Authenticator code (only if 2FA is on)"><input className="input" name="totpCode" inputMode="numeric" autoComplete="one-time-code" value={form.totpCode} onChange={(e) => setForm({ ...form, totpCode: e.target.value })} placeholder="123456…" /></Field>}
       {mode === "signup" && fields.map((f) => {
         const value = customFields[f.key];
         const set = (v: string | boolean) => setCustomFields({ ...customFields, [f.key]: v });
@@ -239,6 +250,7 @@ function AuthForm({ slug, tenant, compact = false }: { slug: string; tenant: R; 
           : <>New here? <button type="button" className="btn btn-sm" onClick={() => setMode("signup")}>Register free</button></>}
       </p>
       {slug === "demo" && <p className="small muted" style={{ textAlign: "center" }}>Demo customer: <code>customer@demo.local</code> / <code>Customer123!</code></p>}
+      </>}
     </form>
   );
 }
@@ -543,7 +555,7 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
   const unread = (data.notifications ?? []).filter((n: R) => !n.is_read).length;
   const activeTab = nav.some((n) => n.key === tab) ? tab : "dashboard";
   return (
-    <Shell title={tenant.name} subtitle={`Welcome, ${user.name} · ${tenant.address}`} tenant={tenant}
+    <Shell title={tenant.name} subtitle={`Welcome, ${user.name} · ${tenant.address}`} tenant={tenant} logoutSlug={slug}
       balance={`${money(data.balance)}${converted ? ` ${converted}` : ""}`}
       nav={nav} tab={activeTab} setTab={setTab}
       headerRight={<><button className="btn btn-sm btn-primary" onClick={() => setTab("funds")}><Wallet size={16} aria-hidden /> Add funds</button><button className="btn btn-sm" onClick={async () => { setTab("dashboard"); await run({ action: "c.notif-read" }); }}>
@@ -1135,10 +1147,10 @@ function ApiTab({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string)
     <div className="card">
       <h2 style={{ fontSize: "1.35rem", marginBottom: 8 }}>Reseller API</h2>
       <p className="muted">Order programmatically from your own panel or website. Standard SMM API v2 format, server-priced in USD.</p>
-      <Field label="Endpoint"><div className="row"><code style={{ overflowWrap: "anywhere" }}>POST {endpoint}</code><CopyBtn text={endpoint} /></div></Field>
+      <Field label="Endpoint"><span className="endpoint-box"><code>POST {endpoint}</code><CopyBtn text={endpoint} label="Copy endpoint" /></span></Field>
       <p className="small muted">On the preview domain use <code>POST /api/v2?panel={slug}</code> instead — same key, same actions.</p>
-      {apiKey && <div className="toast toast-ok"><code style={{ overflowWrap: "anywhere" }}>{apiKey}</code>
-        <span style={{ marginInlineStart: 10 }}><CopyBtn text={apiKey} label="Copy key" /></span></div>}
+      {apiKey && <div className="toast toast-ok key-box"><span>Copy it now — it is shown once and stored hashed.</span>
+        <code>{apiKey}</code><CopyBtn text={apiKey} label="Copy key" /></div>}
       <button className="btn btn-primary" disabled={apiBusy} onClick={async () => {
         if (!(await askConfirm("Generate a new API key? The old key stops working immediately."))) return;
         setApiBusy(true); try { const r = await run({ action: "c.api-key" }); setApiKey(r.apiKey); ok(r.message); } catch (e) { err(e); } finally { setApiBusy(false); }

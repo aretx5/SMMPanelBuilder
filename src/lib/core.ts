@@ -208,7 +208,7 @@ export async function userFromSession(rawToken: string | undefined): Promise<Row
 }
 async function makeSession(userId: string): Promise<string> {
   const raw = token();
-  await query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2, now() + interval '30 days')", [sha256(raw), userId]);
+  await query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2, now() + interval '7 days')", [sha256(raw), userId]);
   return raw;
 }
 export const publicUser = (u: Row) => ({ id: u.id, email: u.email, name: u.name, role: u.role, tenant_id: u.tenant_id, panel_limit: u.panel_limit, referral_code: u.referral_code, currency: u.currency, language: u.language, status: u.status, discount_pct: u.discount_pct ?? 0, totp_enabled: Boolean(u.totp_enabled), custom_fields: parseCustomFields(u.custom_fields_json) });
@@ -253,18 +253,39 @@ export async function signupCustomer(slug: string, email: string, name: string, 
   const user = await createUser(cleanEmail(email), name, password, "customer", s(tenant.id), s(tenant.id), refCode, customFields);
   return { user: publicUser(user), session: await makeSession(s(user.id)), tenant: publicTenant(tenant) };
 }
-export async function login(scopeSlug: string | null, email: string, password: string, totpCode = "") {
+export async function login(scopeSlug: string | null, email: string, password: string, totpCode = "", challenge = "") {
   let scope = "platform"; let tenant: Row | null = null;
   if (scopeSlug) { tenant = await tenantBySlug(scopeSlug); scope = s(tenant.id); }
+  // Step 2 of 2FA: password was already verified; the one-time challenge
+  // (5 minutes, single use) proves it, so only the authenticator code is asked.
+  if (challenge) {
+    const row = await one(`SELECT lc.id AS challenge_id, u.* FROM login_challenges lc JOIN users u ON u.id=lc.user_id
+      WHERE lc.token_hash=$1 AND lc.expires_at > now() AND u.scope_key=$2`, [sha256(challenge), scope]);
+    if (!row) throw new HttpError(401, "This login attempt expired. Enter your email and password again.");
+    if (row.status !== "active") throw new HttpError(403, "This account is suspended. Contact support to appeal.");
+    let secret = "";
+    try { secret = decryptSecret(s(row.totp_secret_enc)); } catch { secret = ""; }
+    if (!verifyTotp(secret, totpCode)) throw new HttpError(401, "That code is not correct. Check your authenticator app and try again.");
+    await query("DELETE FROM login_challenges WHERE id=$1", [row.challenge_id]);
+    return { user: publicUser(row), session: await makeSession(s(row.id)), tenant: tenant ? publicTenant(tenant) : null, requires2fa: false, challenge: "" };
+  }
   const user = await one("SELECT * FROM users WHERE email=$1 AND scope_key=$2", [cleanEmail(email), scope]);
   if (!user || !verifyPassword(password, s(user.password_hash))) throw new HttpError(401, "Email or password is incorrect.");
   if (user.status !== "active") throw new HttpError(403, "This account is suspended. Contact support to appeal.");
   if (user.totp_enabled) {
-    let secret = "";
-    try { secret = decryptSecret(s(user.totp_secret_enc)); } catch { secret = ""; }
-    if (!verifyTotp(secret, totpCode)) throw new HttpError(401, "Enter the 6-digit code from your authenticator app.");
+    if (totpCode) { // direct code still accepted (API/back-compat), UI uses step 2
+      let secret = "";
+      try { secret = decryptSecret(s(user.totp_secret_enc)); } catch { secret = ""; }
+      if (!verifyTotp(secret, totpCode)) throw new HttpError(401, "Enter the 6-digit code from your authenticator app.");
+    } else {
+      const raw = token();
+      await query("DELETE FROM login_challenges WHERE user_id=$1", [user.id]);
+      await query(`INSERT INTO login_challenges(id,token_hash,user_id,expires_at)
+        VALUES($1,$2,$3, now() + interval '5 minutes')`, [id(), sha256(raw), user.id]);
+      return { user: null, session: "", tenant: tenant ? publicTenant(tenant) : null, requires2fa: true, challenge: raw };
+    }
   }
-  return { user: publicUser(user), session: await makeSession(s(user.id)), tenant: tenant ? publicTenant(tenant) : null };
+  return { user: publicUser(user), session: await makeSession(s(user.id)), tenant: tenant ? publicTenant(tenant) : null, requires2fa: false, challenge: "" };
 }
 export async function logout(raw: string | undefined) {
   if (raw) await query("DELETE FROM sessions WHERE token_hash=$1", [sha256(raw)]);

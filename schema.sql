@@ -195,4 +195,7 @@ ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS cover_url text NOT NULL DEFAUL
 ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS show_in_footer boolean NOT NULL DEFAULT true;
 CREATE INDEX IF NOT EXISTS idx_tenant_pages_kind ON tenant_pages(tenant_id, kind, status, sort);
 CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,7) ON CONFLICT(id) DO UPDATE SET version=7;
+INSERT INTO pf_schema_meta(id,version) VALUES(1,8) ON CONFLICT(id) DO UPDATE SET version=8;
+
+-- v8: two-step 2FA login challenges (5-minute, single use)
+CREATE TABLE IF NOT EXISTS login_challenges (id text PRIMARY KEY, token_hash text UNIQUE NOT NULL, user_id text NOT NULL, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());

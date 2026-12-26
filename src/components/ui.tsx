@@ -2,13 +2,14 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet, ChevronDown } from "lucide-react";
+import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet, ChevronDown, MoreVertical } from "lucide-react";
 import type { Theme } from "@/lib/themes";
 import { themeBySlug } from "@/lib/themes";
 
 export type R = Record<string, any>;
 export async function api(path: string, body?: R): Promise<R> {
-  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined);
+  const res = await fetch(path, { credentials: "same-origin", cache: "no-store",
+    ...(body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
@@ -201,6 +202,8 @@ export function themeStyle(tenant: R): React.CSSProperties {
     "--radius": t.radius,
     "--heading-font": t.headingFont,
     "--body-font": t.font,
+    "--sidebar-bg": t.sidebarBg,
+    "--sidebar-ink": t.sidebarInk,
   } as React.CSSProperties;
 }
 export function ThemePreview({ theme, name = "Your Panel", dark = false, compact = false, accent }: { theme: Theme; name?: string; dark?: boolean; compact?: boolean; accent?: string }) {
@@ -238,11 +241,17 @@ export function ThemePreview({ theme, name = "Your Panel", dark = false, compact
   );
 }
 export type NavItem = { key: string; label: string; icon: React.ReactNode; group?: string; badge?: number };
-export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight, tenant, balance }: {
+export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight, tenant, balance, logoutSlug }: {
   title: string; subtitle?: string; nav: NavItem[]; tab: string; setTab: (k: string) => void;
-  children: React.ReactNode; headerRight?: React.ReactNode; tenant?: R; balance?: string;
+  children: React.ReactNode; headerRight?: React.ReactNode; tenant?: R; balance?: string; logoutSlug?: string;
 }) {
+  // Sidebar stays closed by default on PC and phone; the 3-line button toggles it.
   const [drawer, setDrawer] = useState(false);
+  const [sideOpen, setSideOpen] = useState(false);
+  const toggleMenu = () => {
+    if (typeof window !== "undefined" && window.matchMedia("(min-width: 960px)").matches) setSideOpen(!sideOpen);
+    else setDrawer(!drawer);
+  };
   const theme = themeBySlug(tenant?.theme);
   const bottom = nav.slice(0, 5);
   const go = (k: string) => { setTab(k); setDrawer(false); window.scrollTo({ top: 0 }); };
@@ -265,13 +274,13 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
   const foot = (
     <div style={{ marginTop: "auto", paddingTop: 18 }} className="row">
       <ThemeToggle />
-      <button className="btn btn-sm" onClick={async () => { await api("/api/auth/logout", {}); location.href = "/"; }}>
+      <button className="btn btn-sm" onClick={async () => { await api("/api/auth/logout", logoutSlug ? { slug: logoutSlug } : {}); location.href = logoutSlug ? `/panel/${logoutSlug}` : "/"; }}>
         <LogOut size={16} aria-hidden /> <span className="side-foot-text">Log out</span>
       </button>
     </div>
   );
   return (
-    <div className={`shell density-${theme.density}`} data-layout={theme.layout} style={tenant ? themeStyle(tenant) : undefined}>
+    <div className={`shell density-${theme.density}${sideOpen ? " side-open" : ""}`} data-layout={theme.layout} style={tenant ? themeStyle(tenant) : undefined}>
       <aside className="sidebar">
         <Logo name={tenant?.logo_text || tenant?.name || "PanelForge"} href={tenant ? `/panel/${tenant.slug}` : "/"} mark={tenant?.name} logoUrl={tenant?.logo_url} />
         <div style={{ height: 16 }} />
@@ -280,7 +289,8 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
       </aside>
       <main className="main">
         <div className="topbar"><div className="topbar-in">
-          <button className="btn btn-sm menu-btn" aria-label="Open menu" onClick={() => setDrawer(true)}><Menu size={17} aria-hidden /></button>
+          <button className="btn btn-sm menu-btn" aria-label={sideOpen || drawer ? "Close menu" : "Open menu"}
+            aria-expanded={sideOpen || drawer} onClick={toggleMenu}><Menu size={17} aria-hidden /></button>
           <div style={{ minWidth: 0 }}>
             <h1 style={{ fontSize: "1.45rem" }}>{title}</h1>
             {subtitle && <p className="muted small subtitle-hide" style={{ margin: "2px 0 0" }}>{subtitle}</p>}
@@ -312,6 +322,24 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
       <PopupHost />
     </div>
   );
+}
+/** 3-dot (⋮) row action menu: compact rows, actions in a popup. */
+export function ActionMenu({ label = "Actions", children }: { label?: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDoc); document.removeEventListener("keydown", onKey); };
+  }, [open ]);
+  return <span className="action-menu" ref={ref}>
+    <button type="button" className="btn btn-sm action-menu-btn" aria-label={label} aria-haspopup="menu"
+      aria-expanded={open} onClick={() => setOpen(!open)}><MoreVertical size={18} aria-hidden /></button>
+    {open && <span className="action-menu-pop" role="menu" onClick={() => setOpen(false)}>{children}</span>}
+  </span>;
 }
 export function PopupModal({ popup, storageKey, slug }: { popup: R | null; storageKey: string; slug?: string }) {
   const [dismissedKey, setDismissedKey] = useState("");

@@ -21,6 +21,7 @@ function PasswordField({ label, value, onChange, autoComplete, hint }: {
 export function Login() {
   const { err, node } = useMsg();
   const [form, setForm] = useState({ email: "", password: "", totpCode: "" });
+  const [challenge, setChallenge] = useState("");
   const [busy, setBusy] = useState(false);
   const { data } = useLoad("/api/me");
   return (<main className="pf6-auth"><div className="auth-wrap pf6-auth-wrap"><div className="auth-card pf6-auth-card">
@@ -30,18 +31,31 @@ export function Login() {
     <p className="muted">Panel owners log in here. Customers log in on their panel&apos;s own page.</p>
     {node}
     {data?.demo && <div className="toast"><strong>Demo mode.</strong> Try <code>tenant@demo.local</code> / <code>Tenant123!</code> or owner <code>owner@panelforge.local</code> / <code>Owner123!</code>. Demo data resets when the server restarts.</div>}
-    <form onSubmit={async (e) => {
+    {challenge ? <form onSubmit={async (e) => {
       e.preventDefault(); setBusy(true);
-      try { const r = await api("/api/auth/login", form); location.href = r.user.role === "owner" ? "/owner" : "/dashboard"; }
+      try { const r = await api("/api/auth/login", { challenge, totpCode: form.totpCode });
+        location.href = r.user.role === "owner" ? "/owner" : "/dashboard"; }
+      catch (ex) { err(ex); setBusy(false); }
+    }}>
+      <h2 style={{ fontSize: "1.35rem", marginBottom: 6 }}>Two-factor authentication</h2>
+      <p className="muted">Enter the 6-digit code from your authenticator app to finish logging in.</p>
+      <Field label="Authenticator code"><input className="input pf6-input" name="totpCode" inputMode="numeric" autoComplete="one-time-code" required autoFocus value={form.totpCode} onChange={(e) => setForm({ ...form, totpCode: e.target.value })} placeholder="123456…" /></Field>
+      <button className="pf6-btn pf6-btn-primary pf6-auth-btn" disabled={busy}>{busy ? <><Spinner /> Processing Request</> : "Verify & log in"}</button>
+      <p className="small muted" style={{ marginTop: 14 }}><button type="button" className="btn btn-sm"
+        onClick={() => { setChallenge(""); setForm({ ...form, totpCode: "" }); }}>Back to email & password</button></p>
+    </form> : <form onSubmit={async (e) => {
+      e.preventDefault(); setBusy(true);
+      try { const r = await api("/api/auth/login", { email: form.email, password: form.password });
+        if (r.requires2fa) { setChallenge(r.challenge); setBusy(false); }
+        else location.href = r.user.role === "owner" ? "/owner" : "/dashboard"; }
       catch (ex) { err(ex); setBusy(false); }
     }}>
       <Field label="Email"><input className="input pf6-input" type="email" name="email" autoComplete="email" spellCheck={false} required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
       <PasswordField label="Password" autoComplete="current-password" value={form.password} onChange={(v) => setForm({ ...form, password: v })} />
-      <Field label="Authenticator code (only if 2FA is on)"><input className="input pf6-input" name="totpCode" inputMode="numeric" autoComplete="one-time-code" value={form.totpCode} onChange={(e) => setForm({ ...form, totpCode: e.target.value })} placeholder="123456…" /></Field>
       <button className="pf6-btn pf6-btn-primary pf6-auth-btn" disabled={busy}>{busy ? <><Spinner /> Processing Request</> : "Log in"}</button>
       <p className="small muted" style={{ marginTop: 14 }}>Forgot your password? <Link href="/forgot-password"><strong>Reset it here</strong></Link>.</p>
       <p className="small muted">No account yet? <Link href="/signup"><strong>Create your panel free</strong></Link></p>
-    </form>
+    </form>}
     </div></div></div></main>);
 }
 

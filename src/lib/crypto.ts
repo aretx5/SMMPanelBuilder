@@ -60,6 +60,7 @@ function totpAt(secret: string, counter: number): string {
   const code = ((mac[offset] & 127) << 24) | (mac[offset + 1] << 16) | (mac[offset + 2] << 8) | mac[offset + 3];
   return String(code % 1000000).padStart(6, "0");
 }
+export const currentTotp = (secret: string) => totpAt(secret, Math.floor(Date.now() / 30000));
 export function verifyTotp(secret: string, code: string): boolean {
   const clean = String(code || "").replace(/\s/g, "");
   if (!/^\d{6}$/.test(clean) || !secret) return false;
