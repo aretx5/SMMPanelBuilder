@@ -43,7 +43,7 @@ export function panelAddress(slug: string, baseDomain?: string | null, customDom
   if (customDomain && domainStatus === "verified") return customDomain;
   const base = (baseDomain || "").trim().toLowerCase();
   if (base) return `${slug}.${base}`;
-  return `${slug}.yourdomain.com`;
+  return `smm-panel-builder.vercel.app/panel/${slug}`;
 }
 export const panelUrl = (slug: string, baseDomain?: string | null, customDomain?: string | null, domainStatus?: string | null) =>
   `https://${panelAddress(slug, baseDomain, customDomain, domainStatus)}`;

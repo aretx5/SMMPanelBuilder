@@ -28,7 +28,7 @@ function DashboardMock() {
   return (
     <div className="preview" aria-label="Preview of a PanelForge panel dashboard">
       <div className="preview-bar"><span className="dot" /><span className="dot" /><span className="dot" />
-        <span style={{ marginInlineStart: 8 }}>yourpanel.yourdomain.com</span>
+        <span style={{ marginInlineStart: 8 }}>smm-panel-builder.vercel.app/panel/yourpanel</span>
         <span className="chip chip-ok" style={{ marginInlineStart: "auto" }}>Live</span></div>
       <div className="mock">
         <div className="mock-side">
@@ -186,7 +186,7 @@ export function Home() {
         </div>
         <div className="card">
           <h3 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Honest pricing</h3>
-          <p className="muted">Start free with trial orders. A platform top-up of <strong>${fee}</strong> activates your panel for full selling, and the free plan takes <strong>5% commission only on completed orders</strong> — canceled or refunded orders cost you nothing. Upgrade any time for 0% commission.</p>
+          <p className="muted">Create free and sell from day one — no trial, no activation fee. The free plan takes <strong>5% commission only on completed orders</strong>, recorded in your wallet ledger. Canceled or refunded orders cost you nothing.</p>
           <div className="grid grid-3" style={{ marginTop: 16, gap: 10 }}>
             {(plans.data?.plans ?? []).map((p: R) => (
               <div key={p.id} className="card card-flat" style={{ padding: 14 }}>
@@ -251,7 +251,7 @@ export function Home() {
 export function Features() {
   const groups: [string, string[]][] = [
     ["Selling", ["New order with live server-priced total and per-user discounts", "Mass order (service|link|quantity per line)", "Drip-feed & subscriptions with runs and intervals", "Fast/guest order on the landing page when enabled", "Favourites, affiliate referrals and child-panel purchase", "Refill/cancel toggles per service, order log timeline"]],
-    ["Money", ["Free trial, activation wallet, commission only on completed orders", "Low-wallet warning, then orders pause before customers are charged", "Easypaisa, JazzCash, bank, crypto + Stripe/PayPal/NOWPayments settings", "Per-method fee, bonus, min/max and countries", "Promocodes: balance or deposit bonus with full rules", "Wallet ledger, statistics and CSV exports"]],
+    ["Money", ["Free to sell from day one — no trial, no activation fee", "Commission only on completed orders, full wallet ledger", "Easypaisa, JazzCash, bank, crypto + Stripe/PayPal/NOWPayments settings", "Per-method fee, bonus, min/max and countries", "Promocodes: balance or deposit bonus with full rules", "Wallet ledger, statistics and CSV exports"]],
     ["Management", ["Users, Orders, Services, Support, Statistics, Top Providers", "Setup: General, Providers, Payment Methods, Design, Managers, Language", "Support & FAQ, Integrations, Notifications, Pop-ups, Pages", "Orders: resend, change provider, partial/cancel refund with reason", "Services: profit calculator, category reorder, bulk edit, price-rise warning", "Providers: priority, low-balance alerts, API error log"]],
     ["Growth & trust", ["Child panels you sell to your customers", "Managers with server-enforced permissions and audit log", "Login-as-user / login-as-tenant with banner and audit", "2FA authenticator for customers", "PWA installable panel with offline shell", "Tenant isolation: same email can join different panels"]],
   ];
@@ -368,7 +368,7 @@ export function Pricing() {
       ))}
     </div>
     <div className="grid grid-3" style={{ marginTop: 22 }}>
-      {[[Wallet, "How activation works", `Top up your platform balance by $${fee} (Easypaisa/JazzCash/bank proof to support). The owner credits it with a ledger entry and your panel activates. The balance also covers future commission.`],
+      {[[Wallet, "Free to sell", "Your panel is live the moment you create it. No trial orders, no activation top-up — connect a provider, add payment methods and start selling."],
         [BadgePercent, "How commission works", "5% is deducted from your platform balance only when an order completes, exactly once. Canceled and refunded orders are never charged commission."],
         [ShieldCheck, "No lock-in", "Your customers pay you directly. Export transaction history as CSV any time. Upgrade, downgrade or leave — your data stays yours."]].map(([Icon, t, b]) => (
         <article key={String(t)} className="card"><span className="feature-ic"><Icon size={20} aria-hidden /></span>
@@ -383,8 +383,8 @@ const FAQS: [string, string][] = [
   ["Do I need coding or hosting?", "No. You create the panel here, it opens on a subdomain with its own landing page, and we run the servers, database and updates."],
   ["Where do services come from?", "You connect your own SMM provider with its API URL and key, then import its services with your markup. You can also sell custom services you deliver yourself, like logo design or editing."],
   ["How do my customers pay me?", "Money goes to you directly. Configure Easypaisa, JazzCash, bank or manual crypto in Admin → Payment Methods and approve proof, or paste your own Stripe, PayPal or NOWPayments keys for gateway checkout with verified-webhook credit. Balance credits exactly once, with fee/bonus/promo rules you set."],
-  ["What does the free plan cost?", "Create free and test with trial orders. A platform top-up (currently $10) activates full selling, then 5% commission on completed orders only, deducted from your platform wallet with a ledger. Low wallet warns first; new orders pause when commission cannot be covered. Canceled/refunded orders take no commission."],
-  ["Is my panel on a subdomain or a link?", "A real subdomain: yourname.yourdomain.com once the platform domain is attached, or your own custom domain. Until a domain is attached, a preview link keeps everything working and testable."],
+  ["What does the free plan cost?", "Nothing to start. Create free, sell immediately, 5% commission only on completed orders recorded in your platform wallet ledger. Orders are never blocked by trial or activation. Canceled/refunded orders take no commission."],
+  ["Is my panel on a subdomain or a link?", "A real subdomain: smm-panel-builder.vercel.app/panel/yourname once the platform domain is attached, or your own custom domain. Until a domain is attached, a preview link keeps everything working and testable."],
   ["Can I use my own domain?", "Yes. Add the domain in Admin → Domain, paste the exact DNS records we show, and press Verify. We check the real DNS records before marking it verified."],
   ["What is drip-feed?", "An order split into runs over time — for example 10,000 views in 10 runs of 1,000 every hour. Each run is charged when it starts; you can pause or cancel any time, and it pauses itself if balance runs out."],
   ["Can the same customer join two panels?", "Yes. Each panel has separate accounts, balances and orders, even for the same email address."],
@@ -417,14 +417,14 @@ export function Docs() {
         <li>Admin → Payment Methods: Easypaisa/JazzCash/bank details or Stripe/PayPal/NOWPayments keys, fee/bonus/min/max.</li>
         <li>Admin → Providers: add provider API URL + key, press Test, then Import services with your markup.</li>
         <li>Admin → Pop-ups + Promocodes + Announcements: welcome offer with targeting, schedule and stats.</li>
-        <li>Admin → My Wallet / Commission: top up activation. Share your subdomain link and approve payments in Payment Methods → Transactions.</li>
+        <li>Share your panel link (smm-panel-builder.vercel.app/panel/yourname) and approve payments in Payment Methods → Transactions.</li>
       </ol></section>
     <section style={{ marginTop: 34 }}><h2>Subdomains & custom domains</h2>
-      <p className="muted">Panels are subdomain-first: <code>yourname.yourdomain.com</code> is the landing page and <code>yourname.yourdomain.com/admin</code> is the admin. This needs a real domain attached to the platform with a wildcard record — it cannot work on a free <code>*.vercel.app</code> address. Platform owner steps:</p>
+      <p className="muted">Panels are subdomain-first: <code>smm-panel-builder.vercel.app/panel/yourname</code> is the landing page and <code>smm-panel-builder.vercel.app/panel/yourname/admin</code> is the admin. This needs a real domain attached to the platform with a wildcard record — it cannot work on a free <code>*.vercel.app</code> address. Platform owner steps:</p>
       <ol className="muted" style={{ display: "grid", gap: 9, paddingInlineStart: 20 }}>
-        <li>Buy/attach your domain in Vercel → Project → Settings → Domains, including <code>*.yourdomain.com</code> (commercial wildcard use needs a paid Vercel plan).</li>
+        <li>Buy/attach your domain in Vercel → Project → Settings → Domains, including <code>*.your-domain.com</code> (commercial wildcard use needs a paid Vercel plan).</li>
         <li>At your DNS provider add: <code>A @ → 76.76.21.21</code> (or the value Vercel shows) and <code>CNAME * → cname.vercel-dns.com</code>.</li>
-        <li>Set env <code>NEXT_PUBLIC_BASE_DOMAIN=yourdomain.com</code> in Vercel and redeploy. Every panel subdomain then works with zero code change.</li>
+        <li>Set env <code>NEXT_PUBLIC_BASE_DOMAIN=your-domain.com</code> in Vercel and redeploy. Every panel subdomain then works with zero code change.</li>
         <li>Tenants can also connect their own domain in Admin → Domain with guided CNAME + TXT verification.</li>
       </ol></section>
     <section style={{ marginTop: 34 }}><h2>Panel API (SMM API v2)</h2>
@@ -462,7 +462,7 @@ export function Contact() {
     <div>
       <span className="eyebrow">Support</span>
       <h1 style={{ fontSize: "2.5rem", marginTop: 12 }}>Talk to a human</h1>
-      <p className="muted" style={{ fontSize: "1.05rem" }}>Panel owners: include your panel subdomain so we can find your account quickly. Activation top-ups, domain help, provider issues — send the details and we reply by email.</p>
+      <p className="muted" style={{ fontSize: "1.05rem" }}>Panel owners: include your panel subdomain so we can find your account quickly. Domain help, provider issues, payment questions — send the details and we reply by email.</p>
       <div style={{ display: "grid", gap: 10, marginTop: 20 }}>
         {[[LifeBuoy, "Registered owners first", "Support is prioritised for panel owners after registration."],
           [Search, "Check the FAQ first", "Most launch questions are answered plainly on the FAQ page."],
@@ -481,7 +481,7 @@ export function Contact() {
       }}>
         <Field label="Your name"><input className="input" name="name" autoComplete="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></Field>
         <Field label="Email"><input className="input" name="email" type="email" autoComplete="email" spellCheck={false} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required /></Field>
-        <Field label="Subject"><input className="input" name="subject" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} placeholder="Example: activation top-up, yourpanel subdomain…" /></Field>
+        <Field label="Subject"><input className="input" name="subject" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} placeholder="Example: domain help, provider issue…" /></Field>
         <Field label="Message"><textarea className="input" name="message" value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} required /></Field>
         <BusyBtn busy={busy} busyLabel="Sending…">Send message</BusyBtn>
       </form>

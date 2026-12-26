@@ -48,8 +48,57 @@ export function ThemeToggle() {
     </button>
   );
 }
-export function Logo({ name = "PanelForge", href = "/", mark }: { name?: string; href?: string; mark?: string }) {
-  return <Link className="logo" href={href}><span className="logo-mark" aria-hidden>{mark ? mark.slice(0, 1).toUpperCase() : <Layers size={19} />}</span><span className="logo-text">{name}</span></Link>;
+export function Logo({ name = "PanelForge", href = "/", mark, logoUrl }: { name?: string; href?: string; mark?: string; logoUrl?: string }) {
+  return <Link className="logo" href={href}><span className="logo-mark" aria-hidden>{logoUrl ? <img src={logoUrl} alt="" /> : mark ? mark.slice(0, 1).toUpperCase() : <Layers size={21} />}</span><span className="logo-text">{name}</span></Link>;
+}
+const NAV_COLORS = ["#4f46e5","#0891b2","#db2777","#ea580c","#16a34a","#7c3aed","#ca8a04","#dc2626","#0d9488","#2563eb","#c026d3","#65a30d"];
+export const navColor = (i: number) => NAV_COLORS[i % NAV_COLORS.length];
+/** Brand social badge (inline SVG, brand colour). Custom uploaded icon wins. */
+export function SocialBadge({ name = "", iconUrl, size }: { name?: string; iconUrl?: string; size?: number }) {
+  const n = name.toLowerCase();
+  const brand = /youtube|yt\b/.test(n) ? ["#ff0000", "M23 12s0-3.85-.5-5.7a2.9 2.9 0 0 0-2-2C18.7 3.75 12 3.75 12 3.75s-6.7 0-8.5.55a2.9 2.9 0 0 0-2 2C1 8.15 1 12 1 12s0 3.85.5 5.7a2.9 2.9 0 0 0 2 2c1.8.55 8.5.55 8.5.55s6.7 0 8.5-.55a2.9 2.9 0 0 0 2-2c.5-1.85.5-5.7.5-5.7ZM9.75 15.5v-7L15.5 12l-5.75 3.5Z"]
+    : /instagram|insta/.test(n) ? ["#e1306c", "M12 2.2c3.2 0 3.6 0 4.9.07 3.25.15 4.77 1.7 4.92 4.92.06 1.27.07 1.65.07 4.81s0 3.54-.07 4.81c-.15 3.23-1.66 4.77-4.92 4.92-1.3.06-1.7.07-4.9.07s-3.6 0-4.86-.07c-3.26-.15-4.77-1.7-4.92-4.92C2.2 15.54 2.2 15.16 2.2 12s0-3.54.07-4.81C2.42 3.97 3.94 2.42 7.2 2.27 8.46 2.2 8.8 2.2 12 2.2Zm0 3.6a6.2 6.2 0 1 0 0 12.4 6.2 6.2 0 0 0 0-12.4Zm0 10.22a4.02 4.02 0 1 1 0-8.04 4.02 4.02 0 0 1 0 8.04Zm6.4-11.85a1.45 1.45 0 1 0 0 2.9 1.45 1.45 0 0 0 0-2.9Z"]
+    : /tiktok/.test(n) ? ["#111111", "M19.6 6.7a5.1 5.1 0 0 1-3.5-4.2V2h-3.4v13.7a2.9 2.9 0 1 1-2-2.75V9.4a6.3 6.3 0 1 0 5.4 6.3V8.6a8.3 8.3 0 0 0 4.6 1.4V6.6c-.4 0-.75.03-1.1.1Z"]
+    : /facebook|fb\b/.test(n) ? ["#1877f2", "M22 12a10 10 0 1 0-11.6 9.9v-7H7.9V12h2.5V9.8c0-2.5 1.5-3.9 3.8-3.9 1.1 0 2.2.2 2.2.2v2.5h-1.3c-1.2 0-1.6.8-1.6 1.6V12h2.8l-.45 2.9h-2.35v7A10 10 0 0 0 22 12Z"]
+    : /telegram/.test(n) ? ["#229ed9", "M21.9 4.4 19 19.1c-.2 1-.8 1.2-1.7.75l-4.6-3.4-2.2 2.15c-.25.25-.46.46-.94.46l.34-4.85 8.83-7.98c.38-.34-.08-.53-.6-.19L7.2 12.9 2.5 11.44c-1.02-.32-1.04-1.02.21-1.5l18.35-7.08c.85-.32 1.6.2 1.32 1.54Z"]
+    : /whatsapp/.test(n) ? ["#25d366", "M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm5.2 14.2c-.2.6-1.3 1.2-1.8 1.25-.46.05-1.04.2-3.5-.74-2.95-1.16-4.83-4.18-4.98-4.37-.15-.2-1.19-1.58-1.19-3.02s.76-2.15 1.03-2.44c.27-.3.6-.37.8-.37h.57c.18 0 .43-.07.67.5l.92 2.24c.08.17.14.37.02.6l-.41.6-.44.48c-.15.15-.3.31-.13.61.17.3.76 1.25 1.63 2.02 1.12 1 2.07 1.32 2.36 1.47.3.15.47.13.64-.08l1-1.17c.2-.27.4-.22.68-.13l2.1 1c.28.14.47.2.54.32.07.11.07.66-.14 1.26Z"]
+    : /twitter|\bx\b/.test(n) ? ["#000000", "M18.9 2H22l-6.8 7.8L23.2 22h-6.3l-4.9-6.4L6.4 22H3.3l7.3-8.3L2.8 2h6.4l4.4 5.9L18.9 2Zm-1.1 18h1.7L7.1 3.9H5.3L17.8 20Z"]
+    : /spotify/.test(n) ? ["#1db954", "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.6 14.4a.75.75 0 0 1-1 .25c-2.9-1.77-6.5-2.17-10.8-1.19a.75.75 0 1 1-.34-1.46c4.7-1.07 8.7-.6 11.9 1.35.34.21.44.7.24 1.05Zm1.35-3a.94.94 0 0 1-1.29.31c-3.3-2.03-8.34-2.62-12.25-1.44a.94.94 0 0 1-.54-1.8c4.47-1.36 10.02-.7 13.77 1.64.4.25.52.86.31 1.29Zm.11-3.12C14.1 7.95 7.6 7.7 3.9 8.83a1.12 1.12 0 1 1-.66-2.15c4.24-1.29 11.36-1.02 15.9 1.68a1.12 1.12 0 0 1-1.08 1.92Z"]
+    : /discord/.test(n) ? ["#5865f2", "M20.3 4.4A19.8 19.8 0 0 0 15.4 3l-.24.48a18 18 0 0 1 4.1 2.05 15.6 15.6 0 0 0-14.5 0A18 18 0 0 1 8.85 3.48L8.6 3a19.7 19.7 0 0 0-4.9 1.5C.6 9.2-.24 13.8.1 18.3a19.9 19.9 0 0 0 6 3.03l.49-.8a12.9 12.9 0 0 1-1.95-.93l.47-.37a14.2 14.2 0 0 0 12.1 0l.47.37c-.62.36-1.27.67-1.95.93l.48.8a19.8 19.8 0 0 0 6-3.03c.4-5.2-.7-9.7-3.2-13.9ZM8.7 15.3c-1.17 0-2.13-1.07-2.13-2.4s.94-2.4 2.13-2.4c1.2 0 2.16 1.08 2.13 2.4 0 1.33-.94 2.4-2.13 2.4Zm6.6 0c-1.17 0-2.13-1.07-2.13-2.4s.94-2.4 2.13-2.4c1.2 0 2.16 1.08 2.13 2.4 0 1.33-.94 2.4-2.13 2.4Z"]
+    : /twitch/.test(n) ? ["#9146ff", "M4.3 1 1.5 5.7v16h5.6V25h3.4l2.8-3.3h4.4L23 16.4V1H4.3Zm16.9 14-3 3.6h-6.1l-2.8 3.3v-3.3H4.3V3.4h16.9V15ZM17.3 7.6v5.6h-2.5V7.6h2.5Zm-6.3 0v5.6H8.5V7.6H11Z"]
+    : /snapchat/.test(n) ? ["#eab308", "M12 2c3 0 5.4 2.3 5.4 5.6 0 .8-.06 1.7-.1 2.5.4.2 1 .2 1.5-.1.5-.3 1.2.2 1 .8-.1.5-.9 1-1.5 1.4-.3.2-.5.6-.3 1 .5 1 1.6 1.9 2.8 2.2.5.1.6.8.2 1.1-.7.5-1.8.7-2.8.7-.3.6-.7 1-1.4 1-.9 0-1.3-.5-2.2-.5s-1.3.5-2.2.5c-.7 0-1.1-.4-1.4-1-1 0-2.1-.2-2.8-.7-.4-.3-.3-1 .2-1.1 1.2-.3 2.3-1.2 2.8-2.2.2-.4 0-.8-.3-1-.6-.4-1.4-.9-1.5-1.4-.2-.6.5-1.1 1-.8.5.3 1.1.3 1.5.1C6.66 9.3 6.6 8.4 6.6 7.6 6.6 4.3 9 2 12 2Z"]
+    : /linkedin/.test(n) ? ["#0a66c2", "M20.45 20.45h-3.55v-5.57c0-1.33-.03-3.04-1.85-3.04-1.86 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.41v1.56h.05c.47-.9 1.63-1.85 3.36-1.85 3.6 0 4.27 2.37 4.27 5.45v6.29ZM5.34 7.43a2.06 2.06 0 1 1 0-4.12 2.06 2.06 0 0 1 0 4.12ZM7.12 20.45H3.56V9h3.56v11.45Z"]
+    : /pinterest/.test(n) ? ["#e60023", "M12 2a10 10 0 0 0-3.64 19.32c-.05-.82-.1-2.07.02-2.97l1.17-4.96s-.3-.6-.3-1.48c0-1.39.8-2.42 1.81-2.42.85 0 1.27.64 1.27 1.41 0 .86-.55 2.14-.83 3.33-.24 1 .5 1.81 1.48 1.81 1.78 0 3.15-1.88 3.15-4.59 0-2.4-1.72-4.08-4.19-4.08a4.34 4.34 0 0 0-4.52 4.35c0 .86.33 1.79.75 2.29a.3.3 0 0 1 .07.29l-.28 1.13c-.04.18-.15.22-.34.13-1.25-.58-2.03-2.4-2.03-3.87 0-3.15 2.29-6.04 6.6-6.04 3.46 0 6.16 2.47 6.16 5.77 0 3.45-2.17 6.22-5.19 6.22-1.01 0-1.97-.53-2.3-1.15l-.62 2.38c-.23.87-.84 1.96-1.25 2.62A10 10 0 1 0 12 2Z"]
+    : ["#4f46e5", "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm7 6h-3a15.6 15.6 0 0 0-1.4-3.6A8 8 0 0 1 19 8ZM12 4a14 14 0 0 1 1.9 4h-3.8A14 14 0 0 1 12 4ZM4.3 14a8.2 8.2 0 0 1 0-4h3.3a16.5 16.5 0 0 0 0 4H4.3Zm.7 2h3a15.6 15.6 0 0 0 1.4 3.6A8 8 0 0 1 5 16Zm3-8H5a8 8 0 0 1 4.4-3.6A15.6 15.6 0 0 0 8 8Zm4 12a14 14 0 0 1-1.9-4h3.8A14 14 0 0 1 12 20Zm2.3-6H9.7a14.5 14.5 0 0 1 0-4h4.6a14.5 14.5 0 0 1 0 4Zm.3 5.6A15.6 15.6 0 0 0 16 16h3a8 8 0 0 1-4.4 3.6ZM16.4 14a16.5 16.5 0 0 0 0-4h3.3a8.2 8.2 0 0 1 0 4h-3.3Z"];
+  return <span className="social-badge" style={{ background: brand[0], ...(size ? { width: size, height: size } : {}) }} aria-hidden>
+    {iconUrl ? <img src={iconUrl} alt="" /> : <svg viewBox="0 0 24 24" fill="currentColor"><path d={brand[1]} /></svg>}
+  </span>;
+}
+/** Upload an image (logo/icon) — stored via API (Neon media table now,
+    object-storage bucket when its env vars are configured). */
+export function ImageUpload({ slug, value, onChange, label = "Upload image" }: {
+  slug: string; value?: string; onChange: (url: string) => void; label?: string;
+}) {
+  const [busy, setBusy] = useState(false); const [errText, setErrText] = useState("");
+  return <div className="row">
+    {value ? <img src={value} alt="" className="pay-logo" /> : null}
+    <label className="btn btn-sm" style={{ cursor: "pointer" }}>{busy ? "Uploading…" : label}
+      <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif" hidden onChange={async (e) => {
+        const file = e.target.files?.[0]; if (!file) return;
+        if (file.size > 512 * 1024) { setErrText("Image must be under 512 KB."); return; }
+        setBusy(true); setErrText("");
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = reject; r.readAsDataURL(file);
+          });
+          const res = await action({ action: "a.media-upload", slug, dataUrl, kind: "image" });
+          onChange(res.url);
+        } catch (ex) { setErrText(ex instanceof Error ? ex.message : "Upload failed."); }
+        setBusy(false);
+      }} /></label>
+    {value && <button type="button" className="btn btn-sm" onClick={() => onChange("")}>Remove</button>}
+    {errText && <span className="small" style={{ color: "var(--red)" }}>{errText}</span>}
+  </div>;
 }
 export function Header() {
   const { data } = useLoad("/api/me");
@@ -115,7 +164,10 @@ export function Empty({ title, body }: { title: string; body?: string }) {
 export function Loading({ label = "Loading…" }: { label?: string }) {
   return (
     <div aria-live="polite" aria-label={label}>
-      <div className="row" style={{ marginBottom: 16 }}><Spinner /><span className="muted" style={{ fontWeight: 600 }}>{label}</span></div>
+      <div style={{ display: "grid", placeItems: "center", gap: 12, padding: "34px 0 22px" }}>
+        <span className="boot-ring" aria-hidden />
+        <span className="muted" style={{ fontWeight: 700 }}>{label}</span>
+      </div>
       <div className="grid grid-4" style={{ marginBottom: 16 }}>{[1, 2, 3, 4].map((i) => <div key={i} className="skeleton" style={{ height: 92 }} />)}</div>
       <div className="skeleton" style={{ height: 180, marginBottom: 12 }} />
       <div className="skeleton" style={{ height: 120 }} />
@@ -199,7 +251,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
           <span key={n.key} style={{ display: "contents" }}>
             {head && <span className="side-head">{head}</span>}
             <button className={`side-link ${tab === n.key ? "active" : ""}`} onClick={() => go(n.key)} aria-current={tab === n.key ? "page" : undefined}>
-              {n.icon}<span className="side-label">{n.label}</span>
+              <span className="side-ic" style={{ background: navColor(i) }}>{n.icon}</span><span className="side-label">{n.label}</span>
             </button>
           </span>
         );
@@ -217,14 +269,14 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
   return (
     <div className={`shell density-${theme.density}`} data-layout={theme.layout} style={tenant ? themeStyle(tenant) : undefined}>
       <aside className="sidebar">
-        <Logo name={tenant?.logo_text || tenant?.name || "PanelForge"} href={tenant ? `/panel/${tenant.slug}` : "/"} mark={tenant?.name} />
+        <Logo name={tenant?.logo_text || tenant?.name || "PanelForge"} href={tenant ? `/panel/${tenant.slug}` : "/"} mark={tenant?.name} logoUrl={tenant?.logo_url} />
         <div style={{ height: 16 }} />
         {navList}
         {foot}
       </aside>
       <main className="main">
         <div className="topbar"><div className="topbar-in">
-          <button className="btn btn-sm" aria-label="Open menu" onClick={() => setDrawer(true)}><Menu size={17} aria-hidden /></button>
+          <button className="btn btn-sm menu-btn" aria-label="Open menu" onClick={() => setDrawer(true)}><Menu size={17} aria-hidden /></button>
           <div style={{ minWidth: 0 }}>
             <h1 style={{ fontSize: "1.45rem" }}>{title}</h1>
             {subtitle && <p className="muted small" style={{ margin: "2px 0 0" }}>{subtitle}</p>}
@@ -235,9 +287,6 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
           </div>
         </div></div>
         <div className="main-inner">
-          <div className="tabrow" role="tablist" aria-label="Sections">
-            {nav.map((n) => <button key={n.key} role="tab" aria-selected={tab === n.key} className={`btn btn-sm ${tab === n.key ? "btn-primary" : ""}`} onClick={() => go(n.key)}>{n.label}</button>)}
-          </div>
           {children}
         </div>
       </main>
@@ -245,7 +294,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
         <div className="drawer-back" onClick={() => setDrawer(false)} aria-hidden />
         <aside className="drawer" aria-label="Menu">
           <div className="spread">
-            <Logo name={tenant?.logo_text || tenant?.name || "PanelForge"} href={tenant ? `/panel/${tenant.slug}` : "/"} mark={tenant?.name} />
+            <Logo name={tenant?.logo_text || tenant?.name || "PanelForge"} href={tenant ? `/panel/${tenant.slug}` : "/"} mark={tenant?.name} logoUrl={tenant?.logo_url} />
             <button className="btn btn-sm" aria-label="Close menu" onClick={() => setDrawer(false)}><X size={16} aria-hidden /></button>
           </div>
           <div style={{ height: 14 }} />
@@ -254,7 +303,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
         </aside>
       </>}
       <nav className="bottomnav" aria-label="Main">
-        {bottom.map((n) => <button key={n.key} className={tab === n.key ? "active" : ""} onClick={() => go(n.key)}>{n.icon}<span>{n.label}</span></button>)}
+        {bottom.map((n, i) => <button key={n.key} className={tab === n.key ? "active" : ""} onClick={() => go(n.key)}><span className="side-ic" style={{ background: navColor(i) }}>{n.icon}</span><span>{n.label}</span></button>)}
       </nav>
     </div>
   );

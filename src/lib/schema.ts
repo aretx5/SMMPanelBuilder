@@ -127,6 +127,18 @@ CREATE INDEX IF NOT EXISTS idx_popups_tenant ON popups(tenant_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_tenant_pages_tenant ON tenant_pages(tenant_id, status, sort);
 CREATE INDEX IF NOT EXISTS idx_managers_tenant ON tenant_managers(tenant_id, email);
 CREATE INDEX IF NOT EXISTS idx_platform_topups_status ON platform_topups(status, created_at DESC);
+
+-- v3 redesign additions (idempotent): media uploads, logos, custom icons, SEO
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS logo_url text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS seo_title text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS seo_description text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS seo_keywords text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS og_image_url text NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN IF NOT EXISTS icon_url text NOT NULL DEFAULT '';
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS icon_url text NOT NULL DEFAULT '';
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS logo_url text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS media_assets (id text PRIMARY KEY, tenant_id text, kind text NOT NULL DEFAULT 'image', mime text NOT NULL DEFAULT 'image/png', data_url text NOT NULL DEFAULT '', storage_key text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_media_tenant ON media_assets(tenant_id, created_at DESC);
 `;
 export const RLS_SQL = `
 -- Row-level security policies for a least-privilege (non-owner) app role.

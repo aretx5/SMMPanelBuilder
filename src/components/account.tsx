@@ -91,14 +91,14 @@ export function CreatePanel() {
           const name = e.target.value;
           setForm((f) => ({ ...f, name, slug: f.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) }));
         }} placeholder="Example: BoostBazaar…" /></Field>
-        <Field label="Subdomain" hint={form.slug && slugState ? (slugState.available ? `✓ ${form.slug}.${stats.data?.baseDomain || "yourdomain.com"} is available` : slugState.reason) : "3–30 lowercase letters, numbers or hyphens. This becomes your panel address."}>
+        <Field label="Subdomain" hint={form.slug && slugState ? (slugState.available ? `✓ ${form.slug}.${stats.data?.baseDomain || "smm-panel-builder.vercel.app/panel"} is available` : slugState.reason) : "3–30 lowercase letters, numbers or hyphens. This becomes your panel address."}>
           <div className="row" style={{ flexWrap: "nowrap" }}>
             <input className="input" name="slug" spellCheck={false} autoComplete="off" required value={form.slug}
               onChange={(e) => setForm({ ...form, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") })} placeholder="yourpanel…" />
-            <span className="chip" style={{ whiteSpace: "nowrap" }}>.{stats.data?.baseDomain || "yourdomain.com"}</span>
+            <span className="chip" style={{ whiteSpace: "nowrap" }}>.{stats.data?.baseDomain || "smm-panel-builder.vercel.app/panel"}</span>
           </div>
         </Field>
-        {!stats.data?.baseDomain && <div className="toast">Your address will be <strong>{form.slug || "yourpanel"}.yourdomain.com</strong> once the platform domain is attached. Until then a preview link opens your panel — same panel, same data, nothing to redo.</div>}
+        {!stats.data?.baseDomain && <div className="toast">Your panel address: <strong>smm-panel-builder.vercel.app/panel/{form.slug || "yourpanel"}</strong> — live instantly. Attach your own domain later for a true subdomain, same panel, same data.</div>}
         <Field label="Theme — changes layout, not just colour">
           <div className="grid grid-2" style={{ gap: 12 }}>
             {THEMES.map((t) => (
@@ -147,7 +147,7 @@ export function CreatePanel() {
         </div>
         <div className="preview" aria-label="Live preview" style={{ maxWidth: device === "mobile" ? 390 : undefined, marginInline: device === "mobile" ? "auto" : undefined }}>
           <div className="preview-bar"><span className="dot" /><span className="dot" /><span className="dot" />
-            <span style={{ marginInlineStart: 8 }}>{form.slug || "yourpanel"}.{stats.data?.baseDomain || "yourdomain.com"}</span></div>
+            <span style={{ marginInlineStart: 8 }}>{form.slug || "yourpanel"}.{stats.data?.baseDomain || "smm-panel-builder.vercel.app/panel"}</span></div>
           <div style={{ padding: 14, background: darkPrev ? "#10160f" : theme.paper }}>
             <ThemePreview theme={theme} accent={form.accent} name={form.name || "Your Panel"} dark={darkPrev} />
             <div style={{ padding: "16px 4px 4px", color: darkPrev ? "#e9efe9" : theme.ink, fontFamily: theme.font }}>
@@ -165,7 +165,7 @@ export function CreatePanel() {
             <li>Provider import with markup, or custom services</li>
             <li>Easypaisa/JazzCash/bank/crypto payment methods with bonuses</li>
             <li>Drip-feed, promocodes, pop-ups, announcements, reseller API</li>
-            <li>Free trial orders, then ${stats.data?.activationFee ?? "10"} activation top-up and 5% only on completed orders</li>
+            <li>Free to sell from day one — no trial, no activation fee, 5% only on completed orders</li>
           </ul>
         </div>
       </div>
@@ -199,7 +199,7 @@ export function Dashboard() {
                 {!p.base_domain && !p.custom_domain && <> · <Link href={`/panel/${p.slug}`}>preview link</Link> until domain attaches</>}
                 {p.custom_domain && <> · Domain: {p.custom_domain} ({p.domain_status})</>}
                 <br />Plan: <strong>{p.plan_id}</strong> · Theme: {themeBySlug(p.theme).name} · Landing: {p.landing_layout}
-                <br />Platform wallet: <span className="tnum">{money(p.platform_balance)}</span> · {p.wallet?.activated ? "Activated" : `Trial (${p.wallet?.trialRemaining ?? 0} orders left, $${data.activationFee ?? "10"} to activate)`}
+                <br />Platform wallet: <span className="tnum">{money(p.platform_balance)}</span> · "Live — free to sell"
                 {p.wallet?.lowBalance && <strong style={{ color: "var(--red)" }}> · LOW WALLET</strong>}
                 <br />Today: {p.today_orders ?? 0} orders · {money(p.today_revenue ?? 0)} revenue
               </p>
@@ -237,14 +237,14 @@ function Billing({ panels, data: me }: { panels: R[]; data: R }) {
     <div className="card">
       <h2 style={{ fontSize: "1.3rem", marginBottom: 10 }}>How billing works</h2>
       <ul className="muted" style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 6 }}>
-        <li>Free create + trial orders. Activation top-up is ${me.activationFee ?? "10"} into your platform wallet.</li>
+        <li>Free create, live instantly. No trial, no activation fee.</li>
         <li>Commission (default 5%, or your plan/custom rate) deducts only when an order completes, with a ledger entry.</li>
         <li>Low wallet warning shows in admin; new orders pause when the wallet cannot cover estimated commission.</li>
         <li>Top up in panel admin → My Wallet / Commission with payment proof; owner approval credits exactly once.</li>
         <li>Monthly plans are applied by the owner after payment confirmation.</li>
       </ul>
       {panels.map((p) => <p key={p.id} className="tnum" style={{ margin: "12px 0 0" }}><strong>{p.name}</strong> — plan {p.plan_id}, wallet {money(p.platform_balance)},
-        {p.wallet?.activated ? " activated" : ` trial ${p.wallet?.trialRemaining ?? 0} left`}
+         live
         {" "}<Link className="btn btn-sm" href={`/panel/${p.slug}/admin?tab=wallet`}>Top up</Link></p>)}
       {(me.topups ?? []).length > 0 && <div style={{ marginTop: 16 }}>
         <strong className="small">Your top-ups</strong>
@@ -281,7 +281,7 @@ export function Owner() {
             { key: "tenants", label: "Tenants", icon: <Users size={18} aria-hidden /> },
             { key: "topups", label: "Top-ups", icon: <Wallet size={18} aria-hidden /> },
             { key: "top-providers", label: "Top Providers", icon: <Trophy size={18} aria-hidden /> },
-            { key: "plans", label: "Plans & Activation", icon: <CreditCard size={18} aria-hidden /> },
+            { key: "plans", label: "Plans & Commission", icon: <CreditCard size={18} aria-hidden /> },
             { key: "broadcast", label: "Broadcast", icon: <Megaphone size={18} aria-hidden /> },
             { key: "abuse", label: "Abuse", icon: <Ban size={18} aria-hidden /> },
             { key: "audit", label: "Audit log", icon: <ScrollText size={18} aria-hidden /> }]}
@@ -347,7 +347,7 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
     <article className="card">
       <div className="spread">
         <div><h3 style={{ fontSize: "1.2rem" }}>{t.name} <span className="muted small">{t.address}</span></h3>
-          <p className="small muted" style={{ margin: "4px 0 0" }}>Owner {t.owner_email} · Plan {t.plan_id} · {t.wallet?.activated ? "Activated" : `Trial ${t.wallet?.trialRemaining ?? 0} left`} · Wallet <span className="tnum">{money(t.platform_balance)}</span>
+          <p className="small muted" style={{ margin: "4px 0 0" }}>Owner {t.owner_email} · Plan {t.plan_id} · Live · Wallet <span className="tnum">{money(t.platform_balance)}</span>
           {t.wallet?.lowBalance && <strong style={{ color: "var(--red)" }}> · LOW</strong>} · Commission {t.wallet?.commissionPct ?? 5}%{t.commission_pct_override != null ? " (custom)" : ""}
           {t.custom_domain && <> · {t.custom_domain} ({t.domain_status})</>}</p></div>
         <StatusChip status={t.status} />
@@ -422,15 +422,15 @@ function PlatformSettings({ data, run }: { data: R; run: (b: R, m: string) => Pr
   const [low, setLow] = useState(String(data.lowWalletThreshold ?? "2"));
   return (
     <div className="grid grid-2" style={{ marginTop: 16, alignItems: "start" }}>
-      <form className="card" onSubmit={(e) => { e.preventDefault(); run({ action: "o.platform-settings", activationFee: Number(fee), trialOrderLimit: Number(trial), lowWalletThreshold: Number(low) }, "Activation settings saved."); }}>
-        <h2 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Activation &amp; trial</h2>
-        <p className="muted small">Free create + trial orders. Panels activate when wallet reaches the fee (auto on top-up approval), or manually. Commission default 5% on completed orders; per-tenant custom % overrides plan.</p>
+      <form className="card" onSubmit={(e) => { e.preventDefault(); run({ action: "o.platform-settings", activationFee: Number(fee), trialOrderLimit: Number(trial), lowWalletThreshold: Number(low) }, "Settings saved."); }}>
+        <h2 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Free selling &amp; commission</h2>
+        <p className="muted small">Panels are free and live instantly — no trial, no activation fee, orders never blocked. Commission default 5% on completed orders; per-tenant custom % overrides plan.</p>
         <div className="grid grid-3">
-          <Field label="Activation fee (USD)"><input className="input" name="fee" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} /></Field>
-          <Field label="Trial orders"><input className="input" name="trial" inputMode="numeric" value={trial} onChange={(e) => setTrial(e.target.value)} /></Field>
+          <Field label="Activation fee (kept 0 = free)"><input className="input" name="fee" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} /></Field>
+          <Field label="Trial orders (unused — free selling)"><input className="input" name="trial" inputMode="numeric" value={trial} onChange={(e) => setTrial(e.target.value)} /></Field>
           <Field label="Low wallet below (USD)"><input className="input" name="low" inputMode="decimal" value={low} onChange={(e) => setLow(e.target.value)} /></Field>
         </div>
-        <button className="btn btn-primary">Save activation settings</button>
+        <button className="btn btn-primary">Save settings</button>
       </form>
       <div className="card">
         <h2 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Subdomain hosting</h2>
@@ -439,9 +439,9 @@ function PlatformSettings({ data, run }: { data: R; run: (b: R, m: string) => Pr
         ) : (<>
           <p className="muted small">No base domain yet — panels use preview links. To switch on true subdomains:</p>
           <ol className="muted small" style={{ paddingInlineStart: 18, display: "grid", gap: 5, margin: 0 }}>
-            <li>Add your domain + <code>*.yourdomain.com</code> in Vercel → Settings → Domains.</li>
+            <li>Add your domain + <code>*.your-domain.com</code> in Vercel → Settings → Domains.</li>
             <li>DNS: <code>A @ 76.76.21.21</code>, <code>CNAME * cname.vercel-dns.com</code> (or records Vercel shows).</li>
-            <li>Set <code>NEXT_PUBLIC_BASE_DOMAIN=yourdomain.com</code> in Vercel env and redeploy.</li>
+            <li>Set <code>NEXT_PUBLIC_BASE_DOMAIN=your-domain.com</code> in Vercel env and redeploy.</li>
             <li>Wildcard/commercial hosting may need a paid Vercel plan.</li>
           </ol>
         </>)}

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare } from "lucide-react";
-import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, downloadCsv, ImpersonationBanner, Pager, type R } from "./ui";
+import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, type R } from "./ui";
 import { THEMES, CURRENCIES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 export function Admin({ slug }: { slug: string }) {
@@ -22,52 +22,39 @@ export function Admin({ slug }: { slug: string }) {
     return r;
   };
   const nav = [
-    { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} aria-hidden />, group: "Main" },
-    { key: "customers", label: "Users", icon: <Users size={18} aria-hidden /> },
-    { key: "orders", label: "Orders", icon: <ListOrdered size={18} aria-hidden /> },
-    { key: "services", label: "Services", icon: <Layers size={18} aria-hidden /> },
-    { key: "tickets", label: "Support", icon: <LifeBuoy size={18} aria-hidden /> },
-    { key: "statistics", label: "Statistics", icon: <BarChart3 size={18} aria-hidden /> },
-    { key: "top-providers", label: "Top Providers", icon: <Trophy size={18} aria-hidden /> },
-    { key: "settings", label: "General", icon: <Settings2 size={18} aria-hidden />, group: "Setup" },
-    { key: "providers", label: "Providers", icon: <Plug size={18} aria-hidden /> },
-    { key: "payments", label: "Payment Methods", icon: <Wallet size={18} aria-hidden /> },
-    { key: "appearance", label: "Design", icon: <Palette size={18} aria-hidden /> },
-    { key: "managers", label: "Managers", icon: <UserCog size={18} aria-hidden /> },
-    { key: "language", label: "Language", icon: <Languages size={18} aria-hidden /> },
-    { key: "support-faq", label: "Support & FAQ", icon: <MessageSquare size={18} aria-hidden /> },
-    { key: "integrations", label: "Integrations", icon: <Blocks size={18} aria-hidden /> },
-    { key: "notifications", label: "Notifications", icon: <BellRing size={18} aria-hidden /> },
-    { key: "coupons", label: "Promocodes", icon: <TicketPercent size={18} aria-hidden />, group: "Grow" },
-    { key: "popups", label: "Pop-ups", icon: <Megaphone size={18} aria-hidden /> },
-    { key: "announce", label: "Announcements", icon: <Megaphone size={18} aria-hidden /> },
-    { key: "child-panels", label: "Child Panels", icon: <Store size={18} aria-hidden /> },
-    { key: "pages", label: "Pages", icon: <FileText size={18} aria-hidden /> },
-    { key: "domain", label: "Domain", icon: <Globe size={18} aria-hidden /> },
-    { key: "wallet", label: "My Wallet / Commission", icon: <Wallet size={18} aria-hidden />, group: "Money & API" },
-    { key: "drip", label: "Drip-feed", icon: <Repeat size={18} aria-hidden /> },
-    { key: "api", label: "API Settings", icon: <Code2 size={18} aria-hidden /> },
+    { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={20} aria-hidden />, group: "Main" },
+    { key: "customers", label: "Users", icon: <Users size={20} aria-hidden /> },
+    { key: "orders", label: "Orders", icon: <ListOrdered size={20} aria-hidden /> },
+    { key: "services", label: "Services", icon: <Layers size={20} aria-hidden /> },
+    { key: "tickets", label: "Support", icon: <LifeBuoy size={20} aria-hidden /> },
+    { key: "statistics", label: "Statistics", icon: <BarChart3 size={20} aria-hidden /> },
+    { key: "top-providers", label: "Top Providers", icon: <Trophy size={20} aria-hidden /> },
+    { key: "settings", label: "General", icon: <Settings2 size={20} aria-hidden />, group: "Setup" },
+    { key: "providers", label: "Providers", icon: <Plug size={20} aria-hidden /> },
+    { key: "payments", label: "Payment Methods", icon: <Wallet size={20} aria-hidden /> },
+    { key: "appearance", label: "Design", icon: <Palette size={20} aria-hidden /> },
+    { key: "managers", label: "Managers", icon: <UserCog size={20} aria-hidden /> },
+    { key: "language", label: "Language", icon: <Languages size={20} aria-hidden /> },
+    { key: "support-faq", label: "Support & FAQ", icon: <MessageSquare size={20} aria-hidden /> },
+    { key: "integrations", label: "Integrations", icon: <Blocks size={20} aria-hidden /> },
+    { key: "notifications", label: "Notifications", icon: <BellRing size={20} aria-hidden /> },
+    { key: "coupons", label: "Promocodes", icon: <TicketPercent size={20} aria-hidden />, group: "Grow" },
+    { key: "popups", label: "Pop-ups", icon: <Megaphone size={20} aria-hidden /> },
+    { key: "announce", label: "Announcements", icon: <Megaphone size={20} aria-hidden /> },
+    { key: "child-panels", label: "Child Panels", icon: <Store size={20} aria-hidden /> },
+    { key: "pages", label: "Pages", icon: <FileText size={20} aria-hidden /> },
+    { key: "domain", label: "Domain", icon: <Globe size={20} aria-hidden /> },
+    { key: "wallet", label: "My Wallet / Commission", icon: <Wallet size={20} aria-hidden />, group: "Money & API" },
+    { key: "drip", label: "Drip-feed", icon: <Repeat size={20} aria-hidden /> },
+    { key: "api", label: "API Settings", icon: <Code2 size={20} aria-hidden /> },
   ];
   return (
     <div>
       <Shell title={`${tenant.name} admin`} tenant={tenant}
-        subtitle={`${tenant.address} · Plan ${tenant.plan_id} · Platform balance ${money(tenant.platform_balance)}${tenant.activated_at ? " · Activated" : " · Activation pending"}`}
+        subtitle={`${tenant.address} · Plan ${tenant.plan_id} · Free to sell · Platform balance ${money(tenant.platform_balance)}`}
         nav={nav} tab={tab} setTab={setTab}
         headerRight={<Link className="btn btn-sm" href={`/panel/${slug}`}><ExternalLink size={15} aria-hidden /> View panel</Link>}>
         <ImpersonationBanner info={data.impersonation} />
-        {!tenant.activated_at && (
-          <div className="toast">
-            <strong>Free trial / activation pending.</strong> You can test with {data.wallet?.trialRemaining ?? 0} trial order(s) left.
-            Top up ${data.activationFee ?? "10"} in <button className="btn btn-sm" onClick={() => setTab("wallet")}>My Wallet / Commission</button> to launch fully.
-            Commission is deducted only when orders complete.
-          </div>
-        )}
-        {tenant.activated_at && data.wallet?.lowBalance && (
-          <div className="toast toast-err">
-            <strong>Platform wallet low:</strong> {money(tenant.platform_balance)}.
-            New orders pause when the wallet cannot cover commission. <button className="btn btn-sm" onClick={() => setTab("wallet")}>Top up now</button>
-          </div>
-        )}
         {node}
         {tab === "dashboard" && <Dashboard data={data} go={setTab} />}
         {tab === "orders" && <Orders data={data} run={run} err={err} />}
@@ -127,7 +114,7 @@ function Dashboard({ data, go }: { data: R; go: (t: string) => void }) {
       <h2 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Setup checklist</h2>
       <div className="grid grid-3">
         {[
-          [Boolean(data.tenant.activated_at), "Activate wallet", "wallet"],
+          [true, "Panel is live — free to sell", "wallet"],
           [(data.providers ?? []).some((x: R) => x.status === "active"), "Connect provider", "providers"],
           [(data.services ?? []).some((x: R) => x.status === "active"), "Add/import services", "services"],
           [(data.paymentMethods ?? []).some((x: R) => x.status === "active" && (x.details || x.gateway !== "manual")), "Payment method details", "payments"],
@@ -792,7 +779,7 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
 function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const empty = { methodId: "", name: "", details: "", instructions: "", minAmount: "1", maxAmount: "0",
     bonusPct: "0", feePct: "0", countries: "", status: "active", gateway: "manual",
-    secretKey: "", webhookSecret: "", clientId: "", clientSecret: "", webhookId: "", mode: "sandbox",
+    secretKey: "", webhookSecret: "", clientId: "", clientSecret: "", webhookId: "", mode: "sandbox", logoUrl: "", accountId: "", publicKey: "",
     apiKey: "", ipnSecret: "" };
   const [form, setForm] = useState<R>(empty);
   const [webhookUrl, setWebhookUrl] = useState("");
@@ -812,11 +799,27 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         Gateway: customer pays on Stripe/PayPal/NOWPayments, verified webhook credits exactly once. Paste your own keys here — encrypted, never shown again.</p>
       <div className="grid grid-2">
         <Field label="Gateway"><select className="input" name="gateway" value={gateway} onChange={(e) => setForm({ ...form, gateway: e.target.value })}>
-          <option value="manual">Manual (Easypaisa/JazzCash/bank/crypto)</option>
-          <option value="stripe">Stripe</option><option value="paypal">PayPal</option>
-          <option value="crypto_gateway">Crypto gateway (NOWPayments)</option></select></Field>
+          <option value="manual">Manual (Easypaisa/JazzCash/bank/Raast/UPI/bKash/crypto)</option>
+          <option value="stripe">Stripe (instant)</option><option value="paypal">PayPal (instant)</option>
+          <option value="crypto_gateway">Crypto gateway (NOWPayments, instant)</option>
+          <option value="razorpay">Razorpay</option><option value="paystack">Paystack</option>
+          <option value="flutterwave">Flutterwave</option><option value="mercadopago">Mercado Pago</option>
+          <option value="coinbase">Coinbase Commerce</option><option value="binance_pay">Binance Pay</option>
+          <option value="perfectmoney">Perfect Money</option><option value="payeer">Payeer</option>
+          <option value="skrill">Skrill</option><option value="neteller">Neteller</option>
+          <option value="cashapp">Cash App</option><option value="venmo">Venmo</option>
+          <option value="zelle">Zelle</option><option value="wise">Wise</option>
+          <option value="upi">UPI</option><option value="bkash">bKash</option><option value="nagad">Nagad</option>
+          </select></Field>
         <Field label="Method name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Easypaisa…" /></Field>
       </div>
+      <Field label="Payment logo (optional)"><ImageUpload slug={data.tenant.slug} value={form.logoUrl} onChange={(url) => setForm({ ...form, logoUrl: url })} label="Upload logo" /></Field>
+      {!["manual","stripe","paypal","crypto_gateway"].includes(gateway) && <div className="grid grid-2">
+        <Field label="Account / merchant ID (your credential)"><input className="input" name="accountId" autoComplete="off" value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })} placeholder="Your account ID / email / number…" /></Field>
+        <Field label="API key / secret (paste here, encrypted)" hint="Blank keeps the saved key. Customers pay to your account; submit proof, you approve."><input className="input" name="apiKey" type="password" autoComplete="off" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} /></Field>
+        <Field label="Account details shown to customer"><textarea className="input" name="details" value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="Pay to this account, then submit transaction ID…" /></Field>
+        <Field label="Instructions"><input className="input" name="instructions" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} /></Field>
+      </div>}
       {gateway === "manual" && <>
         <Field label="Account details shown to customer"><textarea className="input" name="details" value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="0300-1234567 — Account title: Your Name…" /></Field>
         <Field label="Instructions"><input className="input" name="instructions" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} placeholder="Send, then submit transaction ID…" /></Field>
@@ -854,7 +857,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
       <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Your payment methods</h3>
       {(data.paymentMethods ?? []).length === 0 ? <Empty title="No methods yet." /> : data.paymentMethods.map((m: R) => (
         <div key={m.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
-          <div style={{ minWidth: 0 }}><strong>{m.name}</strong> <StatusChip status={m.status} />
+          <div style={{ minWidth: 0 }}><span className="row" style={{ gap: 10 }}>{m.logo_url ? <img src={m.logo_url} alt="" className="pay-logo" /> : <SocialBadge name={m.name} size={40} />}<strong>{m.name}</strong></span> <StatusChip status={m.status} />
             <span className="chip" style={{ marginLeft: 6 }}>{m.gateway || "manual"}{m.gateway && m.gateway !== "manual" ? (m.gateway_configured ? " · keys saved" : " · keys missing") : ""}</span>
             <div className="small muted" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.details || (m.gateway === "manual" ? "No account details yet — customers cannot pay." : "Gateway checkout.")}</div>
             <div className="small muted tnum">Min {money(m.min_amount)}{Number(m.max_amount) > 0 ? ` · Max ${money(m.max_amount)}` : ""}
@@ -864,7 +867,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
             <button className="btn btn-sm" onClick={() => setForm({ ...empty, methodId: m.id, name: m.name, details: m.details || "",
               instructions: m.instructions || "", minAmount: String(m.min_amount), maxAmount: String(m.max_amount ?? 0),
               bonusPct: String(m.bonus_pct), feePct: String(m.fee_pct ?? 0), countries: m.countries || "",
-              status: m.status, gateway: m.gateway || "manual", mode: m.gateway_mode || "sandbox" })}>Edit</button>
+              status: m.status, gateway: m.gateway || "manual", mode: m.gateway_mode || "sandbox", logoUrl: m.logo_url || "" })}>Edit</button>
             <button className="btn btn-sm btn-danger" onClick={() => confirm(`Delete ${m.name}?`) && act({ action: "a.payment-method-delete", methodId: m.id }, "Method deleted.")}>Delete</button>
           </div>
         </div>))}
@@ -953,7 +956,8 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
   try { faq0 = JSON.parse(t.faq_json || "[]"); } catch { faq0 = []; }
   const [form, setForm] = useState({
     theme: t.theme, accent: t.accent, landingLayout: t.landing_layout || themeBySlug(t.theme).landing,
-    logoText: t.logo_text || "", heroTitle: t.hero_title || "", heroSubtitle: t.hero_subtitle || "",
+    logoText: t.logo_text || "", heroTitle: t.hero_title || "", heroSubtitle: t.hero_subtitle || "", logoUrl: t.logo_url || "",
+    seoTitle: t.seo_title || "", seoDescription: t.seo_description || "", seoKeywords: t.seo_keywords || "", ogImageUrl: t.og_image_url || "",
   });
   const [faq, setFaq] = useState(faq0);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
@@ -1020,9 +1024,20 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
             style={{ width: 52, height: 44, border: "1px solid var(--line)", borderRadius: 10, background: "var(--surface)" }} />
           <input className="input" style={{ width: 130 }} name="accent" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })} />
         </div></Field>
+        <Field label="Website logo image"><ImageUpload slug={slug} value={form.logoUrl} onChange={(url) => setForm({ ...form, logoUrl: url })} label="Upload logo" /></Field>
         <Field label="Logo text"><input className="input" name="logoText" value={form.logoText} onChange={(e) => setForm({ ...form, logoText: e.target.value })} placeholder={t.name} /></Field>
         <Field label="Hero title"><input className="input" name="heroTitle" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder={`Grow your accounts with ${t.name}…`} /></Field>
         <Field label="Hero subtitle"><textarea className="input" name="heroSubtitle" value={form.heroSubtitle} onChange={(e) => setForm({ ...form, heroSubtitle: e.target.value })} placeholder="Followers, likes and views at honest prices…" /></Field>
+      </div>
+    </div>
+    <div className="card">
+      <h3 style={{ fontSize: "1.25rem", marginBottom: 6 }}>SEO — Google &amp; social sharing</h3>
+      <p className="muted small">Custom title/description for your panel on Google, WhatsApp and Facebook. Blank = smart defaults from your panel name.</p>
+      <Field label="SEO title"><input className="input" name="seoTitle" value={form.seoTitle} onChange={(e) => setForm({ ...form, seoTitle: e.target.value })} placeholder={`${t.name} — Cheap SMM Panel | Followers, Likes, Views`} /></Field>
+      <Field label="SEO description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => setForm({ ...form, seoDescription: e.target.value })} placeholder="Buy Instagram followers, TikTok views, YouTube subscribers at honest prices. Fast delivery, Easypaisa/JazzCash accepted." /></Field>
+      <div className="grid grid-2">
+        <Field label="SEO keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => setForm({ ...form, seoKeywords: e.target.value })} placeholder="smm panel, instagram followers, tiktok views" /></Field>
+        <Field label="Share image (OG image)"><ImageUpload slug={slug} value={form.ogImageUrl} onChange={(url) => setForm({ ...form, ogImageUrl: url })} label="Upload share image" /></Field>
       </div>
     </div>
     <div className="card">
@@ -1131,7 +1146,7 @@ function Domain({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) =
         <p className="muted">This is your live panel address. Customers register, order and open <code>{t.address}/admin</code> for admin (owner only). No /panel/ link needed.</p>
       ) : (<>
         <p className="muted">Wildcard subdomains cannot exist on a <code>*.vercel.app</code> address. Your panel works right now at the preview link
-          <code> /panel/{t.slug}</code>. The moment the platform owner attaches a real domain, <strong>{t.slug}.yourdomain.com</strong> becomes your address automatically — no code change, no data move.</p>
+          <code> /panel/{t.slug}</code>. The moment the platform owner attaches a real domain, <strong>{t.slug}.your-domain.com</strong> becomes your address automatically — no code change, no data move.</p>
         <h3 style={{ fontSize: "1.05rem", margin: "14px 0 8px" }}>Platform owner steps (one time)</h3>
         <ol className="muted" style={{ paddingInlineStart: 20, display: "grid", gap: 6, margin: 0 }}>
           <li>Buy/own a domain (for example <code>panelforge.com</code>) and add it to the Vercel project.</li>
@@ -1574,8 +1589,8 @@ function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e
   return (<div style={{ display: "grid", gap: 16 }}>
     <div className="grid grid-4">
       {[["Platform wallet", money(data.tenant.platform_balance)],
-        ["Activation fee", money(data.activationFee)],
-        ["Status", w.activated ? "Activated" : `Trial (${w.trialRemaining ?? 0} orders left)`],
+        ["Panel price", "Free — no activation fee"],
+        ["Status", "Live — free to sell"],
         ["Commission", `${w.commissionPct ?? 5}% on completed`]].map(([k, v]) => (
         <div key={String(k)} className="card"><div className="small muted">{k}</div><div className="stat-num">{String(v)}</div></div>
       ))}

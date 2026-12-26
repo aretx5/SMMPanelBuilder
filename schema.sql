@@ -149,3 +149,15 @@ DROP POLICY IF EXISTS tenant_isolation ON payments;
 CREATE POLICY tenant_isolation ON payments USING (tenant_id = current_setting('app.tenant_id', true));
 DROP POLICY IF EXISTS tenant_isolation ON tickets;
 CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
+
+-- v3 redesign additions (idempotent): media uploads, logos, custom icons, SEO
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS logo_url text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS seo_title text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS seo_description text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS seo_keywords text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS og_image_url text NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN IF NOT EXISTS icon_url text NOT NULL DEFAULT '';
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS icon_url text NOT NULL DEFAULT '';
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS logo_url text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS media_assets (id text PRIMARY KEY, tenant_id text, kind text NOT NULL DEFAULT 'image', mime text NOT NULL DEFAULT 'image/png', data_url text NOT NULL DEFAULT '', storage_key text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_media_tenant ON media_assets(tenant_id, created_at DESC);

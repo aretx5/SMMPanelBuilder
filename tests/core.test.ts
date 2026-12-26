@@ -62,16 +62,14 @@ async function main() {
   const minBal = await one("SELECT min(balance_after) AS m FROM ledger WHERE user_id=$1", [custA.user.id]);
   check("ledger balance_after never negative", Number(minBal?.m) >= 0);
 
-  // Trial gate: 10 parallel orders used the free trial; next order must be blocked until activation
-  await adjustBalance(s(tenantA.id), s(custA.user.id), "5", "test fund 2", `fund2:${suffix}`);
-  await assert.rejects(
-    () => placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `trial-${suffix}` }),
-    /Free trial orders are used/);
-  check("trial exhausted blocks new orders before charge", Number(await walletBalance(s(custA.user.id))) === 5);
-  // Simulate owner-approved $10 activation top-up
+  // Free to sell: no trial/activation gate — order after 10 orders still works
+  await adjustBalance(s(tenantA.id), s(custA.user.id), "6", "test fund 2", `fund2:${suffix}`);
+  const freeOrder = await placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `free-${suffix}` });
+  check("no trial gate: order beyond old trial limit succeeds", Boolean(freeOrder.id));
+  check("free order charged once ($6-$1=$5)", Number(await walletBalance(s(custA.user.id))) === 5);
   await query("UPDATE tenants SET activated_at=now(), platform_balance=10 WHERE id=$1", [tenantA.id]);
   const walletState = await platformWalletState(await tenantBySlug(s(panelA.slug)));
-  check("activated wallet state", walletState.activated && Number(walletState.balance) === 10 && walletState.commissionPct === 5);
+  check("wallet state free/activated", walletState.activated && Number(walletState.balance) === 10 && walletState.commissionPct === 5);
 
   // Idempotency: same key twice = one order, one charge
   const o1 = await placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `idem-${suffix}` });
@@ -125,7 +123,7 @@ async function main() {
   check("reserved subdomain is platform", parseTenantHost("admin.panelforge.com", "panelforge.com").kind === "platform");
   check("panel address uses subdomain", panelAddress("demo", "panelforge.com", null, null) === "demo.panelforge.com");
   check("verified custom domain wins", panelAddress("demo", "panelforge.com", "yourpanel.com", "verified") === "yourpanel.com");
-  check("no base domain shows placeholder", panelAddress("demo", "", null, null) === "demo.yourdomain.com");
+  check("no base domain shows vercel panel address", panelAddress("demo", "", null, null) === "smm-panel-builder.vercel.app/panel/demo");
 
   // ---- V2: themes change layout ----
   check("six themes", THEMES.length === 6);
@@ -178,10 +176,8 @@ async function main() {
   // ---- Checklist: low wallet pause, discount, custom commission, refund reason, events ----
   await query("UPDATE tenants SET platform_balance=0.01 WHERE id=$1", [tenantA.id]);
   const balBeforeLow = Number(await walletBalance(s(custA.user.id)));
-  await assert.rejects(
-    () => placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `low-${suffix}` }),
-    /too low to cover commission/);
-  check("low platform wallet pauses order, customer not charged", Number(await walletBalance(s(custA.user.id))) === balBeforeLow);
+  const lowOrder = await placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `low-${suffix}` });
+  check("low platform wallet never blocks order (free selling)", Boolean(lowOrder.id) && Number(await walletBalance(s(custA.user.id))) === balBeforeLow - 1);
   await query("UPDATE tenants SET platform_balance=10, commission_pct_override=10 WHERE id=$1", [tenantA.id]);
   await query("UPDATE users SET discount_pct=50 WHERE id=$1", [custA.user.id]);
   const balBeforeDiscount = Number(await walletBalance(s(custA.user.id)));

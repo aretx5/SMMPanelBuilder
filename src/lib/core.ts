@@ -99,6 +99,8 @@ export const publicTenant = (t: Row) => ({
   commission_pct_override: t.commission_pct_override ?? null,
   popup_title: t.popup_title || "", popup_body: t.popup_body || "",
   popup_enabled: Boolean(t.popup_enabled), popup_starts_at: t.popup_starts_at ?? null, popup_ends_at: t.popup_ends_at ?? null,
+  logo_url: t.logo_url || "", seo_title: t.seo_title || "", seo_description: t.seo_description || "",
+  seo_keywords: t.seo_keywords || "", og_image_url: t.og_image_url || "",
   address: panelAddress(s(t.slug), baseDomain(), s(t.custom_domain) || null, s(t.domain_status)),
   base_domain: baseDomain(),
 });
@@ -128,7 +130,7 @@ export async function platformWalletState(tenant: Row, q: QueryFn = query) {
   const trialLimit = Math.max(0, Number(await platformSetting("trial_order_limit", "10", q)) || 0);
   const countRow = (await q("SELECT count(*)::int AS c FROM orders WHERE tenant_id=$1 AND status<>'canceled'", [tenant.id]))[0] ?? null;
   const ordersUsed = Number(countRow?.c ?? 0);
-  const activated = Boolean(tenant.activated_at) || fee <= 0;
+  const activated = true; // free to go: no trial / activation gating
   const balance = Number(tenant.platform_balance ?? 0);
   return {
     activationFee: fee, lowThreshold, trialLimit, ordersUsed,
@@ -138,17 +140,10 @@ export async function platformWalletState(tenant: Row, q: QueryFn = query) {
   };
 }
 async function assertCanAcceptOrder(tenant: Row, estimatedChargeMicro: bigint, q: QueryFn = query) {
-  const state = await platformWalletState(tenant, q);
-  if (!state.activated && state.ordersUsed >= state.trialLimit) {
-    throw new HttpError(403, `Free trial orders are used. Top up $${state.activationFee} in My Wallet / Commission to activate this panel and keep selling.`);
-  }
-  if (state.activated && state.commissionPct > 0) {
-    const estCommission = (estimatedChargeMicro * BigInt(Math.round(state.commissionPct * 100))) / 10000n;
-    if (toMicro(String(state.balance)) < estCommission) {
-      throw new HttpError(403, "Platform wallet is too low to cover commission on this order. Top up My Wallet / Commission, then retry. Customer balance was not charged.");
-    }
-  }
-  return state;
+  void estimatedChargeMicro;
+  // Free to go: orders are never blocked by trial, activation or commission
+  // wallet balance. Commission (if any) is recorded on completion only.
+  return platformWalletState(tenant, q);
 }
 export async function ensurePaymentMethods(tenant: Row): Promise<Row[]> {
   const existing = await query("SELECT * FROM payment_methods WHERE tenant_id=$1 ORDER BY sort,name", [tenant.id]);
@@ -158,6 +153,13 @@ export async function ensurePaymentMethods(tenant: Row): Promise<Row[]> {
     ["JazzCash", "Send to the JazzCash number below, then submit your transaction ID."],
     ["Bank transfer", "Transfer to the bank account below, then submit your reference."],
     ["Crypto (manual)", "Send USDT to the wallet below, then submit the transaction hash."],
+    ["Raast", "Send to the Raast ID below, then submit your transaction ID."],
+    ["Bank transfer (IBAN)", "Transfer to the IBAN below, then submit your reference."],
+    ["UPI", "Pay to the UPI ID below, then submit your transaction ID."],
+    ["bKash", "Send to the bKash number below, then submit your transaction ID."],
+    ["Binance Pay", "Send to the Binance Pay ID below, then submit your transaction ID."],
+    ["PayPal (manual)", "Send to the PayPal email below, then submit your transaction ID."],
+    ["Wise", "Send to the Wise details below, then submit your reference."],
   ];
   for (let i = 0; i < defaults.length; i++) {
     await query("INSERT INTO payment_methods(id,tenant_id,name,details,instructions,sort) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(tenant_id,name) DO NOTHING",

@@ -7,7 +7,7 @@ import {
   Bell, Copy, Repeat, Code2, Search, ShieldCheck, Zap, BadgePercent, MessageCircle, Send,
   Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, Store,
 } from "lucide-react";
-import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, themeStyle, PopupModal, BusyBtn, CopyBtn, downloadCsv, ImpersonationBanner, Pager, newIdem, type R } from "./ui";
+import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, themeStyle, PopupModal, BusyBtn, CopyBtn, downloadCsv, ImpersonationBanner, Pager, newIdem, SocialBadge, type R } from "./ui";
 import { CURRENCIES, themeBySlug } from "@/lib/themes";
 
 export function Panel({ slug, initialName }: { slug: string; initialName?: string }) {
@@ -16,7 +16,7 @@ export function Panel({ slug, initialName }: { slug: string; initialName?: strin
   if (pub.error) return <main className="wrap section"><div className="toast toast-err">{pub.error}</div><Link className="btn" href="/">Back to PanelForge</Link></main>;
   if (!pub.data) return (
     <main className="boot" aria-live="polite">
-      <div className="boot-mark" aria-hidden><span /><span /><span /></div>
+      <span className="boot-ring" aria-hidden />
       <p className="boot-name">{initialName || "Loading panel"}</p>
       <p className="boot-sub">Opening your panel…</p>
       <div className="boot-bar" aria-hidden><i /></div>
@@ -88,7 +88,8 @@ function ServiceCards({ services, limit = 9 }: { services: R[]; limit?: number }
     <div className="grid grid-3">
       {services.slice(0, limit).map((s) => (
         <article key={s.id} className="card svc-card">
-          <span className="chip chip-accent" style={{ justifySelf: "start" }}>{s.category || "Service"}</span>
+          <span className="row" style={{ gap: 10 }}><SocialBadge name={`${s.category || ""} ${s.name}`} iconUrl={s.icon_url} />
+            <span className="chip chip-accent">{s.category || "Service"}</span></span>
           <strong>{s.name}</strong>
           <span className="muted small">{s.description || "Fast start, tracked delivery, refund if it does not complete."}</span>
           <span className="svc-price">{money(s.rate_per_1000)}<span className="muted small" style={{ fontWeight: 600 }}>{s.kind === "custom" ? " flat" : " / 1000"}</span></span>
@@ -112,7 +113,7 @@ function PriceTable({ services }: { services: R[] }) {
       {filtered.length === 0 ? <Empty title="No services match." body="Try another search." /> : (
         <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Service</th><th>Price</th><th>Min–Max</th><th>Start</th><th></th></tr></thead>
           <tbody>{filtered.slice(0, 80).map((s) => <tr key={s.id}>
-            <td><strong>{s.name}</strong><div className="small muted">{s.category}</div></td>
+            <td><span className="row" style={{ gap: 10, flexWrap: "nowrap" }}><SocialBadge name={`${s.category || ""} ${s.name}`} iconUrl={s.icon_url} size={38} /><span><strong>{s.name}</strong><div className="small muted">{s.category}</div></span></span></td>
             <td className="tnum"><strong>{money(s.rate_per_1000)}</strong>{s.kind === "custom" ? " flat" : " /1000"}</td>
             <td className="tnum">{s.min_qty}–{s.max_qty}</td><td>{s.avg_time || "—"}</td>
             <td><a className="btn btn-sm btn-primary" href="#join">Order</a></td></tr>)}</tbody></table></div>)}
@@ -174,7 +175,7 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
         <span className="tick"><Check size={15} aria-hidden /> Support tickets</span>
       </div>
       {categories.length > 0 && <div className="logo-strip" style={{ marginTop: 20, justifyContent: centered ? "center" : undefined }}>
-        {categories.map((c) => <span key={c.id}>{c.name}</span>)}
+        {categories.map((c) => <span key={c.id} className="row" style={{ gap: 8 }}><SocialBadge name={c.name} iconUrl={c.icon_url} size={30} />{c.name}</span>)}
       </div>}
     </div>
   );
@@ -182,7 +183,7 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
     <Integrations tenant={tenant} />
     <PopupModal popup={popup} slug={slug} storageKey={`pf-popup-${slug}-${popup?.title ?? ""}`} />
     <header className="header"><div className="wrap-wide header-in">
-      <Logo name={tenant.logo_text || tenant.name} href={`/panel/${slug}`} mark={tenant.name} />
+      <Logo name={tenant.logo_text || tenant.name} href={`/panel/${slug}`} mark={tenant.name} logoUrl={tenant.logo_url} />
       <nav className="nav-links" aria-label="Panel">
         <a href="#services">Services</a><a href="#why">Why us</a><a href="#faq">FAQ</a>
         {tenant.whatsapp && <a href={`https://wa.me/${String(tenant.whatsapp).replace(/[^0-9]/g, "")}`} target="_blank" rel="noreferrer">WhatsApp</a>}
@@ -265,7 +266,7 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
           <div className="card" style={{ marginTop: 20 }}>
             <div className="spread"><div><h3 style={{ fontSize: "1.25rem" }}>Pay the way you already pay</h3>
               <p className="muted" style={{ margin: "5px 0 0" }}>Minimum deposit {money(tenant.min_deposit)}. Bonuses apply automatically on approval.</p></div>
-              <div className="row">{paymentMethods.map((m) => <span key={m.id} className="chip">{m.name}{Number(m.bonus_pct) > 0 ? ` +${Number(m.bonus_pct)}% bonus` : ""}</span>)}</div>
+              <div className="row">{paymentMethods.map((m) => <span key={m.id} className="chip">{m.logo_url ? <img src={m.logo_url} alt="" style={{ width: 20, height: 20, borderRadius: 5, objectFit: "cover" }} /> : null}{m.name}{Number(m.bonus_pct) > 0 ? ` +${Number(m.bonus_pct)}% bonus` : ""}</span>)}</div>
             </div>
           </div>
         )}
@@ -293,7 +294,7 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
       </div></section>
     </main>
     <footer className="footer"><div className="wrap-wide spread">
-      <div><Logo name={tenant.logo_text || tenant.name} href={`/panel/${slug}`} mark={tenant.name} />
+      <div><Logo name={tenant.logo_text || tenant.name} href={`/panel/${slug}`} mark={tenant.name} logoUrl={tenant.logo_url} />
         <p className="small muted" style={{ margin: "8px 0 0" }}>{tenant.address} · Powered by <Link href="/">PanelForge</Link></p></div>
       <div className="row">
         {socials.map(([Icon, label, href]) => (

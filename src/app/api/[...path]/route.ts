@@ -122,6 +122,13 @@ async function runCron() {
 }
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+  const earlyPath = (await ctx.params).path.join("/");
+  if (earlyPath.startsWith("media/")) {
+    const row = await one("SELECT mime,data_url FROM media_assets WHERE id=$1", [earlyPath.slice(6)]).catch(() => null);
+    if (!row?.data_url) return new NextResponse("Not found", { status: 404 });
+    const b64 = String(row.data_url).split(",")[1] || "";
+    return new NextResponse(Buffer.from(b64, "base64"), { headers: { "content-type": String(row.mime || "image/png"), "cache-control": "public, max-age=31536000, immutable" } });
+  }
   try {
     const path = (await ctx.params).path.join("/");
     const url = new URL(req.url);
@@ -1029,13 +1036,13 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "a.payment-method-save": {
         const name = s(b.name).trim();
         if (!name) throw new HttpError(400, "Payment method name required (example: Easypaisa).");
-        const gateway = ["manual", "stripe", "paypal", "crypto_gateway"].includes(s(b.gateway)) ? s(b.gateway) : "manual";
+        const gateway = ["manual","stripe","paypal","crypto_gateway","razorpay","paystack","flutterwave","mercadopago","coinbase","binance_pay","perfectmoney","payeer","skrill","neteller","cashapp","venmo","zelle","wise","upi","bkash","nagad"].includes(s(b.gateway)) ? s(b.gateway) : "manual";
         const existingMethod = b.methodId
           ? await one("SELECT * FROM payment_methods WHERE id=$1 AND tenant_id=$2", [s(b.methodId), tid]) : null;
         if (b.methodId && !existingMethod) throw new HttpError(404, "Payment method not found.");
         const oldCfg = gatewayConfig(existingMethod);
         const cfg: Record<string, string> = { ...oldCfg };
-        for (const key of ["secretKey", "webhookSecret", "clientId", "clientSecret", "webhookId", "apiKey", "ipnSecret", "mode"] as const) {
+        for (const key of ["secretKey", "webhookSecret", "clientId", "clientSecret", "webhookId", "apiKey", "ipnSecret", "mode", "accountId", "publicKey"] as const) {
           if (s(b[key]).trim()) cfg[key] = s(b[key]).trim();
         }
         if (b.clearGatewayConfig) for (const key of Object.keys(cfg)) delete cfg[key];
@@ -1046,14 +1053,14 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         if (b.methodId) {
           try {
             await query(`UPDATE payment_methods SET name=$2,details=$3,instructions=$4,min_amount=$5,bonus_pct=$6,status=$7,
-                gateway=$8,fee_pct=$9,max_amount=$10,countries=$11,config_enc=$12
-              WHERE id=$13 AND tenant_id=$1`, [...fields, s(b.methodId)]);
+                gateway=$8,fee_pct=$9,max_amount=$10,countries=$11,config_enc=$12,logo_url=$14
+              WHERE id=$13 AND tenant_id=$1`, [...fields, s(b.methodId), s(b.logoUrl).slice(0, 500)]);
           } catch { throw new HttpError(409, "A method with that name already exists."); }
         } else {
           try {
-            await query(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,min_amount,bonus_pct,status,sort,gateway,fee_pct,max_amount,countries,config_enc)
-              VALUES($13,$1,$2,$3,$4,$5,$6,$7,(SELECT coalesce(max(sort),0)+1 FROM payment_methods WHERE tenant_id=$1),$8,$9,$10,$11,$12)`,
-              [...fields, id()]);
+            await query(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,min_amount,bonus_pct,status,sort,gateway,fee_pct,max_amount,countries,config_enc,logo_url)
+              VALUES($13,$1,$2,$3,$4,$5,$6,$7,(SELECT coalesce(max(sort),0)+1 FROM payment_methods WHERE tenant_id=$1),$8,$9,$10,$11,$12,$14)`,
+              [...fields, id(), s(b.logoUrl).slice(0, 500)]);
           } catch { throw new HttpError(409, "A method with that name already exists."); }
         }
         await audit(s(user.id), tid, "payment_method.save", `${name} (${gateway})`);
@@ -1084,6 +1091,19 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         await audit(s(user.id), tid, "announcement.send", `${title} -> ${customers.length} customers`);
         return { ok: true, sent: customers.length, message: `Announcement sent to ${customers.length} customers.` };
       }
+      case "a.media-upload": {
+        const dataUrl = s(b.dataUrl);
+        const m = dataUrl.match(/^data:(image\/(?:png|jpeg|webp|gif|svg\+xml));base64,([A-Za-z0-9+/=]+)$/);
+        if (!m) throw new HttpError(400, "Upload a PNG, JPG, WEBP, GIF or SVG image.");
+        if (m[2].length > 700000) throw new HttpError(400, "Image must be under 512 KB.");
+        const mid = id();
+        // Stored in Neon media_assets now; when OBJECT_STORAGE_* bucket env
+        // vars are configured this is the single place to switch to bucket PUT.
+        await query("INSERT INTO media_assets(id,tenant_id,kind,mime,data_url,storage_key) VALUES($1,$2,$3,$4,$5,$6)",
+          [mid, tid, s(b.kind) || "image", m[1], dataUrl, process.env.OBJECT_STORAGE_BUCKET ? `media/${tid}/${mid}` : ""]);
+        await audit(s(user.id), tid, "media.upload", m[1]);
+        return { ok: true, url: `/api/media/${mid}`, bucketConfigured: Boolean(process.env.OBJECT_STORAGE_BUCKET) };
+      }
       case "a.appearance": {
         const landing = ["classic", "centered", "shop", "bold", "minimal", "split"].includes(s(b.landingLayout)) ? s(b.landingLayout) : "";
         let faqJson = s(tenant.faq_json);
@@ -1092,9 +1112,12 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
             .map((f) => ({ q: s(f.q).trim(), a: s(f.a).trim() })).filter((f) => f.q && f.a);
           faqJson = JSON.stringify(clean);
         }
-        await query(`UPDATE tenants SET theme=$1,accent=$2,landing_layout=$3,logo_text=$4,hero_title=$5,hero_subtitle=$6,faq_json=$7 WHERE id=$8`,
+        await query(`UPDATE tenants SET theme=$1,accent=$2,landing_layout=$3,logo_text=$4,hero_title=$5,hero_subtitle=$6,faq_json=$7,
+          logo_url=$9,seo_title=$10,seo_description=$11,seo_keywords=$12,og_image_url=$13 WHERE id=$8`,
           [s(b.theme) || tenant.theme, /^#[0-9a-fA-F]{6}$/.test(s(b.accent)) ? s(b.accent) : tenant.accent,
-           landing, s(b.logoText).trim(), s(b.heroTitle).trim(), s(b.heroSubtitle).trim(), faqJson, tid]);
+           landing, s(b.logoText).trim(), s(b.heroTitle).trim(), s(b.heroSubtitle).trim(), faqJson, tid,
+           s(b.logoUrl).slice(0,500), s(b.seoTitle).trim().slice(0,120), s(b.seoDescription).trim().slice(0,320),
+           s(b.seoKeywords).trim().slice(0,300), s(b.ogImageUrl).slice(0,500)]);
         await audit(s(user.id), tid, "appearance.save", `${s(b.theme)}/${landing}`);
         return { ok: true };
       }
