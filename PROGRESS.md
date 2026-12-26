@@ -364,3 +364,21 @@ Backend only (core/schema/route/tests); frontend in parallel.
   settings, service/category icons, payment logos, page covers) warn
   first and need explicit force. Bucket object deleted via storageDelete.
 - Tests 156/156 (6 new). Typecheck clean.
+
+## v14 — Extra gateways, real logos, services cards (26 Dec 2026)
+- Add Payment Method is two-step: search + gateway list only (real brand
+  logos, white tile, badge fallback); clicking a row opens only that
+  gateway's setup form (back button; edit opens form directly). No form
+  below the list. Manual/custom keep custom logo upload + details editing.
+- 13 new real gateways (official docs): Binance Pay, MoonPay (on-ramp,
+  wallet delivery), CoinGate, Cashfree (JS SDK checkout), Flutterwave,
+  Paystack, Mercado Pago, PhonePe PG v2 OAuth, Paytm, UPI Gateway
+  (status re-query, no signed webhook), Skrill, Perfect Money, Payeer.
+  Coinbase Commerce NOT added — retired 31 Mar 2026.
+- Signed webhook/callback verification and/or server-side status re-query
+  before credit; idempotent exactly-once credit; fxRate required for
+  non-USD currencies (never guessed). Schema v14 additive, no new tables.
+- Services admin: responsive cards (no squeezed table on phone), select-all
+  page, bulk delete services; category select + bulk delete, delete
+  category with/without its services — all behind confirm popups.
+- Tests 232/232, build pass.

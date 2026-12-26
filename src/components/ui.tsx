@@ -73,6 +73,16 @@ export const PAYMENT_LOGO_PRESETS: { key: string; label: string; gateway: string
   { key: "payfast", label: "PayFast", gateway: "payfast", bg: "#0b3d5c", text: "PayFast" },
   { key: "cryptomus", label: "Cryptomus", gateway: "cryptomus", bg: "#1b1f2a", text: "Cryptomus" },
   { key: "nowpayments", label: "NOWPayments", gateway: "crypto_gateway", bg: "#1e293b", text: "NOWPayments" },
+  { key: "moonpay", label: "MoonPay", gateway: "moonpay", bg: "#7d00ff", text: "MoonPay" },
+  { key: "coingate", label: "CoinGate", gateway: "coingate", bg: "#16c784", text: "CoinGate" },
+  { key: "cashfree", label: "Cashfree", gateway: "cashfree", bg: "#6c3ce9", text: "Cashfree" },
+  { key: "flutterwave", label: "Flutterwave", gateway: "flutterwave", bg: "#fb9129", text: "Flutterwave" },
+  { key: "paystack", label: "Paystack", gateway: "paystack", bg: "#00c3f7", text: "Paystack" },
+  { key: "mercadopago", label: "Mercado Pago", gateway: "mercadopago", bg: "#00b1ea", text: "Mercado Pago" },
+  { key: "phonepe", label: "PhonePe", gateway: "phonepe", bg: "#5f259f", text: "PhonePe" },
+  { key: "paytm", label: "Paytm", gateway: "paytm", bg: "#00b9f1", text: "Paytm" },
+  { key: "upi_gateway", label: "UPI Gateway", gateway: "upi_gateway", bg: "#097939", text: "UPI" },
+  { key: "perfectmoney", label: "Perfect Money", gateway: "perfectmoney", bg: "#d32f2f", text: "Perfect Money" },
   { key: "wallet", label: "Wallet / local", gateway: "manual", bg: "#475569", text: "PAY" },
 ];
 export function paymentLogoPreset(name = "", gateway = "", logoUrl = "") {
@@ -89,12 +99,53 @@ export function paymentLogoPreset(name = "", gateway = "", logoUrl = "") {
     || (/crypto|nowpayments|coinbase/.test(n) ? PAYMENT_LOGO_PRESETS.find((x) => x.key === "crypto") : undefined);
   return match ?? PAYMENT_LOGO_PRESETS[PAYMENT_LOGO_PRESETS.length - 1];
 }
+/** Real brand logos fetched from official / brand CDN sources. Rendered on a
+ *  white tile so dark wordmarks stay readable in dark mode; if an image
+ *  fails to load, the coloured brand badge below is the fallback. */
+export const GATEWAY_LOGO_URLS: Record<string, string> = {
+  easypaisa: "https://commons.wikimedia.org/wiki/Special:FilePath/Easypaisa_Digital_Bank_logo.png?width=320",
+  jazzcash: "https://www.jazzcash.com.pk/assets/svgs/JazzCash-logo-hd-80.svg",
+  razorpay: "https://cdn.simpleicons.org/razorpay",
+  paypal: "https://cdn.simpleicons.org/paypal",
+  stripe: "https://cdn.simpleicons.org/stripe",
+  crypto_gateway: "https://nowpayments.io/images/logo/logo.svg",
+  nowpayments: "https://nowpayments.io/images/logo/logo.svg",
+  cryptomus: "https://www.google.com/s2/favicons?domain=cryptomus.com&sz=128",
+  payfast: "https://www.google.com/s2/favicons?domain=gopayfast.com&sz=128",
+  binance_pay: "https://cdn.simpleicons.org/binance",
+  binance: "https://cdn.simpleicons.org/binance",
+  moonpay: "https://www.google.com/s2/favicons?domain=moonpay.com&sz=128",
+  coingate: "https://www.google.com/s2/favicons?domain=coingate.com&sz=128",
+  cashfree: "https://www.google.com/s2/favicons?domain=cashfree.com&sz=128",
+  flutterwave: "https://cdn.simpleicons.org/flutterwave",
+  paystack: "https://cdn.simpleicons.org/paystack",
+  mercadopago: "https://cdn.simpleicons.org/mercadopago",
+  phonepe: "https://cdn.simpleicons.org/phonepe",
+  paytm: "https://cdn.simpleicons.org/paytm",
+  upi_gateway: "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6f/UPI_logo.svg/250px-UPI_logo.svg.png",
+  skrill: "https://cdn.simpleicons.org/skrill",
+  perfectmoney: "https://www.google.com/s2/favicons?domain=perfectmoney.is&sz=128",
+  payeer: "https://www.google.com/s2/favicons?domain=payeer.com&sz=128",
+  visa: "https://cdn.simpleicons.org/visa",
+  mastercard: "https://cdn.simpleicons.org/mastercard",
+  wise: "https://cdn.simpleicons.org/wise",
+  btc: "https://cdn.simpleicons.org/bitcoin",
+  usdt: "https://cdn.simpleicons.org/tether",
+};
 export function PaymentLogo({ name = "", gateway = "", logoUrl = "", size = 44 }: {
   name?: string; gateway?: string; logoUrl?: string; size?: number;
 }) {
+  const [imgFailed, setImgFailed] = useState(false);
   if (logoUrl && !logoUrl.startsWith("preset:"))
     return <img src={logoUrl} alt="" className="pay-logo" style={{ width: size, height: size }} />;
   const preset = paymentLogoPreset(name, gateway, logoUrl);
+  const realLogo = GATEWAY_LOGO_URLS[gateway] || GATEWAY_LOGO_URLS[preset.key]
+    || (logoUrl.startsWith("preset:") ? GATEWAY_LOGO_URLS[logoUrl.slice(7)] : "");
+  if (realLogo && !imgFailed)
+    return (<span className="pay-logo pay-logo-real" style={{ width: size, height: size }} aria-hidden>
+      <img src={realLogo} alt="" loading="lazy" referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)} />
+    </span>);
   if (preset.key === "mastercard") return (
     <span className="pay-logo pay-logo-badge" style={{ width: size, height: size, background: preset.bg }} aria-hidden>
       <svg viewBox="0 0 48 30" width={size * 0.8}><circle cx="19" cy="15" r="10" fill="#eb001b" /><circle cx="29" cy="15" r="10" fill="#f79e1b" fillOpacity="0.85" /></svg>

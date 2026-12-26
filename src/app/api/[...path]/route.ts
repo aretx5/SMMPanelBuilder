@@ -14,7 +14,7 @@ import {
   assertServiceCapacity, assertNotBlacklisted, parseIpBlacklist, GATEWAYS, GATEWAY_IDS,
 } from "@/lib/core";
 import { id, token, sha256, hashPassword, verifyPassword, newTotpSecret, verifyTotp, decryptSecret } from "@/lib/crypto";
-import { createHmac, createHash, createCipheriv, timingSafeEqual } from "node:crypto";
+import { createHmac, createHash, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { toMicro, fromMicro, formatDisplayMoney } from "@/lib/money";
 import { storageConfigured, storagePut, storageGet, storageDelete } from "@/lib/storage";
 
@@ -725,7 +725,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
             if (!checkout.manual) {
               return { ok: true, paymentId: pid, gateway,
                 checkoutUrl: checkout.url ?? null, redirectUrl: checkout.url ?? null,
-                form: checkout.form ?? null, instructions: checkout.instructions ?? null,
+                form: checkout.form ?? null, sdk: checkout.sdk ?? null, instructions: checkout.instructions ?? null,
                 message: checkout.message };
             }
             // No usable keys: fall through to pending-proof flow below.
@@ -921,7 +921,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           await capturePayPalPayment(tenant, payment);
           return { ok: true, balance: await walletBalance(uid), message: "PayPal payment verified and credited." };
         }
-        if (["razorpay", "cryptomus"].includes(s(payment.gateway))) {
+        if (["razorpay", "cryptomus", "binance_pay", "phonepe", "upi_gateway", "coingate", "flutterwave", "mercadopago"].includes(s(payment.gateway))) {
           const credited = await verifyGatewayPayment(tenant, payment);
           return { ok: true, credited, balance: await walletBalance(uid),
             message: credited ? "Payment verified and credited." : "Gateway has not confirmed this payment yet. Refresh in a minute; credit is automatic and exactly once." };
@@ -1207,7 +1207,20 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         await query("INSERT INTO categories(id,tenant_id,name) VALUES($1,$2,$3)", [id(), tid, s(b.name).trim()]);
         return { ok: true };
       }
-      case "a.category-delete": await query("DELETE FROM categories WHERE id=$1 AND tenant_id=$2", [s(b.categoryId), tid]); return { ok: true };
+      case "a.category-delete": {
+        if (b.deleteServices) await query("DELETE FROM services WHERE tenant_id=$1 AND category_id=$2", [tid, s(b.categoryId)]);
+        else await query("UPDATE services SET category_id=NULL WHERE tenant_id=$1 AND category_id=$2", [tid, s(b.categoryId)]);
+        await query("DELETE FROM categories WHERE id=$1 AND tenant_id=$2", [s(b.categoryId), tid]);
+        return { ok: true };
+      }
+      case "a.categories-bulk-delete": {
+        const ids = Array.isArray(b.categoryIds) ? b.categoryIds.map(s).slice(0, 500) : [];
+        if (!ids.length) throw new HttpError(400, "Select at least one category.");
+        if (b.deleteServices) await query("DELETE FROM services WHERE tenant_id=$1 AND category_id = ANY($2)", [tid, ids]);
+        else await query("UPDATE services SET category_id=NULL WHERE tenant_id=$1 AND category_id = ANY($2)", [tid, ids]);
+        const rows = await query("DELETE FROM categories WHERE tenant_id=$1 AND id = ANY($2) RETURNING id", [tid, ids]);
+        return { ok: true, count: rows.length };
+      }
       case "a.category-icon": {
         const iconUrl = /^(https?:\/\/|\/)/.test(s(b.iconUrl)) ? s(b.iconUrl).slice(0, 500) : "";
         const rows = await query("UPDATE categories SET icon_url=$1 WHERE id=$2 AND tenant_id=$3 RETURNING id", [iconUrl, s(b.categoryId), tid]);
@@ -1401,7 +1414,9 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         const cfg: Record<string, string> = { ...oldCfg };
         for (const key of ["secretKey", "webhookSecret", "clientId", "clientSecret", "webhookId", "apiKey",
           "ipnSecret", "mode", "accountId", "publicKey", "keyId", "merchantId", "merchantKey", "passphrase", "securedKey",
-          "storeId", "hashKey", "password", "integritySalt", "currency", "fxRate", "checkoutUrl"] as const) {
+          "storeId", "hashKey", "password", "integritySalt", "currency", "fxRate", "checkoutUrl",
+          "publishableKey", "walletAddress", "clientVersion", "webhookUsername", "webhookPassword",
+          "websiteName", "secretWord"] as const) {
           if (s(b[key]).trim()) cfg[key] = s(b[key]).trim();
         }
         if (b.clearGatewayConfig) for (const key of Object.keys(cfg)) delete cfg[key];
@@ -1864,7 +1879,11 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
             [s(b.categoryId) || null, tid, ids]);
           return { ok: true, count: rows.length };
         }
-        throw new HttpError(400, "Pick enable, disable, markup or category.");
+        if (s(b.bulkAction) === "delete") {
+          const rows = await query("DELETE FROM services WHERE tenant_id=$1 AND id = ANY($2) RETURNING id", [tid, ids]);
+          return { ok: true, count: rows.length };
+        }
+        throw new HttpError(400, "Pick enable, disable, markup, category or delete.");
       }
       case "a.popup-add": {
         // v12 fields: icon/kind/serviceIds/discountPct/promoCode/onlyCustomers
@@ -2166,6 +2185,7 @@ async function paypalToken(cfg: Record<string, string>): Promise<string> {
 }
 export type GatewayCheckout = {
   url?: string;
+  sdk?: { type: string; sessionId: string; mode: string };
   form?: { action: string; method: "POST"; fields: Record<string, string> };
   instructions?: string;
   manual?: boolean;
@@ -2226,7 +2246,521 @@ const GATEWAY_ENDPOINTS: Record<string, string> = {
   jazzcash: "POST JazzCash merchantform (payments.jazzcash.com.pk)",
   easypaisa: "POST Easypaisa easypay/Index.jsf",
   payfast: "POST PayFast Pakistan PostTransaction (ipg1/ipguat.apps.net.pk)",
+  binance_pay: "POST https://bpay.binanceapi.com/binancepay/openapi/v3/order",
+  moonpay: "GET https://buy.moonpay.com signed widget URL",
+  coingate: "POST https://api.coingate.com/api/v2/orders",
+  cashfree: "POST https://api.cashfree.com/pg/orders",
+  flutterwave: "POST https://api.flutterwave.com/v3/payments",
+  paystack: "POST https://api.paystack.co/transaction/initialize",
+  mercadopago: "POST https://api.mercadopago.com/checkout/preferences",
+  phonepe: "POST https://api.phonepe.com/apis/pg/checkout/v2/pay",
+  paytm: "POST https://secure.paytmpayments.com/theia/api/v1/initiateTransaction",
+  upi_gateway: "POST https://merchant.upigateway.com/api/create_order",
+  skrill: "POST https://pay.skrill.com (Quick Checkout form)",
+  perfectmoney: "POST https://perfectmoney.is/api/step1.asp (SCI form)",
+  payeer: "GET https://payeer.com/merchant/ signed redirect",
 };
+
+// ---- Extra gateways (official-docs based; credit only after verified
+// signature and/or server-side status re-query, exactly once) ----
+const EXTRA_GATEWAYS = ["binance_pay","moonpay","coingate","cashfree","flutterwave","paystack",
+  "mercadopago","phonepe","paytm","upi_gateway","skrill","perfectmoney","payeer"];
+const hmacHex = (algo: string, key: string, data: string) => createHmac(algo, key).update(data).digest("hex");
+const sha256Hex = (data: string) => createHash("sha256").update(data).digest("hex");
+async function gwFetch(url: string, init: RequestInit): Promise<{ res: Response; data: Record<string, any> }> {
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(20000) });
+  const data = await res.json().catch(() => ({})) as Record<string, any>;
+  return { res, data };
+}
+function binanceHeaders(cfg: Record<string, string>, body: string): Record<string, string> {
+  const ts = String(Date.now());
+  const nonce = token().replace(/[^A-Za-z0-9]/g, "").slice(0, 32).padEnd(32, "x");
+  const sig = createHmac("sha512", cfg.secretKey).update(`${ts}\n${nonce}\n${body}\n`).digest("hex").toUpperCase();
+  return { "content-type": "application/json", "BinancePay-Timestamp": ts, "BinancePay-Nonce": nonce,
+    "BinancePay-Certificate-SN": cfg.apiKey, "BinancePay-Signature": sig };
+}
+async function binanceQuery(cfg: Record<string, string>, paymentId: string): Promise<boolean> {
+  const body = JSON.stringify({ merchantTradeNo: paymentId });
+  const { res, data } = await gwFetch("https://bpay.binanceapi.com/binancepay/openapi/v2/order/query",
+    { method: "POST", headers: binanceHeaders(cfg, body), body });
+  return res.ok && data?.data?.status === "PAID";
+}
+async function phonepeToken(cfg: Record<string, string>): Promise<string> {
+  const base = cfg.mode === "sandbox" ? "https://api-preprod.phonepe.com/apis/pg-sandbox" : "https://api.phonepe.com/apis/identity-manager";
+  const path = cfg.mode === "sandbox" ? "/v1/oauth/token" : "/v1/oauth/token";
+  const { res, data } = await gwFetch(`${base}${path}`, { method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: cfg.clientId, client_secret: cfg.clientSecret,
+      client_version: cfg.clientVersion || "1", grant_type: "client_credentials" }) });
+  const tok = s(data.access_token || data.accessToken);
+  if (!res.ok || !tok) throw new HttpError(502, "PhonePe OAuth failed. Check Client ID / Client Secret / Client Version and mode.");
+  return tok;
+}
+const phonepeBase = (cfg: Record<string, string>) => cfg.mode === "sandbox"
+  ? "https://api-preprod.phonepe.com/apis/pg-sandbox" : "https://api.phonepe.com/apis/pg";
+async function phonepeStatus(cfg: Record<string, string>, paymentId: string): Promise<boolean> {
+  const tok = await phonepeToken(cfg);
+  const { res, data } = await gwFetch(`${phonepeBase(cfg)}/checkout/v2/order/${encodeURIComponent(paymentId)}/status`,
+    { headers: { authorization: `O-Bearer ${tok}` } });
+  return res.ok && (data.state === "COMPLETED" || data?.data?.state === "COMPLETED");
+}
+// Paytm checksum (official algorithm): salt + sha256, AES-128-CBC merchant key.
+function paytmChecksum(params: string, merchantKey: string): string {
+  const salt = token().replace(/[^A-Za-z0-9]/g, "").slice(0, 4).padEnd(4, "x");
+  const hash = sha256Hex(params + "|" + salt) + salt;
+  const cipher = createCipheriv("aes-128-cbc", Buffer.from(merchantKey, "utf8").subarray(0, 16),
+    Buffer.from("@@@@&&&&####$$$$", "utf8"));
+  return Buffer.concat([cipher.update(hash, "utf8"), cipher.final()]).toString("base64");
+}
+function paytmVerify(params: string, merchantKey: string, checksum: string): boolean {
+  try {
+    const decipher = createDecipheriv("aes-128-cbc", Buffer.from(merchantKey, "utf8").subarray(0, 16),
+      Buffer.from("@@@@&&&&####$$$$", "utf8"));
+    const plain = Buffer.concat([decipher.update(Buffer.from(checksum, "base64")), decipher.final()]).toString("utf8");
+    const salt = plain.slice(-4);
+    return safeEqualHex(sha256Hex(params + "|" + salt) + salt, plain);
+  } catch { return false; }
+}
+function paytmParamString(obj: Record<string, string>): string {
+  return Object.keys(obj).sort().map((k) => obj[k] ?? "").join("|");
+}
+
+async function createExtraCheckout(req: NextRequest, tenant: Row, user: Row, method: Row,
+  paymentId: string, amount: number): Promise<GatewayCheckout> {
+  const cfg = gatewayConfig(method);
+  const gateway = s(method.gateway);
+  const origin = originFromReq(req);
+  const successUrl = `${origin}/panel/${s(tenant.slug)}?payment=success`;
+  const cancelUrl = `${origin}/panel/${s(tenant.slug)}?payment=cancelled`;
+  const callback = callbackUrlFor(req, tenant, method);
+  const webhook = webhookUrlFor(req, tenant, method);
+  const instantMsg = "Opening secure checkout. Balance credits automatically after the gateway confirms payment.";
+  const need = (keys: string[], label: string) => {
+    const missing = keys.filter((k) => !cfg[k]);
+    if (missing.length) throw new HttpError(400, `${label} is not fully set up (missing ${missing.join(", ")}). Admin: Payment Methods → ${label} → paste credentials.`);
+  };
+  const converted = (currency: string, label: string): number => {
+    const v = gatewayAmount(cfg, amount, currency);
+    if (v == null) throw new HttpError(400, `${label} currency is ${currency} but no fxRate (${currency} per USD) is saved. Admin: set fxRate.`);
+    return v;
+  };
+  const setExternal = (ext: string) => query("UPDATE payments SET external_id=$1 WHERE id=$2", [ext, paymentId]);
+
+  if (gateway === "binance_pay") {
+    need(["apiKey", "secretKey"], "Binance Pay");
+    const currency = (cfg.currency || "USDT").trim().toUpperCase();
+    const body = JSON.stringify({ env: { terminalType: "WEB" }, merchantTradeNo: paymentId,
+      orderAmount: amount, currency, goods: { goodsType: "02", goodsCategory: "0000",
+        referenceGoodsId: paymentId, goodsName: `Add funds — ${s(tenant.name)}` },
+      returnUrl: successUrl, cancelUrl, webhookUrl: webhook, passThroughInfo: paymentId });
+    const { res, data } = await gwFetch("https://bpay.binanceapi.com/binancepay/openapi/v3/order",
+      { method: "POST", headers: binanceHeaders(cfg, body), body });
+    const url = s(data?.data?.checkoutUrl || data?.data?.qrCodeLink || data?.data?.deeplink);
+    if (!res.ok || !url) throw new HttpError(502, `Binance Pay order failed: ${s(data?.errorMessage || data?.msg) || res.status}`);
+    await setExternal(s(data?.data?.prepayId || paymentId));
+    return { url, message: instantMsg };
+  }
+  if (gateway === "moonpay") {
+    need(["publishableKey", "secretKey", "walletAddress"], "MoonPay");
+    const host = cfg.mode === "sandbox" || cfg.publishableKey.startsWith("pk_test")
+      ? "https://buy-sandbox.moonpay.com" : "https://buy.moonpay.com";
+    const qs = new URLSearchParams({ apiKey: cfg.publishableKey,
+      currencyCode: (cfg.currency || "usdt").trim().toLowerCase(), walletAddress: cfg.walletAddress,
+      baseCurrencyCode: "usd", baseCurrencyAmount: amount.toFixed(2), lockAmount: "true",
+      externalTransactionId: paymentId, externalCustomerId: s(user.id), redirectURL: successUrl });
+    const query = `?${qs.toString()}`;
+    const signature = createHmac("sha256", cfg.secretKey).update(query).digest("base64")
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    await setExternal(paymentId);
+    return { url: `${host}${query}&signature=${signature}`,
+      instructions: "MoonPay is a fiat-to-crypto on-ramp: crypto is delivered to the panel wallet after KYC. Balance credits on the signed webhook.",
+      message: instantMsg };
+  }
+  if (gateway === "coingate") {
+    need(["apiKey"], "CoinGate");
+    const base = cfg.mode === "sandbox" ? "https://api-sandbox.coingate.com" : "https://api.coingate.com";
+    const orderToken = sha256Hex(paymentId + cfg.apiKey);
+    const { res, data } = await gwFetch(`${base}/api/v2/orders`, { method: "POST",
+      headers: { authorization: `Token ${cfg.apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ price_amount: amount.toFixed(2), price_currency: "USD",
+        receive_currency: (cfg.currency || "USDT").trim().toUpperCase(),
+        title: `Add funds — ${s(tenant.name)}`, order_id: paymentId, token: orderToken,
+        callback_url: webhook, success_url: successUrl, cancel_url: cancelUrl }) });
+    if (!res.ok || !data.payment_url) throw new HttpError(502, `CoinGate order failed: ${s(data?.message || data?.reason) || res.status}`);
+    await setExternal(s(data.id));
+    return { url: s(data.payment_url), message: instantMsg };
+  }
+  if (gateway === "cashfree") {
+    need(["clientId", "secretKey"], "Cashfree");
+    const currency = (cfg.currency || "INR").trim().toUpperCase();
+    const amt = converted(currency, "Cashfree");
+    const base = cfg.mode === "sandbox" ? "https://sandbox.cashfree.com" : "https://api.cashfree.com";
+    const { res, data } = await gwFetch(`${base}/pg/orders`, { method: "POST",
+      headers: { "x-client-id": cfg.clientId, "x-client-secret": cfg.secretKey,
+        "x-api-version": "2025-01-01", "content-type": "application/json" },
+      body: JSON.stringify({ order_id: paymentId, order_amount: amt, order_currency: currency,
+        customer_details: { customer_id: s(user.id), customer_email: s(user.email),
+          customer_phone: s(user.phone) || "9999999999" },
+        order_meta: { return_url: callback, notify_url: webhook } }) });
+    if (!res.ok || !data.payment_session_id)
+      throw new HttpError(502, `Cashfree order failed: ${s(data?.message) || res.status}`);
+    await setExternal(s(data.cf_order_id || paymentId));
+    return { sdk: { type: "cashfree", sessionId: s(data.payment_session_id),
+        mode: cfg.mode === "sandbox" ? "sandbox" : "production" }, message: instantMsg };
+  }
+  if (gateway === "flutterwave") {
+    need(["secretKey"], "Flutterwave");
+    const currency = (cfg.currency || "USD").trim().toUpperCase();
+    const amt = converted(currency, "Flutterwave");
+    const { res, data } = await gwFetch("https://api.flutterwave.com/v3/payments", { method: "POST",
+      headers: { authorization: `Bearer ${cfg.secretKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ tx_ref: paymentId, amount: amt, currency, redirect_url: callback,
+        customer: { email: s(user.email), name: s(user.name) },
+        customizations: { title: s(tenant.name) }, meta: { payment_id: paymentId } }) });
+    const link = s(data?.data?.link);
+    if (!res.ok || !link) throw new HttpError(502, `Flutterwave checkout failed: ${s(data?.message) || res.status}`);
+    await setExternal(paymentId);
+    return { url: link, message: instantMsg };
+  }
+  if (gateway === "paystack") {
+    need(["secretKey"], "Paystack");
+    const currency = (cfg.currency || "NGN").trim().toUpperCase();
+    const amt = converted(currency, "Paystack");
+    const { res, data } = await gwFetch("https://api.paystack.co/transaction/initialize", { method: "POST",
+      headers: { authorization: `Bearer ${cfg.secretKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ email: s(user.email), amount: Math.round(amt * 100), currency,
+        reference: paymentId, callback_url: callback, metadata: { payment_id: paymentId } }) });
+    const url = s(data?.data?.authorization_url);
+    if (!res.ok || !url) throw new HttpError(502, `Paystack checkout failed: ${s(data?.message) || res.status}`);
+    await setExternal(paymentId);
+    return { url, message: instantMsg };
+  }
+  if (gateway === "mercadopago") {
+    need(["secretKey"], "Mercado Pago");
+    const currency = (cfg.currency || "BRL").trim().toUpperCase();
+    const amt = converted(currency, "Mercado Pago");
+    const { res, data } = await gwFetch("https://api.mercadopago.com/checkout/preferences", { method: "POST",
+      headers: { authorization: `Bearer ${cfg.secretKey}`, "content-type": "application/json",
+        "x-idempotency-key": paymentId },
+      body: JSON.stringify({ items: [{ title: `Add funds — ${s(tenant.name)}`, quantity: 1,
+          unit_price: amt, currency_id: currency }],
+        external_reference: paymentId, notification_url: webhook,
+        back_urls: { success: successUrl, failure: cancelUrl, pending: successUrl }, auto_return: "approved" }) });
+    if (!res.ok || !data.init_point) throw new HttpError(502, `Mercado Pago preference failed: ${s(data?.message) || res.status}`);
+    await setExternal(s(data.id));
+    return { url: s(data.init_point), message: instantMsg };
+  }
+  if (gateway === "phonepe") {
+    need(["clientId", "clientSecret"], "PhonePe");
+    const inr = converted("INR", "PhonePe");
+    const tok = await phonepeToken(cfg);
+    const { res, data } = await gwFetch(`${phonepeBase(cfg)}/checkout/v2/pay`, { method: "POST",
+      headers: { authorization: `O-Bearer ${tok}`, "content-type": "application/json" },
+      body: JSON.stringify({ merchantOrderId: paymentId, amount: Math.round(inr * 100), expireAfter: 1800,
+        paymentFlow: { type: "PG_CHECKOUT", merchantUrls: { redirectUrl: callback } },
+        metaInfo: { udf1: paymentId } }) });
+    const url = s(data.redirectUrl || data?.data?.redirectUrl);
+    if (!res.ok || !url) throw new HttpError(502, `PhonePe checkout failed: ${s(data?.message || data?.code) || res.status}`);
+    await setExternal(s(data.orderId || paymentId));
+    return { url, message: instantMsg };
+  }
+  if (gateway === "paytm") {
+    need(["merchantId", "merchantKey"], "Paytm");
+    const inr = converted("INR", "Paytm");
+    const host = cfg.mode === "sandbox" ? "https://securestage.paytmpayments.com" : "https://secure.paytmpayments.com";
+    const bodyObj = { requestType: "Payment", mid: cfg.merchantId,
+      websiteName: cfg.websiteName || (cfg.mode === "sandbox" ? "WEBSTAGING" : "DEFAULT"),
+      orderId: paymentId, callbackUrl: callback,
+      txnAmount: { value: inr.toFixed(2), currency: "INR" }, userInfo: { custId: s(user.id) } };
+    const { res, data } = await gwFetch(
+      `${host}/theia/api/v1/initiateTransaction?mid=${encodeURIComponent(cfg.merchantId)}&orderId=${encodeURIComponent(paymentId)}`,
+      { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ head: { signature: paytmChecksum(JSON.stringify(bodyObj), cfg.merchantKey) }, body: bodyObj }) });
+    const txnToken = s(data?.body?.txnToken);
+    if (!res.ok || !txnToken)
+      throw new HttpError(502, `Paytm initiate failed: ${s(data?.body?.resultInfo?.resultMsg) || res.status}`);
+    await setExternal(paymentId);
+    return { form: { action: `${host}/theia/api/v1/showPaymentPage?mid=${encodeURIComponent(cfg.merchantId)}&orderId=${encodeURIComponent(paymentId)}`,
+        method: "POST", fields: { mid: cfg.merchantId, orderId: paymentId, txnToken } },
+      message: instantMsg };
+  }
+  if (gateway === "upi_gateway") {
+    need(["apiKey"], "UPI Gateway");
+    const inr = converted("INR", "UPI Gateway");
+    const { res, data } = await gwFetch("https://merchant.upigateway.com/api/create_order", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: cfg.apiKey, client_txn_id: paymentId, amount: inr.toFixed(2),
+        p_info: `Add funds — ${s(tenant.name)}`, customer_name: s(user.name), customer_email: s(user.email),
+        customer_mobile: s(user.phone) || "9999999999", redirect_url: callback, udf1: paymentId }) });
+    const url = s(data?.data?.payment_url);
+    if (!res.ok || !url) throw new HttpError(502, `UPI Gateway order failed: ${s(data?.msg || data?.message) || res.status}`);
+    await setExternal(s(data?.data?.order_id || paymentId));
+    return { url, message: instantMsg };
+  }
+  if (gateway === "skrill") {
+    need(["merchantId", "accountId", "secretWord"], "Skrill");
+    await setExternal(paymentId);
+    return { form: { action: "https://pay.skrill.com", method: "POST", fields: {
+        pay_to_email: cfg.accountId, amount: amount.toFixed(2), currency: "USD",
+        transaction_id: paymentId, status_url: webhook, return_url: successUrl, cancel_url: cancelUrl,
+        recipient_description: s(tenant.name), detail1_description: "Payment", detail1_text: paymentId } },
+      message: instantMsg };
+  }
+  if (gateway === "perfectmoney") {
+    need(["accountId", "passphrase"], "Perfect Money");
+    await setExternal(paymentId);
+    return { form: { action: "https://perfectmoney.is/api/step1.asp", method: "POST", fields: {
+        PAYEE_ACCOUNT: cfg.accountId, PAYEE_NAME: s(tenant.name), PAYMENT_AMOUNT: amount.toFixed(2),
+        PAYMENT_UNITS: "USD", PAYMENT_ID: paymentId, STATUS_URL: webhook,
+        PAYMENT_URL: successUrl, NOPAYMENT_URL: cancelUrl, SUGGESTED_MEMO: `Add funds ${paymentId}` } },
+      message: instantMsg };
+  }
+  if (gateway === "payeer") {
+    need(["merchantId", "secretKey"], "Payeer");
+    const amt = amount.toFixed(2);
+    const desc = Buffer.from(`Add funds — ${s(tenant.name)}`).toString("base64");
+    const sign = sha256Hex(`${cfg.merchantId}:${paymentId}:${amt}:USD:${desc}:${cfg.secretKey}`).toUpperCase();
+    await setExternal(paymentId);
+    const qs = new URLSearchParams({ m_shop: cfg.merchantId, m_orderid: paymentId, m_amount: amt,
+      m_curr: "USD", m_desc: desc, m_sign: sign });
+    return { url: `https://payeer.com/merchant/?${qs.toString()}`, message: instantMsg };
+  }
+  throw new HttpError(404, "Unknown gateway.");
+}
+
+async function processExtraGatewayEvent(gateway: string, tenant: Row, method: Row, raw: string,
+  headers: Headers): Promise<{ paid: boolean; paymentId: string; eventKey: string; note: string }> {
+  const cfg = gatewayConfig(method);
+  const isForm = (headers.get("content-type") || "").includes("form")
+    || ["skrill", "perfectmoney", "payeer", "paytm"].includes(gateway);
+  const form: Record<string, string> = {};
+  if (isForm) new URLSearchParams(raw).forEach((v, k) => { form[k] = v; });
+  let event: Record<string, any> = {};
+  if (!isForm && raw.trim()) { try { event = JSON.parse(raw); } catch { throw new HttpError(400, "Invalid JSON."); } }
+  const amountOk = async (paymentId: string, usd: number | null) => {
+    if (usd == null || !paymentId) return true;
+    const p = await one("SELECT amount FROM payments WHERE id=$1 AND tenant_id=$2", [paymentId, tenant.id]);
+    return Boolean(p) && Math.abs(Number(p!.amount) - usd) <= Math.max(0.02, Number(p!.amount) * 0.02);
+  };
+  if (gateway === "binance_pay") {
+    // No trust in the webhook body alone: re-query Binance order status.
+    let paymentId = s(event.merchantTradeNo);
+    try { const d = JSON.parse(s(event.data || "{}")); paymentId = paymentId || s(d.merchantTradeNo); } catch { /* keep */ }
+    const paid = Boolean(paymentId) && await binanceQuery(cfg, paymentId);
+    return { paid, paymentId, eventKey: `binance:${paymentId}:${s(event.bizStatus)}`, note: s(event.bizStatus || "query") };
+  }
+  if (gateway === "moonpay") {
+    if (!cfg.webhookSecret) throw new HttpError(400, "MoonPay webhook key not saved.");
+    const sigHeader = headers.get("moonpay-signature-v2") || "";
+    const parts = Object.fromEntries(sigHeader.split(",").map((x) => x.trim().split("=") as [string, string]));
+    if (!parts.t || Math.abs(Date.now() / 1000 - Number(parts.t)) > 300
+      || !safeEqualHex(hmacHex("sha256", cfg.webhookSecret, `${parts.t}.${raw}`), parts.s || ""))
+      throw new HttpError(401, "Bad MoonPay signature.");
+    const data = event.data ?? {};
+    const paymentId = s(data.externalTransactionId);
+    return { paid: data.status === "completed" && await amountOk(paymentId,
+        data.baseCurrencyAmount != null ? Number(data.baseCurrencyAmount) : null),
+      paymentId, eventKey: `moonpay:${s(data.id)}:${s(data.status)}`, note: s(data.status) };
+  }
+  if (gateway === "coingate") {
+    const paymentId = s(form.order_id || event.order_id);
+    const tokenSent = s(form.token || event.token);
+    if (!cfg.apiKey || !safeEqualHex(sha256Hex(paymentId + cfg.apiKey), tokenSent))
+      throw new HttpError(401, "Bad CoinGate callback token.");
+    const extId = s(form.id || event.id);
+    const base = cfg.mode === "sandbox" ? "https://api-sandbox.coingate.com" : "https://api.coingate.com";
+    const { res, data } = await gwFetch(`${base}/api/v2/orders/${encodeURIComponent(extId)}`,
+      { headers: { authorization: `Token ${cfg.apiKey}` } });
+    const paid = res.ok && data.status === "paid" && s(data.order_id) === paymentId
+      && await amountOk(paymentId, data.price_amount != null ? Number(data.price_amount) : null);
+    return { paid, paymentId, eventKey: `coingate:${extId}:${s(data.status)}`, note: s(data.status) };
+  }
+  if (gateway === "cashfree") {
+    if (!cfg.secretKey) throw new HttpError(400, "Cashfree secret key not saved.");
+    const ts = headers.get("x-webhook-timestamp") || "";
+    const expected = createHmac("sha256", cfg.secretKey).update(ts + raw).digest("base64");
+    if (!safeEqualHex(expected, headers.get("x-webhook-signature") || ""))
+      throw new HttpError(401, "Bad Cashfree signature.");
+    const order = event.data?.order ?? {};
+    const payment = event.data?.payment ?? {};
+    const paymentId = s(order.order_id);
+    const currency = (cfg.currency || "INR").trim().toUpperCase();
+    const fx = currency === "USD" ? 1 : Number(cfg.fxRate) || 0;
+    const usd = fx > 0 && payment.payment_amount != null ? Number(payment.payment_amount) / fx : null;
+    return { paid: s(event.type).includes("SUCCESS") && await amountOk(paymentId, usd),
+      paymentId, eventKey: `cashfree:${s(payment.cf_payment_id || paymentId)}:${s(event.type)}`, note: s(event.type) };
+  }
+  if (gateway === "flutterwave") {
+    if (!cfg.webhookSecret || headers.get("verif-hash") !== cfg.webhookSecret)
+      throw new HttpError(401, "Bad Flutterwave verif-hash.");
+    const data = event.data ?? {};
+    const paymentId = s(data.tx_ref);
+    let paid = false;
+    if (data.id && cfg.secretKey) {
+      const { res, data: v } = await gwFetch(`https://api.flutterwave.com/v3/transactions/${encodeURIComponent(s(data.id))}/verify`,
+        { headers: { authorization: `Bearer ${cfg.secretKey}` } });
+      paid = res.ok && v?.data?.status === "successful" && s(v?.data?.tx_ref) === paymentId;
+    }
+    return { paid, paymentId, eventKey: `flutterwave:${s(data.id)}:${s(data.status)}`, note: s(data.status) };
+  }
+  if (gateway === "paystack") {
+    if (!cfg.secretKey) throw new HttpError(400, "Paystack secret key not saved.");
+    const expected = hmacHex("sha512", cfg.secretKey, raw);
+    if (!safeEqualHex(expected, headers.get("x-paystack-signature") || ""))
+      throw new HttpError(401, "Bad Paystack signature.");
+    const data = event.data ?? {};
+    const paymentId = s(data.reference);
+    const currency = (cfg.currency || "NGN").trim().toUpperCase();
+    const fx = currency === "USD" ? 1 : Number(cfg.fxRate) || 0;
+    const usd = fx > 0 && data.amount != null ? Number(data.amount) / 100 / fx : null;
+    return { paid: event.event === "charge.success" && await amountOk(paymentId, usd),
+      paymentId, eventKey: `paystack:${s(data.id)}:${s(event.event)}`, note: s(event.event) };
+  }
+  if (gateway === "mercadopago") {
+    const dataId = s(event.data?.id);
+    if (cfg.webhookSecret) {
+      const sig = headers.get("x-signature") || "";
+      const parts = Object.fromEntries(sig.split(",").map((x) => x.trim().split("=") as [string, string]));
+      const manifest = `id:${dataId.toLowerCase()};request-id:${headers.get("x-request-id") || ""};ts:${parts.ts || ""};`;
+      if (!safeEqualHex(hmacHex("sha256", cfg.webhookSecret, manifest), parts.v1 || ""))
+        throw new HttpError(401, "Bad Mercado Pago signature.");
+    }
+    if (!dataId || !cfg.secretKey) return { paid: false, paymentId: "", eventKey: `mp:${dataId}`, note: s(event.type) };
+    const { res, data } = await gwFetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(dataId)}`,
+      { headers: { authorization: `Bearer ${cfg.secretKey}` } });
+    const paymentId = s(data.external_reference);
+    return { paid: res.ok && data.status === "approved", paymentId,
+      eventKey: `mp:${dataId}:${s(data.status)}`, note: s(data.status || event.type) };
+  }
+  if (gateway === "phonepe") {
+    if (cfg.webhookUsername && cfg.webhookPassword) {
+      const expected = sha256Hex(`${cfg.webhookUsername}:${cfg.webhookPassword}`);
+      if (!safeEqualHex(expected, (headers.get("authorization") || "").replace(/^SHA256\s+/i, "")))
+        throw new HttpError(401, "Bad PhonePe webhook authorization.");
+    }
+    const payload = event.payload ?? event.data ?? {};
+    const paymentId = s(payload.merchantOrderId || event.merchantOrderId);
+    const paid = Boolean(paymentId) && await phonepeStatus(cfg, paymentId).catch(() => false);
+    return { paid, paymentId, eventKey: `phonepe:${paymentId}:${s(event.event || payload.state)}`,
+      note: s(event.event || payload.state) };
+  }
+  if (gateway === "paytm") {
+    if (!cfg.merchantKey) throw new HttpError(400, "Paytm merchant key not saved.");
+    const { CHECKSUMHASH, ...rest } = form;
+    if (!CHECKSUMHASH || !paytmVerify(paytmParamString(rest), cfg.merchantKey, CHECKSUMHASH))
+      throw new HttpError(401, "Bad Paytm checksum.");
+    const paymentId = form.ORDERID || "";
+    const fx = Number(cfg.fxRate) || 0;
+    const usd = fx > 0 && form.TXNAMOUNT ? Number(form.TXNAMOUNT) / fx : null;
+    return { paid: form.STATUS === "TXN_SUCCESS" && await amountOk(paymentId, usd),
+      paymentId, eventKey: `paytm:${form.TXNID || paymentId}:${form.STATUS}`, note: form.STATUS || "" };
+  }
+  if (gateway === "upi_gateway") {
+    // No signed webhook: redirect is only a hint, status is re-queried.
+    const paymentId = s(form.client_txn_id || event.client_txn_id);
+    const p = paymentId ? await one("SELECT created_at FROM payments WHERE id=$1 AND tenant_id=$2", [paymentId, tenant.id]) : null;
+    if (!p || !cfg.apiKey) return { paid: false, paymentId, eventKey: `upi:${paymentId}`, note: "unknown" };
+    const d = new Date(s(p.created_at));
+    const txnDate = `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`;
+    const { res, data } = await gwFetch("https://merchant.upigateway.com/api/check_order_status", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: cfg.apiKey, client_txn_id: paymentId, txn_date: txnDate }) });
+    const status = s(data?.data?.status || data?.status).toLowerCase();
+    return { paid: res.ok && ["success", "completed", "paid"].includes(status),
+      paymentId, eventKey: `upi:${paymentId}:${status}`, note: status };
+  }
+  if (gateway === "skrill") {
+    if (!cfg.secretWord || !cfg.merchantId) throw new HttpError(400, "Skrill merchant ID / secret word not saved.");
+    const expected = md5(`${cfg.merchantId}${form.transaction_id}${md5(cfg.secretWord).toUpperCase()}${form.mb_amount}${form.mb_currency}${form.status}`).toUpperCase();
+    if (!safeEqualHex(expected, (form.md5sig || "").toUpperCase())) throw new HttpError(401, "Bad Skrill md5sig.");
+    const paymentId = form.transaction_id || "";
+    return { paid: form.status === "2" && await amountOk(paymentId,
+        form.mb_currency === "USD" ? Number(form.mb_amount) : null),
+      paymentId, eventKey: `skrill:${paymentId}:${form.status}`, note: `status ${form.status}` };
+  }
+  if (gateway === "perfectmoney") {
+    if (!cfg.passphrase) throw new HttpError(400, "Perfect Money alternate passphrase not saved.");
+    const expected = md5(`${form.PAYMENT_ID}:${form.PAYEE_ACCOUNT}:${form.PAYMENT_AMOUNT}:${form.PAYMENT_UNITS}:${form.PAYMENT_BATCH_NUM}:${form.PAYER_ACCOUNT}:${md5(cfg.passphrase).toUpperCase()}:${form.TIMESTAMPGMT}`).toUpperCase();
+    if (!safeEqualHex(expected, (form.V2_HASH || "").toUpperCase())) throw new HttpError(401, "Bad Perfect Money V2_HASH.");
+    const paymentId = form.PAYMENT_ID || "";
+    return { paid: form.PAYEE_ACCOUNT === cfg.accountId && await amountOk(paymentId,
+        form.PAYMENT_UNITS === "USD" ? Number(form.PAYMENT_AMOUNT) : null),
+      paymentId, eventKey: `pm:${form.PAYMENT_BATCH_NUM || paymentId}`, note: "paid" };
+  }
+  if (gateway === "payeer") {
+    if (!cfg.secretKey) throw new HttpError(400, "Payeer secret key not saved.");
+    const expected = sha256Hex([form.m_operation_id, form.m_operation_ps, form.m_operation_date,
+      form.m_operation_pay_date, form.m_shop, form.m_orderid, form.m_amount, form.m_curr,
+      form.m_desc, form.m_status, cfg.secretKey].join(":")).toUpperCase();
+    if (!safeEqualHex(expected, (form.m_sign || "").toUpperCase())) throw new HttpError(401, "Bad Payeer m_sign.");
+    const paymentId = form.m_orderid || "";
+    return { paid: form.m_status === "success" && await amountOk(paymentId,
+        form.m_curr === "USD" ? Number(form.m_amount) : null),
+      paymentId, eventKey: `payeer:${form.m_operation_id || paymentId}:${form.m_status}`, note: form.m_status || "" };
+  }
+  throw new HttpError(404, "Unknown gateway.");
+}
+
+async function testExtraGateway(tenant: Row, method: Row): Promise<{ ok: boolean; detail: string; endpoint: string; httpStatus: number | null } | null> {
+  const cfg = gatewayConfig(method);
+  const gateway = s(method.gateway);
+  if (!EXTRA_GATEWAYS.includes(gateway)) return null;
+  const started = Date.now();
+  const done = async (ok: boolean, detail: string, endpoint: string, httpStatus: number | null) => {
+    await logGatewayEvent(s(tenant.id), gateway, s(method.name), null, "outbound",
+      "connectivity.test", endpoint, httpStatus, ok ? "ok" : "failed", detail, Date.now() - started);
+    return { ok, detail, endpoint, httpStatus };
+  };
+  const required: Record<string, string[]> = {
+    binance_pay: ["apiKey", "secretKey"], moonpay: ["publishableKey", "secretKey", "walletAddress"],
+    coingate: ["apiKey"], cashfree: ["clientId", "secretKey"], flutterwave: ["secretKey"],
+    paystack: ["secretKey"], mercadopago: ["secretKey"], phonepe: ["clientId", "clientSecret"],
+    paytm: ["merchantId", "merchantKey"], upi_gateway: ["apiKey"],
+    skrill: ["merchantId", "accountId", "secretWord"], perfectmoney: ["accountId", "passphrase"],
+    payeer: ["merchantId", "secretKey"] };
+  const missing = (required[gateway] || []).filter((k) => !cfg[k]);
+  const endpoint = GATEWAY_ENDPOINTS[gateway] || gateway;
+  if (missing.length) return done(false, `Missing: ${missing.join(", ")}.`, endpoint, null);
+  try {
+    if (gateway === "paystack") {
+      const { res } = await gwFetch("https://api.paystack.co/balance",
+        { headers: { authorization: `Bearer ${cfg.secretKey}` } });
+      return done(res.ok, res.ok ? "Paystack API reachable; secret key accepted." : `Paystack rejected the key (HTTP ${res.status}).`, "GET https://api.paystack.co/balance", res.status);
+    }
+    if (gateway === "flutterwave") {
+      const { res } = await gwFetch("https://api.flutterwave.com/v3/balances",
+        { headers: { authorization: `Bearer ${cfg.secretKey}` } });
+      return done(res.ok, res.ok ? "Flutterwave API reachable; secret key accepted." : `Flutterwave rejected the key (HTTP ${res.status}).`, "GET https://api.flutterwave.com/v3/balances", res.status);
+    }
+    if (gateway === "coingate") {
+      const base = cfg.mode === "sandbox" ? "https://api-sandbox.coingate.com" : "https://api.coingate.com";
+      const { res } = await gwFetch(`${base}/api/v2/auth/test`,
+        { headers: { authorization: `Token ${cfg.apiKey}` } });
+      return done(res.ok, res.ok ? "CoinGate API reachable; token accepted." : `CoinGate rejected the token (HTTP ${res.status}).`, `GET ${base}/api/v2/auth/test`, res.status);
+    }
+    if (gateway === "mercadopago") {
+      const { res } = await gwFetch("https://api.mercadopago.com/users/me",
+        { headers: { authorization: `Bearer ${cfg.secretKey}` } });
+      return done(res.ok, res.ok ? "Mercado Pago API reachable; access token accepted." : `Mercado Pago rejected the token (HTTP ${res.status}).`, "GET https://api.mercadopago.com/users/me", res.status);
+    }
+    if (gateway === "phonepe") {
+      await phonepeToken(cfg);
+      return done(true, `PhonePe ${cfg.mode === "sandbox" ? "sandbox" : "live"} OAuth token issued.`, "POST PhonePe OAuth token", 200);
+    }
+    if (gateway === "binance_pay") {
+      const body = JSON.stringify({ merchantTradeNo: "pf-connectivity-test" });
+      const { res, data } = await gwFetch("https://bpay.binanceapi.com/binancepay/openapi/v2/order/query",
+        { method: "POST", headers: binanceHeaders(cfg, body), body });
+      const authOk = res.ok || !/signature|certificate|api/i.test(s(data?.errorMessage || data?.msg));
+      return done(authOk, authOk ? "Binance Pay API reachable; signed request accepted (test order not found is expected)."
+        : `Binance Pay rejected the signed request: ${s(data?.errorMessage || data?.msg)}`,
+        "POST https://bpay.binanceapi.com/binancepay/openapi/v2/order/query", res.status);
+    }
+    return done(true, "Credentials complete. This gateway has no safe status ping — checkout is signed locally and verified on callback/webhook.", endpoint, null);
+  } catch (e) {
+    return done(false, e instanceof Error ? e.message : "Connection test failed.", endpoint, null);
+  }
+}
 
 async function createGatewayCheckoutInner(req: NextRequest, tenant: Row, user: Row, method: Row, paymentId: string, amount: number): Promise<GatewayCheckout> {
   const cfg = gatewayConfig(method);
@@ -2411,6 +2945,7 @@ async function createGatewayCheckoutInner(req: NextRequest, tenant: Row, user: R
       instructions: `You will pay PKR ${pkr.toFixed(2)} on Easypaisa. Easypaisa sends no signed confirmation, so admin verifies and approves after you return — keep your transaction ID.`,
       message: "Opening Easypaisa checkout. Admin approves after verifying in the Easypaisa account." };
   }
+  if (EXTRA_GATEWAYS.includes(gateway)) return createExtraCheckout(req, tenant, user, method, paymentId, amount);
   // custom + legacy gateway names: proof flow with the owner's instructions.
   return manualFallback(s(method.instructions) || GATEWAYS[gateway]?.instructions || GATEWAYS.custom.instructions);
 }
@@ -2453,6 +2988,8 @@ async function testGatewayConnection(tenant: Row, method: Row): Promise<{ ok: bo
     return { ok, detail, endpoint, httpStatus };
   };
   try {
+    const extraTest = await testExtraGateway(tenant, method);
+    if (extraTest) return extraTest;
     if (gateway === "stripe") {
       if (!cfg.secretKey) return done(false, "Secret key is not saved.", "GET https://api.stripe.com/v1/balance", null);
       const res = await fetch("https://api.stripe.com/v1/balance", {
@@ -2547,6 +3084,27 @@ async function verifyGatewayPayment(tenant: Row, payment: Row): Promise<boolean>
     const data = await res.json().catch(() => ({})) as Record<string, unknown>;
     const result = (data.result ?? {}) as Record<string, unknown>;
     if (res.ok && ["paid", "paid_over"].includes(s(result.status))) {
+      await approvePayment(s(tenant.id), s(payment.id)); return true;
+    }
+    return false;
+  }
+  if (EXTRA_GATEWAYS.includes(gateway)) {
+    // Re-run the verified-event path with an empty hint payload; each
+    // handler re-queries the gateway status server-side before crediting.
+    const methodRow = await one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tenant.id, payment.method]);
+    if (!methodRow) return false;
+    const hint = gateway === "binance_pay" ? JSON.stringify({ merchantTradeNo: s(payment.id), bizStatus: "PAY_SUCCESS" })
+      : gateway === "phonepe" ? JSON.stringify({ payload: { merchantOrderId: s(payment.id) } })
+      : gateway === "upi_gateway" ? JSON.stringify({ client_txn_id: s(payment.id) })
+      : gateway === "coingate" ? JSON.stringify({ order_id: s(payment.id), id: s(payment.external_id),
+          token: sha256Hex(s(payment.id) + gatewayConfig(methodRow).apiKey) })
+      : gateway === "flutterwave" ? JSON.stringify({ data: { tx_ref: s(payment.id), id: s(payment.external_id) } })
+      : gateway === "mercadopago" ? JSON.stringify({ data: { id: s(payment.external_id) } })
+      : "{}";
+    const result = await processExtraGatewayEvent(gateway, tenant, methodRow, hint,
+      new Headers({ "content-type": "application/json",
+        ...(gateway === "flutterwave" ? { "verif-hash": gatewayConfig(methodRow).webhookSecret || "" } : {}) }));
+    if (result.paid && result.paymentId === s(payment.id)) {
       await approvePayment(s(tenant.id), s(payment.id)); return true;
     }
     return false;
@@ -2701,6 +3259,7 @@ async function processGatewayEvent(
     return { paid: false, paymentId: s(p?.id), eventKey: `easypaisa:${ref}:${form.status || form.transactionStatus || "return"}`,
       note: "Easypaisa return received; admin verification required (no signed callback)." };
   }
+  if (EXTRA_GATEWAYS.includes(gateway)) return processExtraGatewayEvent(gateway, tenant, method, raw, headers);
   throw new HttpError(404, "Unknown gateway.");
 }
 async function applyGatewayEvent(tenant: Row, gateway: string, result: { paid: boolean; paymentId: string; eventKey: string; note: string }, raw: string): Promise<boolean> {

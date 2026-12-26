@@ -1171,6 +1171,19 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
           }
           document.body.appendChild(f); f.submit(); return; // keep Processing while leaving
         }
+        if (r.sdk?.type === "cashfree" && r.sdk.sessionId) { // Cashfree hosted checkout via official JS SDK
+          await new Promise<void>((resolve, reject) => {
+            const existing = document.querySelector('script[src*="sdk.cashfree.com"]');
+            if (existing) return resolve();
+            const sc = document.createElement("script");
+            sc.src = "https://sdk.cashfree.com/js/v3/cashfree.js";
+            sc.onload = () => resolve(); sc.onerror = () => reject(new Error("Cashfree checkout could not load. Check your connection and try again."));
+            document.head.appendChild(sc);
+          });
+          const cashfree = (window as any).Cashfree({ mode: r.sdk.mode || "production" });
+          await cashfree.checkout({ paymentSessionId: r.sdk.sessionId, redirectTarget: "_self" });
+          return; // keep Processing while leaving
+        }
         const redirect = r.redirectUrl || r.checkoutUrl || r.payment?.redirectUrl || r.payment?.checkoutUrl;
         if (redirect) { location.assign(String(redirect)); return; } // keep Processing while leaving
         notify(r.message || "Payment submitted. Your balance updates after approval.");

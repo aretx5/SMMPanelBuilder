@@ -1472,9 +1472,9 @@ export function gatewayConfig(method: Row | null | undefined): Record<string, st
  *  verified callback/webhook. Others collect proof for admin approval unless
  *  signed-form keys are saved (jazzcash/payfast/easypaisa). */
 export const GATEWAYS: Record<string, { label: string; instant: boolean; instructions: string; configKeys: string[]; docsUrl?: string; credentialFields?: { key: string; label: string; secret?: boolean; hint?: string }[] }> = {
-  manual: { label: "Manual (bank / wallet transfer)", instant: false, configKeys: [],
+  manual: { label: "Manual (bank / wallet transfer)", instant: false, configKeys: [], credentialFields: [],
     instructions: "Customer pays to the account details you show, then submits transaction ID / proof if you require it. You approve in Transactions." },
-  custom: { label: "Custom / other", instant: false, configKeys: [],
+  custom: { label: "Custom / other", instant: false, configKeys: [], credentialFields: [],
     instructions: "Show your own payment details + instructions. Customer submits transaction ID / proof if you require it; you approve manually." },
   stripe: { label: "Stripe (card)", instant: true, configKeys: ["secretKey", "webhookSecret", "mode"],
     docsUrl: "https://docs.stripe.com/api/checkout/sessions/create", credentialFields: [{key:"secretKey",label:"Secret key (sk_test_… / sk_live_…)",secret:true},{key:"webhookSecret",label:"Webhook signing secret (whsec_…)",secret:true}],
@@ -1500,11 +1500,50 @@ export const GATEWAYS: Record<string, { label: string; instant: boolean; instruc
   payfast: { label: "PayFast", instant: false, configKeys: ["merchantId", "securedKey", "fxRate", "mode"],
     docsUrl: "https://gopayfast.com/docs/", credentialFields: [{key:"merchantId",label:"MERCHANT_ID"},{key:"securedKey",label:"SECURED_KEY",secret:true},{key:"fxRate",label:"fxRate (PKR per 1 USD)"}],
     instructions: "PayFast Pakistan (gopayfast.com): save MERCHANT_ID + SECURED_KEY + fxRate (PKR per USD). Hosted checkout via access token; balance credits on the verified validation_hash callback (err_code 000). Without keys, customers submit proof for manual approval." },
+
+  binance_pay: { label: "Binance Pay", instant: true, configKeys: ["apiKey", "secretKey", "currency", "mode"],
+    docsUrl: "https://developers.binance.com/docs/binance-pay/api-order-create-v2", credentialFields: [{key:"apiKey",label:"API Key (Certificate SN)"},{key:"secretKey",label:"API Secret",secret:true},{key:"currency",label:"Currency (e.g. USDT, BUSD, USD)"}],
+    instructions: "Binance Merchant → API Keys: paste API Key + API Secret. Order is created on Binance Pay; credit only after Binance order query confirms PAID." },
+  moonpay: { label: "MoonPay", instant: true, configKeys: ["publishableKey", "secretKey", "webhookSecret", "walletAddress", "currency", "mode"],
+    docsUrl: "https://dev.moonpay.com/docs/on-ramp-signing-urls", credentialFields: [{key:"publishableKey",label:"Publishable key (pk_…)"},{key:"secretKey",label:"Secret key (sk_…)",secret:true},{key:"webhookSecret",label:"Webhook key",secret:true},{key:"walletAddress",label:"Wallet address (receives crypto)"},{key:"currency",label:"Crypto currency code (e.g. usdt, btc, eth)"}],
+    instructions: "MoonPay dashboard → Developers: publishable + secret key and your wallet address. Signed buy widget opens; signed webhook credits. Crypto lands in your wallet." },
+  coingate: { label: "CoinGate", instant: true, configKeys: ["apiKey", "currency", "mode"],
+    docsUrl: "https://developer.coingate.com/docs/create-order", credentialFields: [{key:"apiKey",label:"API token",secret:true},{key:"currency",label:"Receive currency (e.g. USDT, BTC, EUR)"}],
+    instructions: "CoinGate → API: paste API token. Hosted crypto order; callback is verified by re-querying CoinGate order status." },
+  cashfree: { label: "Cashfree (UPI / cards)", instant: true, configKeys: ["clientId", "secretKey", "currency", "fxRate", "mode"],
+    docsUrl: "https://www.cashfree.com/docs/payments/online/payments/hosted-checkout", credentialFields: [{key:"clientId",label:"x-client-id (App ID)"},{key:"secretKey",label:"x-client-secret (Secret Key)",secret:true},{key:"currency",label:"Currency (INR)"},{key:"fxRate",label:"fxRate (INR per 1 USD)"}],
+    instructions: "Cashfree dashboard → Developers → API Keys: x-client-id + x-client-secret. UPI/cards hosted checkout; signed webhook credits." },
+  flutterwave: { label: "Flutterwave", instant: true, configKeys: ["secretKey", "webhookSecret", "currency", "fxRate", "mode"],
+    docsUrl: "https://developer.flutterwave.com/docs/collecting-payments/standard", credentialFields: [{key:"secretKey",label:"Secret Key (FLWSECK_…)",secret:true},{key:"webhookSecret",label:"Webhook secret hash",secret:true},{key:"currency",label:"Currency (e.g. USD, NGN, KES)"},{key:"fxRate",label:"fxRate (currency per 1 USD)"}],
+    instructions: "Flutterwave → Settings → API Keys: Secret Key, and set a webhook secret hash. Standard checkout; webhook hash + transaction verify credits." },
+  paystack: { label: "Paystack", instant: true, configKeys: ["secretKey", "currency", "fxRate", "mode"],
+    docsUrl: "https://paystack.com/docs/api/transaction/#initialize", credentialFields: [{key:"secretKey",label:"Secret Key (sk_test_… / sk_live_…)",secret:true},{key:"currency",label:"Currency (e.g. NGN, GHS, ZAR, USD)"},{key:"fxRate",label:"fxRate (currency per 1 USD)"}],
+    instructions: "Paystack → Settings → API Keys: Secret Key. Hosted checkout; signed webhook (HMAC SHA-512) credits." },
+  mercadopago: { label: "Mercado Pago", instant: true, configKeys: ["secretKey", "webhookSecret", "currency", "fxRate", "mode"],
+    docsUrl: "https://www.mercadopago.com/developers/en/reference/preferences/_checkout_preferences/post", credentialFields: [{key:"secretKey",label:"Access Token (APP_USR-… / TEST-…)",secret:true},{key:"webhookSecret",label:"Webhook secret signature",secret:true},{key:"currency",label:"Currency (e.g. BRL, MXN, ARS)"},{key:"fxRate",label:"fxRate (currency per 1 USD)"}],
+    instructions: "Mercado Pago Developers → your application: Access Token + webhook secret. Checkout Pro preference; signed webhook + payment query credits." },
+  phonepe: { label: "PhonePe (UPI)", instant: true, configKeys: ["clientId", "clientSecret", "clientVersion", "webhookUsername", "webhookPassword", "fxRate", "mode"],
+    docsUrl: "https://developer.phonepe.com/payment-gateway/website-integration-2/api-reference/order-status", credentialFields: [{key:"clientId",label:"Client ID"},{key:"clientSecret",label:"Client Secret",secret:true},{key:"clientVersion",label:"Client Version"},{key:"webhookUsername",label:"Webhook Username"},{key:"webhookPassword",label:"Webhook Password",secret:true},{key:"fxRate",label:"fxRate (INR per 1 USD)"}],
+    instructions: "PhonePe Business → Developers (PG v2 OAuth): Client ID + Client Secret + Client Version, webhook username/password. UPI hosted page; signed webhook + status query credits." },
+  paytm: { label: "Paytm (UPI)", instant: false, configKeys: ["merchantId", "merchantKey", "websiteName", "fxRate", "mode"],
+    docsUrl: "https://www.paytmpayments.com/docs", credentialFields: [{key:"merchantId",label:"MID (Merchant ID)"},{key:"merchantKey",label:"Merchant Key",secret:true},{key:"websiteName",label:"Website Name (e.g. WEBSTAGING / DEFAULT)"},{key:"fxRate",label:"fxRate (INR per 1 USD)"}],
+    instructions: "Paytm Dashboard → Developer Settings: MID + Merchant Key + Website Name. UPI hosted checkout; checksum-verified callback credits." },
+  upi_gateway: { label: "UPI Gateway", instant: false, configKeys: ["apiKey", "fxRate", "mode"],
+    docsUrl: "https://upigateway.com/", credentialFields: [{key:"apiKey",label:"API Key",secret:true},{key:"fxRate",label:"fxRate (INR per 1 USD)"}],
+    instructions: "UPI Gateway merchant dashboard: paste your API Key. UPI payment page opens; callback is verified by re-querying order status." },
+  skrill: { label: "Skrill", instant: false, configKeys: ["merchantId", "accountId", "secretWord", "mode"],
+    docsUrl: "https://www.skrill.com/en/business/developers/", credentialFields: [{key:"merchantId",label:"Merchant ID"},{key:"accountId",label:"Merchant email (pay_to_email)"},{key:"secretWord",label:"Secret word",secret:true}],
+    instructions: "Skrill merchant account: Merchant ID, merchant email and secret word (Settings → Developer Settings). Hosted page; MD5-signed status callback credits." },
+  perfectmoney: { label: "Perfect Money", instant: false, configKeys: ["accountId", "passphrase", "mode"],
+    docsUrl: "https://perfectmoney.com/api.html", credentialFields: [{key:"accountId",label:"Payee account (U12345678)"},{key:"passphrase",label:"Alternate passphrase",secret:true}],
+    instructions: "Perfect Money → Settings: your USD account (U…) and alternate passphrase for V2_HASH. Hosted page; signed status callback credits." },
+  payeer: { label: "Payeer", instant: false, configKeys: ["merchantId", "secretKey", "mode"],
+    docsUrl: "https://payeer.com/en/business/", credentialFields: [{key:"merchantId",label:"Shop ID (m_shop)"},{key:"secretKey",label:"Secret key",secret:true}],
+    instructions: "Payeer → Business → your shop: Shop ID + secret key, set the callback URL as status URL. Hosted page; signed callback credits." },
 };
 export const GATEWAY_IDS = [...Object.keys(GATEWAYS),
   // Legacy values already saved on some panels keep working as manual proof.
-  "paystack", "flutterwave", "mercadopago", "coinbase", "binance_pay", "perfectmoney",
-  "payeer", "skrill", "neteller", "cashapp", "venmo", "zelle", "wise", "upi", "bkash", "nagad"];
+  "coinbase", "neteller", "cashapp", "venmo", "zelle", "wise", "upi", "bkash", "nagad"];
 export const publicPaymentMethod = (m: Row) => {
   const cfg = gatewayConfig(m);
   const { config_enc: _drop, ...rest } = m;

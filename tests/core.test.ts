@@ -704,7 +704,7 @@ async function main() {
   const v12cols = await one(`SELECT count(*)::int AS c FROM information_schema.columns
     WHERE table_name='popups' AND column_name IN
       ('icon','kind','service_ids','discount_pct','promo_code','only_customers')`);
-  check("v12 popup columns exist + schema version 13", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 13);
+  check("v12 popup columns exist + schema version 14", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 14);
   check("plan seed text: free own logo/favicon + watermark, premium no watermark",
     String(freePlan?.features).includes("own logo/favicon") && String(freePlan?.features).includes("watermark") &&
     !String(freePlan?.features).includes("no watermark") && String(premiumPlan?.features).includes("no watermark"));
@@ -1051,6 +1051,77 @@ async function main() {
   check("add-funds idempotency no duplicate payment", idem1.data.paymentId===idem2.data.paymentId && idem2.data.duplicate===true);
   const gwTest = await act({action:"a.gateway-test",methodId:(await one("SELECT id FROM payment_methods WHERE tenant_id=$1 AND name='JazzCash Test'",[tenantA.id]))?.id});
   check("gateway-test form gateway config-complete honest", gwTest.status===200 && gwTest.data.ok===true);
+
+  // ---- v14 extra gateways + services/category delete ----
+  const adminV14 = await getApi(["admin", s(panelA.slug)], a.session);
+  const gwIds = (adminV14.data.gateways as Record<string, any>[]).map((g) => g.id);
+  check("v14 catalogue has 13 extra gateways with credential fields",
+    ["binance_pay","moonpay","coingate","cashfree","flutterwave","paystack","mercadopago",
+     "phonepe","paytm","upi_gateway","skrill","perfectmoney","payeer"].every((g) => gwIds.includes(g)) &&
+    (adminV14.data.gateways as Record<string, any>[]).every((g) => Array.isArray(g.credentialFields)));
+  await act({ action: "a.payment-method-save", name: "Paystack Test", gateway: "paystack",
+    secretKey: "sk_test_ps", currency: "USD", status: "active" });
+  const psPay = await mkPayment("Paystack Test", "paystack", 4);
+  const psBody = JSON.stringify({ event: "charge.success",
+    data: { id: 991, reference: psPay, amount: 400, currency: "USD" } });
+  const psSig = createHmac("sha512", "sk_test_ps").update(psBody).digest("hex");
+  const balBeforePs = Number(await walletBalance(s(custA.user.id)));
+  const psHook = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/webhooks/paystack?panel=${panelA.slug}&method=${encodeURIComponent("Paystack Test")}`, {
+        method: "POST", headers: { "content-type": "application/json", "x-paystack-signature": psSig }, body: psBody }),
+      { params: Promise.resolve({ path: ["webhooks", "paystack"] }) });
+    return { status: res.status, data: await res.json() as Record<string, any> };
+  })();
+  const psHook2 = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/webhooks/paystack?panel=${panelA.slug}&method=${encodeURIComponent("Paystack Test")}`, {
+        method: "POST", headers: { "content-type": "application/json", "x-paystack-signature": psSig }, body: psBody }),
+      { params: Promise.resolve({ path: ["webhooks", "paystack"] }) });
+    return { status: res.status, data: await res.json() as Record<string, any> };
+  })();
+  check("paystack webhook credits exactly once", psHook.status === 200 && psHook.data.credited === true &&
+    Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforePs + 4)) < 0.000001);
+  const psBad = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/webhooks/paystack?panel=${panelA.slug}&method=${encodeURIComponent("Paystack Test")}`, {
+        method: "POST", headers: { "content-type": "application/json", "x-paystack-signature": "deadbeef" }, body: psBody }),
+      { params: Promise.resolve({ path: ["webhooks", "paystack"] }) });
+    return res.status;
+  })();
+  check("paystack bad signature 401", psBad === 401);
+  await act({ action: "a.payment-method-save", name: "Skrill Test", gateway: "skrill",
+    merchantId: "123456", accountId: "merchant@example.com", secretWord: "skrill-secret", status: "active" });
+  const skPay = await mkPayment("Skrill Test", "skrill", 2);
+  const { createHash: ch } = await import("node:crypto");
+  const md5t = (x: string) => ch("md5").update(x).digest("hex");
+  const skSig = md5t(`123456${skPay}${md5t("skrill-secret").toUpperCase()}2.00USD2`).toUpperCase();
+  const balBeforeSk = Number(await walletBalance(s(custA.user.id)));
+  const skHook = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/webhooks/skrill?panel=${panelA.slug}&method=${encodeURIComponent("Skrill Test")}`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ transaction_id: skPay, mb_amount: "2.00", mb_currency: "USD",
+          status: "2", md5sig: skSig }).toString() }),
+      { params: Promise.resolve({ path: ["webhooks", "skrill"] }) });
+    return { status: res.status, data: await res.json() as Record<string, any> };
+  })();
+  check("skrill md5sig webhook credits", skHook.status === 200 && skHook.data.credited === true &&
+    Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforeSk + 2)) < 0.000001);
+  // services + category delete (bulk + single, with services)
+  await act({ action: "a.category-add", name: "Delete Me Cat" });
+  const delCat = await one("SELECT id FROM categories WHERE tenant_id=$1 AND name='Delete Me Cat'", [tenantA.id]);
+  await act({ action: "a.service-save", name: "Bulk Delete Svc 1", categoryId: delCat!.id, rate: "1", cost: "0.5", min: "10", max: "1000" });
+  await act({ action: "a.service-save", name: "Bulk Delete Svc 2", categoryId: delCat!.id, rate: "1", cost: "0.5", min: "10", max: "1000" });
+  const delSvc1 = await one("SELECT id FROM services WHERE tenant_id=$1 AND name='Bulk Delete Svc 1'", [tenantA.id]);
+  const bulkDel = await act({ action: "a.services-bulk", serviceIds: [delSvc1!.id], bulkAction: "delete" });
+  check("bulk delete services", bulkDel.status === 200 && bulkDel.data.count === 1 &&
+    !(await one("SELECT id FROM services WHERE id=$1", [delSvc1!.id])));
+  const catBulkDel = await act({ action: "a.categories-bulk-delete", categoryIds: [delCat!.id], deleteServices: true });
+  check("bulk delete category with its services", catBulkDel.status === 200 && catBulkDel.data.count === 1 &&
+    !(await one("SELECT id FROM categories WHERE id=$1", [delCat!.id])) &&
+    !(await one("SELECT id FROM services WHERE tenant_id=$1 AND name='Bulk Delete Svc 2'", [tenantA.id])));
+
 
   console.log(`\n${passed}/${passed} tests passed`);
 }

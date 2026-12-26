@@ -1063,6 +1063,7 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0); const [selected, setSelected] = useState<string[]>([]);
   const [bulkMarkup, setBulkMarkup] = useState("30"); const [bulkCategory, setBulkCategory] = useState("");
+  const [selectedCats, setSelectedCats] = useState<string[]>([]);
   const [calcMarkup, setCalcMarkup] = useState("30");
   const act = async (b: R, m: string) => { try { await run(b, m); return true; } catch (e) { err(e); return false; } };
   const services: R[] = (data.services ?? []).filter((s: R) => `${s.name} ${s.category}`.toLowerCase().includes(search.toLowerCase()));
@@ -1202,9 +1203,11 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
           <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
             {(data.categories ?? []).map((c: R, i: number) => (
               <div key={c.id} className="spread">
-                <span className="row" style={{ gap: 8 }}>
+                <span className="row" style={{ gap: 8, minWidth: 0 }}>
+                  <input type="checkbox" aria-label={`Select category ${c.name}`} checked={selectedCats.includes(c.id)}
+                    onChange={() => setSelectedCats(selectedCats.includes(c.id) ? selectedCats.filter((x) => x !== c.id) : [...selectedCats, c.id])} />
                   {c.icon_url ? <img src={c.icon_url} alt="" style={{ width: 26, height: 26, objectFit: "contain", borderRadius: 7 }} /> : null}
-                  <span className="chip">{c.name}</span>
+                  <span className="chip">{c.name} · {(data.services ?? []).filter((x: R) => x.category_id === c.id).length} services</span>
                   <ImageUpload slug={data.tenant.slug} kind="icon" label="Icon" value=""
                     onChange={(url) => { if (url) void act({ action: "a.category-icon", categoryId: c.id, iconUrl: url }, "Category icon saved."); }} />
                 </span>
@@ -1216,11 +1219,20 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
                     onClick={() => { const ids = data.categories.map((x: R) => x.id); [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]];
                       void act({ action: "a.category-reorder", categoryIds: ids }, "Category order saved."); }}>↓</button>
                   <button type="button" className="btn btn-sm btn-danger"
-                    onClick={() => void askConfirm(`Delete category ${c.name}? Services keep working without a category.`).then(ok => { if (ok) void act({ action: "a.category-delete", categoryId: c.id }, "Category deleted."); })}>Delete</button>
+                    onClick={() => void askConfirm(`Delete category "${c.name}"? Its services keep working without a category.`).then(ok => { if (ok) void act({ action: "a.category-delete", categoryId: c.id }, "Category deleted."); })}>Delete</button>
+                  <button type="button" className="btn btn-sm btn-danger"
+                    onClick={() => void askConfirm(`Delete category "${c.name}" AND all its services? This cannot be undone.`).then(ok => { if (ok) void act({ action: "a.category-delete", categoryId: c.id, deleteServices: true }, "Category and its services deleted."); })}>Delete + services</button>
                 </span>
               </div>
             ))}
           </div>
+          {selectedCats.length > 0 && <div className="toast" style={{ marginBottom: 12 }}>
+            <strong>{selectedCats.length} categories selected.</strong>
+            <div className="row" style={{ marginTop: 8 }}>
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete ${selectedCats.length} categories? Their services keep working without a category.`).then(async ok => { if (ok && await act({ action: "a.categories-bulk-delete", categoryIds: selectedCats }, "Categories deleted.")) setSelectedCats([]); })}>Delete categories</button>
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete ${selectedCats.length} categories AND all their services? This cannot be undone.`).then(async ok => { if (ok && await act({ action: "a.categories-bulk-delete", categoryIds: selectedCats, deleteServices: true }, "Categories and services deleted.")) setSelectedCats([]); })}>Delete + services</button>
+              <button type="button" className="btn btn-sm" onClick={() => setSelectedCats([])}>Clear</button>
+            </div></div>}
           <div className="row"><input className="input" style={{ flex: 1, minWidth: 160 }} name="category" value={catName} onChange={(e) => setCatName(e.target.value)} placeholder="New category…" required />
             <button className="btn">Add</button></div>
         </form>
@@ -1256,25 +1268,45 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
             {(data.categories ?? []).map((c: R) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           <button className="btn btn-sm" disabled={!bulkCategory} onClick={() => act({ action: "a.services-bulk", serviceIds: selected, bulkAction: "category", categoryId: bulkCategory }, "Services moved.")}>Move</button>
+          <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete ${selected.length} selected services? This cannot be undone.`).then(async ok => { if (ok && await act({ action: "a.services-bulk", serviceIds: selected, bulkAction: "delete" }, "Selected services deleted.")) setSelected([]); })}>Delete selected</button>
+          <button className="btn btn-sm" onClick={() => setSelected([])}>Clear</button>
         </div>
       </div>}
-      {services.length === 0 ? <Empty title="No services yet." body="Import from a provider or add one above." /> : (
-        <div className="tbl-wrap"><table className="tbl"><thead><tr><th></th><th>Service</th><th>Price / cost / profit</th><th>Min–Max</th><th>Status</th><th></th></tr></thead>
-          <tbody>{services.slice(page * 10, page * 10 + 10).map((s) => <tr key={s.id}>
-            <td><input type="checkbox" aria-label={`Select ${s.name}`} checked={selected.includes(s.id)}
-              onChange={() => setSelected(selected.includes(s.id) ? selected.filter((x) => x !== s.id) : [...selected, s.id])} /></td>
-            <td><strong>{s.name}</strong><div className="small muted">{s.category || "—"} · {s.service_type || s.kind}{s.provider_service_id ? ` · provider #${s.provider_service_id}` : ""}
-              {s.refill_enabled ? " · refill" : ""}{s.cancel_enabled ? " · cancel" : ""}{s.drip_enabled ? " · drip" : ""}</div></td>
-            <td className="tnum">{money(s.rate_per_1000)}<div className="small muted">cost {money(s.cost_per_1000)}</div>
-              <div className="small" style={{ color: "var(--green)", fontWeight: 700 }}>profit {money(Number(s.rate_per_1000) - Number(s.cost_per_1000))}</div></td>
-            <td className="tnum">{s.min_qty}–{s.max_qty}</td><td><StatusChip status={s.status} /></td>
-            <td><div className="row">
+      {services.length === 0 ? <Empty title="No services yet." body="Import from a provider or add one above." /> : (<>
+        <label className="row small" style={{ gap: 8, marginBottom: 10, cursor: "pointer" }}>
+          <input type="checkbox" aria-label="Select all services on this page"
+            checked={services.slice(page * 10, page * 10 + 10).every((s) => selected.includes(s.id))}
+            onChange={(e) => { const pageIds = services.slice(page * 10, page * 10 + 10).map((s) => s.id);
+              setSelected(e.target.checked ? [...new Set([...selected, ...pageIds])] : selected.filter((x) => !pageIds.includes(x))); }} />
+          Select all on this page ({services.length} services)
+        </label>
+        <div className="svc-cards">{services.slice(page * 10, page * 10 + 10).map((s) => (
+          <article key={s.id} className="svc-card">
+            <div className="svc-card-head">
+              <input type="checkbox" aria-label={`Select ${s.name}`} checked={selected.includes(s.id)}
+                onChange={() => setSelected(selected.includes(s.id) ? selected.filter((x) => x !== s.id) : [...selected, s.id])} />
+              <strong className="svc-card-name">{s.name}</strong>
+              <StatusChip status={s.status} />
+            </div>
+            <div className="small muted svc-card-meta">{s.category || "No category"} · {s.service_type || s.kind}
+              {s.provider_service_id ? ` · provider #${s.provider_service_id}` : ""}
+              {s.refill_enabled ? " · refill" : ""}{s.cancel_enabled ? " · cancel" : ""}{s.drip_enabled ? " · drip" : ""}</div>
+            <div className="svc-card-stats tnum">
+              <span><span className="muted small">Price / 1000</span><strong>{money(s.rate_per_1000)}</strong></span>
+              <span><span className="muted small">Cost</span><strong>{money(s.cost_per_1000)}</strong></span>
+              <span><span className="muted small">Profit</span><strong style={{ color: "var(--green)" }}>{money(Number(s.rate_per_1000) - Number(s.cost_per_1000))}</strong></span>
+              <span><span className="muted small">Min–Max</span><strong>{s.min_qty}–{s.max_qty}</strong></span>
+            </div>
+            <div className="row svc-card-actions">
               <button className="btn btn-sm" onClick={() => setForm({ serviceId: s.id, name: s.name, categoryId: s.category_id || "", description: s.description || "", rate: String(s.rate_per_1000), cost: String(s.cost_per_1000), min: String(s.min_qty), max: String(s.max_qty), avgTime: s.avg_time || "", kind: s.kind, packages: s.packages || "", status: s.status, serviceType: s.service_type || "default", refillEnabled: s.refill_enabled !== false, cancelEnabled: s.cancel_enabled !== false, dripEnabled: s.drip_enabled !== false, fulfillment: s.provider_id ? "provider" : "manual", providerId: s.provider_id || "", providerServiceId: s.provider_service_id ? String(s.provider_service_id) : "", icon: s.icon || "star", iconUrl: s.icon_url || "", userFriendly: Boolean(s.user_friendly) })}>Edit</button>
               {s.status === "active"
                 ? <button className="btn btn-sm" onClick={() => act({ action: "a.service-toggle", serviceId: s.id, status: "disabled" }, "Service hidden from customers.")}>Disable</button>
                 : <button className="btn btn-sm" onClick={() => act({ action: "a.service-toggle", serviceId: s.id, status: "active" }, "Service is live again.")}>Enable</button>}
-              <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete service ${s.name}?`).then(ok => { if (ok) void act({ action: "a.service-delete", serviceId: s.id }, "Service deleted."); })}>Delete</button>
-            </div></td></tr>)}</tbody></table></div>)}
+              <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete service "${s.name}"? This cannot be undone.`).then(ok => { if (ok) void act({ action: "a.service-delete", serviceId: s.id }, "Service deleted."); })}>Delete</button>
+            </div>
+          </article>))}
+        </div>
+      </>)}
       <Pager page={page} setPage={setPage} total={services.length} />
     </div>
   </div>);
@@ -1907,17 +1939,61 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
     bonusPct: "0", feePct: "0", countries: "", status: "active", gateway: "manual",
     secretKey: "", webhookSecret: "", clientId: "", clientSecret: "", webhookId: "", mode: "sandbox", logoUrl: "", accountId: "", publicKey: "",
     apiKey: "", ipnSecret: "", requireTxnId: false, requireProof: false,
-    keyId: "", merchantId: "", securedKey: "", storeId: "", hashKey: "",
-    password: "", integritySalt: "", currency: "", fxRate: "" };
+    keyId: "", merchantId: "", merchantKey: "", passphrase: "", securedKey: "", storeId: "", hashKey: "",
+    password: "", integritySalt: "", currency: "", fxRate: "",
+    publishableKey: "", walletAddress: "", clientVersion: "", webhookUsername: "", webhookPassword: "",
+    websiteName: "", secretWord: "" };
   const [form, setForm] = useState<R>(empty);
+  const [step, setStep] = useState<"list" | "form">("list");
   const [callback, setCallback] = useState<{ url: string; instructions: string }>({ url: "", instructions: "" });
   const act = async (b: R, m: string) => { try { const r = await run(b, m); return r; } catch (e) { err(e); } };
   const gateway = form.gateway;
   const [page, setPage] = useState(0);
   const [gwSearch, setGwSearch] = useState("");
+  // Gateway catalogue comes from the server (official credential fields,
+  // instructions, docs) so new gateways appear here automatically.
+  const catalogue: R[] = (data.gateways?.length ? data.gateways : GATEWAYS.map((g) => ({ id: g.value, ...g })))
+    .map((g: R) => ({ ...g, value: g.id || g.value,
+      presetName: String(g.label || "").replace(/\s*\(.*\)\s*$/, "") }));
+  const ordered = [...catalogue].sort((a, b) =>
+    (a.value === "manual" ? -2 : a.value === "custom" ? 2 : 0) - (b.value === "manual" ? -2 : b.value === "custom" ? 2 : 0));
+  const gwInfo = (g: string) => catalogue.find((x) => x.value === g) || gatewayInfo(g);
+  const selected: R | undefined = gwInfo(gateway) as R | undefined;
+  const pickGateway = (g: R) => {
+    setForm({ ...empty, gateway: g.value, name: g.value === "manual" ? "" : g.presetName,
+      logoUrl: g.value === "manual" ? "preset:bank" : `preset:${g.value}` });
+    setStep("form");
+  };
+  const showForm = step === "form" || Boolean(form.methodId);
   return (<div style={{ display: "grid", gap: 16 }}>
     <PageHead title="Payment Methods" desc="How customers add funds. Manual proof methods or instant gateways with your own keys."
-      action={<AddGate label="+ Add payment method" title={form.methodId ? "Edit payment method" : "Add payment method"} forceOpen={Boolean(form.methodId)}>
+      action={<AddGate label="+ Add payment method" title={form.methodId ? "Edit payment method" : showForm ? `Add ${selected?.label || "payment method"}` : "Add payment method"} forceOpen={Boolean(form.methodId)}>
+    {!showForm ? (<div>
+      <p className="muted small" style={{ marginTop: 0 }}>Choose a payment method. Tap one and its setup opens — nothing else is shown before that.</p>
+      <input className="input" name="gatewaySearch" type="search" value={gwSearch}
+        onChange={(e) => setGwSearch(e.target.value)} placeholder="Search by name…" aria-label="Search payment methods by name" />
+      <div style={{ display: "grid", marginTop: 10, border: "1px solid var(--line)", borderRadius: 14, overflow: "hidden" }}>
+        {ordered.filter((g) => !gwSearch.trim() || String(g.label).toLowerCase().includes(gwSearch.trim().toLowerCase()))
+          .map((g) => (
+          <button key={g.value} type="button" onClick={() => pickGateway(g)}
+            style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
+              padding: "12px 14px", background: "transparent", border: 0,
+              borderBottom: "1px solid var(--line)", cursor: "pointer", color: "inherit" }}>
+            <PaymentLogo name={g.presetName || g.label} gateway={g.value}
+              logoUrl={g.value === "manual" ? "preset:bank" : `preset:${g.value}`} size={42} />
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <strong style={{ display: "block" }}>{g.value === "manual" ? "Manual" : g.label}</strong>
+              <span className="small muted">{g.value === "manual" || g.value === "custom"
+                ? "Customer pays you directly, submits proof, you approve"
+                : g.value === "easypaisa" ? "Hosted checkout; return stays pending until you approve (no signed callback)"
+                : "Instant checkout · verified callback credits exactly once"}</span>
+            </span>
+            <span aria-hidden style={{ fontSize: "1.25rem", color: "var(--muted)" }}>›</span>
+          </button>))}
+        {ordered.every((g) => gwSearch.trim() && !String(g.label).toLowerCase().includes(gwSearch.trim().toLowerCase())) &&
+          <p className="muted small" style={{ padding: "12px 14px", margin: 0 }}>No payment method matches “{gwSearch}”.</p>}
+      </div>
+    </div>) : (
     <form onSubmit={async (e) => {
       e.preventDefault();
       const r = await act({ action: "a.payment-method-save", ...form,
@@ -1926,126 +2002,51 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         form.methodId ? "Payment method updated." : "Payment method added. Customers see it in Add funds.");
       if (r) {
         const url = String(r.callbackUrl || r.webhookUrl || "");
-        if (url) { setCallback({ url, instructions: String(r.instructions || gatewayInfo(gateway)?.instructions || "") });
+        if (url) { setCallback({ url, instructions: String(r.instructions || gwInfo(gateway)?.instructions || "") });
           notify(`Callback URL for your gateway dashboard:\n${url}`); }
-        setForm(empty);
+        setForm(empty); setStep("list");
       }
     }}>
-      <p className="muted small">No payment methods exist by default — only methods you add here are shown to customers.
-        Manual: customer pays you directly, submits proof, you approve.
-        Gateway: customer pays on the gateway, verified callback credits exactly once. Paste your own keys here — encrypted, never shown again.</p>
-      <Field label="Add payment method" hint="Search by name, then choose Manual or a gateway. Paste your own keys next — encrypted, never shown again.">
-        <input className="input" name="gatewaySearch" type="search" value={gwSearch}
-          onChange={(e) => setGwSearch(e.target.value)} placeholder="Search by name…" aria-label="Search payment methods by name" />
-        <div style={{ display: "grid", marginTop: 8, border: "1px solid var(--line)", borderRadius: 14, overflow: "hidden" }}>
-          {[...GATEWAYS].sort((a, b) => (a.value === "manual" ? -1 : b.value === "manual" ? 1 : 0))
-            .filter((g) => !gwSearch.trim() || g.label.toLowerCase().includes(gwSearch.trim().toLowerCase()))
-            .map((g) => (
-            <button key={g.value} type="button" aria-pressed={gateway === g.value}
-              onClick={() => setForm({ ...form, gateway: g.value,
-                name: form.methodId ? form.name : (g.presetName || form.name),
-                logoUrl: ["paypal","stripe","razorpay","easypaisa","jazzcash","payfast","cryptomus"].includes(g.value)
-                  ? `preset:${g.value}` : g.value === "crypto_gateway" ? "preset:nowpayments" : g.value === "manual" ? "preset:bank" : form.logoUrl })}
-              style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
-                padding: "12px 14px", background: gateway === g.value ? "var(--surface-2, rgba(127,127,127,.08))" : "transparent",
-                border: 0, borderBottom: "1px solid var(--line)", cursor: "pointer", color: "inherit",
-                outline: gateway === g.value ? "2px solid var(--accent)" : "none", outlineOffset: -2 }}>
-              <PaymentLogo name={g.presetName || g.label} gateway={g.value}
-                logoUrl={g.value === "crypto_gateway" ? "preset:nowpayments" : g.value === "manual" ? "preset:bank" : `preset:${g.value}`} size={40} />
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <strong style={{ display: "block" }}>{g.value === "manual" ? "Manual" : g.label}</strong>
-                <span className="small muted">{g.value === "manual" || g.value === "custom"
-                  ? "Customer pays you directly, submits proof, you approve"
-                  : g.value === "easypaisa" ? "Hosted checkout; return stays pending until you approve (no signed callback)"
-                  : "Instant checkout · verified callback credits exactly once"}</span>
-              </span>
-              {gateway === g.value && <span className="chip chip-ok">Selected</span>}
-              <span aria-hidden style={{ fontSize: "1.25rem", color: "var(--muted)" }}>›</span>
-            </button>))}
-          {GATEWAYS.every((g) => gwSearch.trim() && !g.label.toLowerCase().includes(gwSearch.trim().toLowerCase())) &&
-            <p className="muted small" style={{ padding: "12px 14px", margin: 0 }}>No payment method matches “{gwSearch}”.</p>}
-        </div>
-      </Field>
-      <div className="grid grid-2">
-        <Field label="Method name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Bank transfer, PayPal, USDT…" /></Field>
+      {!form.methodId && <button type="button" className="btn btn-sm" style={{ marginBottom: 12 }}
+        onClick={() => { setStep("list"); setForm(empty); }}>← All payment methods</button>}
+      <div className="row" style={{ gap: 12, marginBottom: 12 }}>
+        <PaymentLogo name={form.name} gateway={gateway} logoUrl={form.logoUrl || ""} size={48} />
+        <span><strong style={{ display: "block", fontSize: "1.1rem" }}>{selected?.label || gateway}</strong>
+          <span className="small muted">{gateway === "manual" || gateway === "custom"
+            ? "Manual proof approval" : "Enter the exact credentials from your gateway dashboard — encrypted, never shown again."}</span></span>
       </div>
-      {gatewayInfo(gateway) && <div className="toast" style={{ margin: "0 0 14px" }}>
-        <strong>{gatewayInfo(gateway)!.label} setup:</strong>
-        <div className="small" style={{ marginTop: 4 }}>{gatewayInfo(gateway)!.instructions}</div>
-        {gateway !== "manual" && <div className="small muted" style={{ marginTop: 6 }}>
-          Your callback URL is shown on the saved method below (and after saving) — paste it in the gateway dashboard.</div>}
+      {selected && <div className="toast" style={{ margin: "0 0 14px" }}>
+        <strong>{selected.label} setup:</strong>
+        <div className="small" style={{ marginTop: 4 }}>{selected.instructions}</div>
+        {selected.docsUrl && <div className="small" style={{ marginTop: 4 }}>
+          <a href={selected.docsUrl} target="_blank" rel="noreferrer">Official documentation ↗</a></div>}
+        {gateway !== "manual" && gateway !== "custom" && <div className="small muted" style={{ marginTop: 6 }}>
+          Your callback / webhook URL is shown on the saved method below (and after saving) — paste it in the gateway dashboard.</div>}
       </div>}
-      <Field label="Payment logo" hint="Pick a proper logo, or upload your own. Customers see it in Add funds.">
-        <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-          {PAYMENT_LOGO_PRESETS.map((preset) => (
-            <button key={preset.key} type="button" className="btn btn-sm" aria-pressed={form.logoUrl === `preset:${preset.key}`}
-              style={form.logoUrl === `preset:${preset.key}` ? { outline: "2px solid var(--accent)" } : undefined}
-              onClick={() => setForm({ ...form, logoUrl: `preset:${preset.key}`,
-                name: form.name || preset.label, gateway: form.gateway === "manual" ? preset.gateway : form.gateway })}>
-              <PaymentLogo logoUrl={`preset:${preset.key}`} size={26} /> {preset.label}
-            </button>))}
-        </div>
-        <span style={{ display: "block", marginTop: 8 }}>
+      <Field label="Method name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Bank transfer, PayPal, USDT…" /></Field>
+      {(gateway === "manual" || gateway === "custom") && <>
+        <Field label="Payment logo" hint="Upload your own logo. Customers see it in Add funds.">
           <ImageUpload slug={data.tenant.slug} value={form.logoUrl?.startsWith("preset:") ? "" : form.logoUrl}
             onChange={(url) => setForm({ ...form, logoUrl: url })} kind="payment logo" label="Upload custom logo" />
-        </span>
-      </Field>
-      {gateway === "razorpay" && <div className="grid grid-2">
-        <Field label="Key ID" hint="rzp_test_… or rzp_live_… — test/live is decided by the key."><input className="input" name="keyId" autoComplete="off" value={form.keyId} onChange={(e) => setForm({ ...form, keyId: e.target.value })} placeholder="rzp_live_…" /></Field>
-        <Field label="Key Secret" hint="Blank keeps the saved secret."><input className="input" name="secretKey" type="password" autoComplete="off" value={form.secretKey} onChange={(e) => setForm({ ...form, secretKey: e.target.value })} /></Field>
-        <Field label="Webhook Secret"><input className="input" name="webhookSecret" type="password" autoComplete="off" value={form.webhookSecret} onChange={(e) => setForm({ ...form, webhookSecret: e.target.value })} /></Field>
-        <Field label="Currency"><input className="input" name="currency" autoComplete="off" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} placeholder="INR" /></Field>
-        <Field label="fxRate (currency per 1 USD)"><input className="input" name="fxRate" inputMode="decimal" value={form.fxRate} onChange={(e) => setForm({ ...form, fxRate: e.target.value })} placeholder="83" /></Field>
-      </div>}
-      {gateway === "cryptomus" && <div className="grid grid-2">
-        <Field label="Merchant UUID"><input className="input" name="merchantId" autoComplete="off" value={form.merchantId} onChange={(e) => setForm({ ...form, merchantId: e.target.value })} /></Field>
-        <Field label="Payment API key" hint="Blank keeps the saved key. Not the payout key."><input className="input" name="apiKey" type="password" autoComplete="off" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} /></Field>
-      </div>}
-      {gateway === "easypaisa" && <div className="grid grid-2">
-        <Field label="Store ID"><input className="input" name="storeId" autoComplete="off" value={form.storeId} onChange={(e) => setForm({ ...form, storeId: e.target.value })} /></Field>
-        <Field label="Hash Key" hint="16-character merchant hash key. Blank keeps the saved key."><input className="input" name="hashKey" type="password" autoComplete="off" value={form.hashKey} onChange={(e) => setForm({ ...form, hashKey: e.target.value })} /></Field>
-        <Field label="fxRate (PKR per 1 USD)"><input className="input" name="fxRate" inputMode="decimal" value={form.fxRate} onChange={(e) => setForm({ ...form, fxRate: e.target.value })} placeholder="280" /></Field>
-        <Field label="Mode"><select className="input" name="mode" value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}><option value="sandbox">Sandbox</option><option value="live">Live</option></select></Field>
-        <Field label="Account details shown to customer"><textarea className="input" name="details" value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="Easypaisa number — account title…" /></Field>
-      </div>}
-      {gateway === "jazzcash" && <div className="grid grid-2">
-        <Field label="Merchant ID (pp_MerchantID)"><input className="input" name="merchantId" autoComplete="off" value={form.merchantId} onChange={(e) => setForm({ ...form, merchantId: e.target.value })} /></Field>
-        <Field label="Password (pp_Password)"><input className="input" name="password" type="password" autoComplete="off" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
-        <Field label="Integrity Salt"><input className="input" name="integritySalt" type="password" autoComplete="off" value={form.integritySalt} onChange={(e) => setForm({ ...form, integritySalt: e.target.value })} /></Field>
-        <Field label="fxRate (PKR per 1 USD)"><input className="input" name="fxRate" inputMode="decimal" value={form.fxRate} onChange={(e) => setForm({ ...form, fxRate: e.target.value })} placeholder="280" /></Field>
-        <Field label="Mode"><select className="input" name="mode" value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}><option value="sandbox">Sandbox</option><option value="live">Live</option></select></Field>
-        <Field label="Account details shown to customer"><textarea className="input" name="details" value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="JazzCash number — account title…" /></Field>
-      </div>}
-      {gateway === "payfast" && <div className="grid grid-2">
-        <Field label="MERCHANT_ID"><input className="input" name="merchantId" autoComplete="off" value={form.merchantId} onChange={(e) => setForm({ ...form, merchantId: e.target.value })} /></Field>
-        <Field label="SECURED_KEY"><input className="input" name="securedKey" type="password" autoComplete="off" value={form.securedKey} onChange={(e) => setForm({ ...form, securedKey: e.target.value })} /></Field>
-        <Field label="fxRate (PKR per 1 USD)"><input className="input" name="fxRate" inputMode="decimal" value={form.fxRate} onChange={(e) => setForm({ ...form, fxRate: e.target.value })} placeholder="280" /></Field>
-        <Field label="Mode"><select className="input" name="mode" value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}><option value="sandbox">Sandbox</option><option value="live">Live</option></select></Field>
-      </div>}
-      {gateway === "custom" && <div className="grid grid-2">
-        <Field label="Account details shown to customer"><textarea className="input" name="details" value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="Pay to this account, then submit transaction ID…" /></Field>
-        <Field label="Instructions"><input className="input" name="instructions" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} /></Field>
-      </div>}
-      {gateway === "manual" && <>
+        </Field>
         <Field label="Account details shown to customer"><textarea className="input" name="details" value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="0300-1234567 — Account title: Your Name…" /></Field>
         <Field label="Instructions"><input className="input" name="instructions" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} placeholder="Send, then submit transaction ID…" /></Field>
       </>}
-      {gateway === "stripe" && <div className="grid grid-2">
-        <Field label="Secret key" hint="Blank keeps the saved key."><input className="input" name="secretKey" type="password" autoComplete="off" value={form.secretKey} onChange={(e) => setForm({ ...form, secretKey: e.target.value })} placeholder="sk_live_…" /></Field>
-        <Field label="Webhook signing secret"><input className="input" name="webhookSecret" type="password" autoComplete="off" value={form.webhookSecret} onChange={(e) => setForm({ ...form, webhookSecret: e.target.value })} placeholder="whsec_…" /></Field>
-      </div>}
-      {gateway === "paypal" && <div className="grid grid-2">
-        <Field label="Client ID"><input className="input" name="clientId" autoComplete="off" value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })} /></Field>
-        <Field label="Client Secret"><input className="input" name="clientSecret" type="password" autoComplete="off" value={form.clientSecret} onChange={(e) => setForm({ ...form, clientSecret: e.target.value })} /></Field>
-        <Field label="Webhook ID"><input className="input" name="webhookId" autoComplete="off" value={form.webhookId} onChange={(e) => setForm({ ...form, webhookId: e.target.value })} /></Field>
-        <Field label="Mode"><select className="input" name="mode" value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}>
-          <option value="sandbox">Sandbox</option><option value="live">Live</option></select></Field>
-      </div>}
-      {gateway === "crypto_gateway" && <div className="grid grid-2">
-        <Field label="API key"><input className="input" name="apiKey" type="password" autoComplete="off" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} /></Field>
-        <Field label="IPN secret key"><input className="input" name="ipnSecret" type="password" autoComplete="off" value={form.ipnSecret} onChange={(e) => setForm({ ...form, ipnSecret: e.target.value })} /></Field>
-        <Field label="Mode"><select className="input" name="mode" value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}><option value="sandbox">Sandbox</option><option value="live">Live</option></select></Field>
-      </div>}
+      {gateway !== "manual" && gateway !== "custom" && <>
+        <div className="grid grid-2">
+          {(selected?.credentialFields ?? []).map((f: R) => (
+            <Field key={f.key} label={f.label} hint={f.hint || (f.secret ? "Blank keeps the saved value." : undefined)}>
+              <input className="input" name={f.key} type={f.secret ? "password" : "text"} autoComplete="off"
+                inputMode={f.key === "fxRate" ? "decimal" : undefined}
+                value={form[f.key] ?? ""} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })} />
+            </Field>))}
+          {(selected?.configKeys ?? []).includes("mode") && (
+            <Field label="Mode"><select className="input" name="mode" value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}>
+              <option value="sandbox">Sandbox / test</option><option value="live">Live</option></select></Field>)}
+        </div>
+        {(gateway === "easypaisa" || gateway === "jazzcash") && (
+          <Field label="Account details shown to customer (manual fallback)"><textarea className="input" name="details" value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="Account number — account title…" /></Field>)}
+      </>}
       <div style={{ display: "grid", gap: 4, marginBottom: 8 }}>
         <SwitchRow label="Require transaction ID" hint="Customer must enter the transaction ID when submitting this payment."
           checked={Boolean(form.requireTxnId)} onChange={(v) => setForm({ ...form, requireTxnId: v })} />
@@ -2065,8 +2066,9 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         <div className="row" style={{ marginTop: 6 }}><code style={{ overflowWrap: "anywhere" }}>{callback.url}</code><CopyBtn text={callback.url} /></div>
         {callback.instructions && <div className="small" style={{ marginTop: 6 }}>{callback.instructions}</div>}</div>}
       <div className="row"><button className="btn btn-primary">{form.methodId ? "Save method" : "Add method"}</button>
-        {form.methodId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
-    </form></AddGate>} />
+        {form.methodId && <button type="button" className="btn" onClick={() => { setForm(empty); setStep("list"); }}>Cancel edit</button>}</div>
+    </form>)}
+    </AddGate>} />
     <GatewayOps data={data} act={act} />
     <div className="card">
       <p className="muted small" style={{ marginTop: 0 }}>No payment methods are added by default. Customers only see the methods you add and enable here — enable/disable any method manually with its button.</p>
@@ -2102,11 +2104,11 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
           <div className="row">
             <button className="btn btn-sm" aria-pressed={m.status === "active"} onClick={toggleStatus}>
               {m.status === "active" ? "Disable" : "Enable"}</button>
-            <button className="btn btn-sm" onClick={() => setForm({ ...empty, methodId: m.id, name: m.name, details: m.details || "",
+            <button className="btn btn-sm" onClick={() => { setStep("form"); setForm({ ...empty, methodId: m.id, name: m.name, details: m.details || "",
               instructions: m.instructions || "", minAmount: String(m.min_amount), maxAmount: String(m.max_amount ?? 0),
               bonusPct: String(m.bonus_pct), feePct: String(m.fee_pct ?? 0), countries: m.countries || "",
               requireTxnId, requireProof,
-              status: m.status, gateway: gw, mode: m.gateway_mode || "sandbox", logoUrl: m.logo_url || "" })}>Edit</button>
+              status: m.status, gateway: gw, mode: m.gateway_mode || "sandbox", logoUrl: m.logo_url || "" }); }}>Edit</button>
             <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete ${m.name}?`).then(ok => { if (ok) void act({ action: "a.payment-method-delete", methodId: m.id }, "Method deleted."); })}>Delete</button>
           </div>
         </div>); })}
