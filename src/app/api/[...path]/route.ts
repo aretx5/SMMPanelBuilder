@@ -4,9 +4,13 @@ import {
   HttpError, s, signupPlatform, signupCustomer, login, logout, userFromSession, publicUser,
   tenantBySlug, tenantByHost, publicTenant, slugAvailable, createPanel, placeOrder, refundOrder,
   completeOrder, approvePayment, adjustBalance, providerCall, importProviderServices, syncOrderFromProvider,
-  getRates, verifyDomain, audit, walletBalance, encryptSecret,
+  getRates, verifyDomain, audit, walletBalance, encryptSecret, ensurePaymentMethods,
+  isPopupActive, createDripOrder, processDueDrips, platformSetting, baseDomain,
+  activePopup, gatewayConfig, publicPaymentMethod, createChildPanel, platformWalletState,
+  submitOrderToProvider, logOrderEvent, commissionPctFor,
 } from "@/lib/core";
-import { id, token, sha256, hashPassword, verifyPassword } from "@/lib/crypto";
+import { id, token, sha256, hashPassword, verifyPassword, newTotpSecret, verifyTotp, decryptSecret } from "@/lib/crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { toMicro, fromMicro } from "@/lib/money";
 
 export const runtime = "nodejs";
@@ -22,23 +26,99 @@ function json(data: unknown, status = 200, session?: string | null, req?: NextRe
   }
   return res;
 }
-const strip = (rows: Row[]) => rows.map((r) => { const c = { ...r }; delete c.password_hash; delete c.key_enc; delete c.api_key_hash; return c; });
+const strip = (rows: Row[]) => rows.map((r) => {
+  const c = { ...r };
+  for (const k of ["password_hash", "key_enc", "api_key_hash", "admin_api_key_hash", "config_enc",
+    "smtp_enc", "webhook_secret_enc", "telegram_bot_token_enc", "totp_secret_enc", "domain_token"]) delete c[k];
+  return c;
+});
+async function sessionInfo(req: NextRequest) {
+  const raw = req.cookies.get(COOKIE)?.value;
+  if (!raw) return null;
+  return one(`SELECT se.impersonator_id, se.impersonator_role, se.return_path, u.email AS impersonator_email
+    FROM sessions se LEFT JOIN users u ON u.id=se.impersonator_id WHERE se.token_hash=$1`, [sha256(raw)]);
+}
+async function makeSessionFor(userId: string, impersonator?: Row, returnPath = ""): Promise<string> {
+  const raw = token();
+  await query(`INSERT INTO sessions(token_hash,user_id,expires_at,impersonator_id,impersonator_role,return_path)
+    VALUES($1,$2,now() + interval '30 days',$3,$4,$5)`,
+    [sha256(raw), userId, impersonator ? s(impersonator.id) : null, impersonator ? s(impersonator.role) : null, returnPath || null]);
+  return raw;
+}
+const MANAGER_PERMISSIONS = ["orders", "services", "providers", "users", "payments", "promocodes",
+  "popups", "announcements", "appearance", "integrations", "tickets", "statistics", "settings", "child_panels", "pages"];
+function permissionForAction(action: string): string {
+  if (action.startsWith("a.order") || action.startsWith("a.drip")) return "orders";
+  if (action.startsWith("a.service") || action.startsWith("a.category") || action === "a.bulk-markup") return "services";
+  if (action.startsWith("a.provider")) return "providers";
+  if (action.startsWith("a.customer")) return "users";
+  if (action.startsWith("a.payment")) return "payments";
+  if (action.startsWith("a.coupon")) return "promocodes";
+  if (action.startsWith("a.popup")) return "popups";
+  if (action === "a.announce") return "announcements";
+  if (action === "a.appearance") return "appearance";
+  if (action === "a.integrations" || action.startsWith("a.integration")) return "integrations";
+  if (action.startsWith("a.ticket") || action.startsWith("a.canned")) return "tickets";
+  if (action.startsWith("a.child")) return "child_panels";
+  if (action.startsWith("a.page")) return "pages";
+  if (action.startsWith("a.manager") || action.startsWith("a.domain") || action.startsWith("a.api-key")) return "settings";
+  return "settings";
+}
 async function requireUser(req: NextRequest): Promise<Row> {
   const user = await userFromSession(req.cookies.get(COOKIE)?.value);
   if (!user) throw new HttpError(401, "Log in first.");
   return user;
 }
-async function requireTenantAdmin(req: NextRequest, slug: string): Promise<{ user: Row; tenant: Row }> {
+async function requireTenantAdmin(req: NextRequest, slug: string): Promise<{ user: Row; tenant: Row; permissions: string[] | null }> {
   const user = await requireUser(req);
   const tenant = await tenantBySlug(slug);
-  if (user.role !== "owner" && s(tenant.owner_user_id) !== s(user.id)) throw new HttpError(403, "You do not manage this panel.");
-  return { user, tenant };
+  if (user.role === "owner" || s(tenant.owner_user_id) === s(user.id)) return { user, tenant, permissions: null };
+  const manager = await one(`SELECT * FROM tenant_managers WHERE tenant_id=$1 AND lower(email)=lower($2)
+    AND status IN ('invited','active')`, [tenant.id, s(user.email)]);
+  if (!manager) throw new HttpError(403, "You do not manage this panel.");
+  if (manager.status !== "active") await query("UPDATE tenant_managers SET status='active',updated_at=now() WHERE id=$1", [manager.id]);
+  let permissions: string[] = [];
+  try { permissions = JSON.parse(s(manager.permissions) || "[]"); } catch { permissions = []; }
+  return { user, tenant, permissions };
 }
 async function requireCustomer(req: NextRequest, slug: string): Promise<{ user: Row; tenant: Row }> {
   const user = await requireUser(req);
   const tenant = await tenantBySlug(slug);
   if (user.role !== "customer" || s(user.tenant_id) !== s(tenant.id)) throw new HttpError(403, "Log in on this panel first.");
   return { user, tenant };
+}
+
+
+async function runCron() {
+  const open = await query("SELECT * FROM orders WHERE provider_order_id IS NOT NULL AND status IN ('pending','processing','in_progress') ORDER BY updated_at LIMIT 50");
+  let synced = 0;
+  for (const o of open) { try { await syncOrderFromProvider(o); synced++; } catch { /* keep going */ } }
+  const dripRuns = await processDueDrips().catch(() => 0);
+  // Refresh provider balances + low-balance alerts (once per provider per day).
+  let providerAlerts = 0;
+  const providers = await query(`SELECT p.*, t.owner_user_id, t.name AS tenant_name FROM providers p
+    JOIN tenants t ON t.id=p.tenant_id WHERE p.status='active' ORDER BY p.last_checked_at NULLS FIRST LIMIT 20`);
+  for (const provider of providers) {
+    try {
+      const res = await providerCall(provider, { action: "balance" });
+      if (res.balance != null) {
+        await query("UPDATE providers SET balance=$1,currency=$2,last_checked_at=now() WHERE id=$3",
+          [Number(res.balance) || 0, s(res.currency) || "USD", provider.id]);
+        if (Number(res.balance) < Number(provider.low_balance_threshold ?? 5)) {
+          const recent = await one(`SELECT id FROM notifications WHERE user_id=$1 AND title='Provider balance low'
+            AND body LIKE $2 AND created_at > now() - interval '1 day'`, [provider.owner_user_id, `%${s(provider.name)}%`]);
+          if (!recent) {
+            await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Provider balance low',$4)",
+              [id(), provider.tenant_id, provider.owner_user_id,
+               `${s(provider.name)} balance is ${s(res.balance)} ${s(res.currency) || "USD"} on ${s(provider.tenant_name)}. Top up the provider to avoid failed orders.`]);
+            providerAlerts++;
+          }
+        }
+      }
+    } catch { /* provider_logs already recorded the error */ }
+  }
+  await getRates().catch(() => null);
+  return { ok: true, synced, checked: open.length, dripRuns, providerAlerts };
 }
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
@@ -48,19 +128,43 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
     if (path === "cron/sync") {
       const secret = process.env.CRON_SECRET;
       if (secret && req.headers.get("authorization") !== `Bearer ${secret}`) throw new HttpError(401, "Bad cron secret.");
-      const open = await query("SELECT * FROM orders WHERE provider_order_id IS NOT NULL AND status IN ('pending','processing','in_progress') ORDER BY updated_at LIMIT 50");
-      let synced = 0;
-      for (const o of open) { try { await syncOrderFromProvider(o); synced++; } catch { /* keep going */ } }
-      await getRates().catch(() => null);
-      return json({ ok: true, synced, checked: open.length });
+      return json(await runCron());
     }
     if (path === "health") { await one("SELECT 1 AS ok"); return json({ ok: true, mode: isDemo() ? "demo" : "neon" }); }
     if (path === "me") {
       const user = await userFromSession(req.cookies.get(COOKIE)?.value);
       if (!user) return json({ user: null, demo: isDemo() });
-      const panels = user.role === "tenant" || user.role === "owner"
-        ? strip(await query("SELECT * FROM tenants WHERE owner_user_id=$1 ORDER BY created_at", [user.id])) : [];
-      return json({ user: publicUser(user), panels: panels.map(publicTenant), demo: isDemo(), balance: await walletBalance(s(user.id)) });
+      const panelRows = user.role === "tenant" || user.role === "owner"
+        ? await query("SELECT * FROM tenants WHERE owner_user_id=$1 ORDER BY created_at", [user.id]) : [];
+      const panels = [];
+      for (const panel of panelRows) {
+        const [today, checklist, wallet] = await Promise.all([
+          one(`SELECT count(*)::int AS orders, coalesce(sum(charge),0) AS revenue FROM orders
+            WHERE tenant_id=$1 AND created_at >= date_trunc('day', now())`, [panel.id]),
+          one(`SELECT
+            (SELECT count(*)::int FROM providers WHERE tenant_id=$1 AND status='active') AS providers,
+            (SELECT count(*)::int FROM services WHERE tenant_id=$1 AND status='active') AS services,
+            (SELECT count(*)::int FROM payment_methods WHERE tenant_id=$1 AND status='active' AND details<>'') AS payment_methods,
+            (SELECT count(*)::int FROM users WHERE tenant_id=$1) AS customers`, [panel.id]),
+          platformWalletState(panel),
+        ]);
+        panels.push({ ...publicTenant(panel), today_orders: today?.orders ?? 0, today_revenue: today?.revenue ?? "0",
+          checklist, wallet });
+      }
+      const topups = panels.length
+        ? strip(await query(`SELECT pt.*, t.name AS panel_name, t.slug AS panel_slug FROM platform_topups pt
+            JOIN tenants t ON t.id=pt.tenant_id WHERE pt.user_id=$1 ORDER BY pt.created_at DESC LIMIT 50`, [user.id]))
+        : [];
+      return json({ user: publicUser(user), panels, demo: isDemo(), balance: await walletBalance(s(user.id)),
+        activationFee: await platformSetting("activation_fee", "10"), topups,
+        impersonation: await sessionInfo(req) });
+    }
+    if (path === "platform-stats") {
+      const st = await one(`SELECT (SELECT count(*)::int FROM tenants) AS panels,
+        (SELECT count(*)::int FROM users WHERE role='customer') AS customers,
+        (SELECT count(*)::int FROM orders) AS orders,
+        (SELECT count(*)::int FROM services WHERE status='active') AS services`);
+      return json({ stats: st, activationFee: await platformSetting("activation_fee", "10"), baseDomain: baseDomain() });
     }
     if (path === "plans") return json({ plans: strip(await query("SELECT * FROM plans ORDER BY price_usd")) });
     if (path === "slug-check") return json(await slugAvailable(url.searchParams.get("slug") || ""));
@@ -69,11 +173,21 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
       const tenant = await tenantBySlug(path.slice(6));
       const services = await query(`SELECT sv.id,sv.name,sv.description,sv.rate_per_1000,sv.min_qty,sv.max_qty,sv.avg_time,sv.kind,sv.packages,c.name AS category
         FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 AND sv.status='active' ORDER BY c.name, sv.sort, sv.name`, [tenant.id]);
-      return json({ tenant: publicTenant(tenant), services: strip(services) });
+      const [stats, categories, methods] = await Promise.all([
+        one(`SELECT (SELECT count(*)::int FROM orders WHERE tenant_id=$1) AS orders,
+          (SELECT count(*)::int FROM users WHERE tenant_id=$1) AS customers,
+          (SELECT count(*)::int FROM orders WHERE tenant_id=$1 AND status='completed') AS completed`, [tenant.id]),
+        query("SELECT * FROM categories WHERE tenant_id=$1 ORDER BY sort,name", [tenant.id]),
+        ensurePaymentMethods(tenant),
+      ]);
+      const pages = await query("SELECT id,slug,title,body,sort FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]);
+      return json({ tenant: publicTenant(tenant), services: strip(services), stats, categories: strip(categories),
+        paymentMethods: methods.filter((m) => m.status === "active").map(publicPaymentMethod),
+        pages: strip(pages), popup: await activePopup(tenant, "guest") });
     }
     if (path.startsWith("customer/")) {
       const { user, tenant } = await requireCustomer(req, path.slice(9));
-      const [orders, ledger, payments, tickets, notifications, services, referrals] = await Promise.all([
+      const [orders, ledger, payments, tickets, notifications, services, referrals, dripOrders, methods] = await Promise.all([
         query("SELECT * FROM orders WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 200", [tenant.id, user.id]),
         query("SELECT * FROM ledger WHERE user_id=$1 ORDER BY created_at DESC LIMIT 200", [user.id]),
         query("SELECT * FROM payments WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 100", [tenant.id, user.id]),
@@ -81,22 +195,42 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         query("SELECT * FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50", [user.id]),
         query(`SELECT sv.*,c.name AS category FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 AND sv.status='active' ORDER BY c.name,sv.name`, [tenant.id]),
         one("SELECT count(*)::int AS c FROM users WHERE referred_by=$1", [user.id]),
+        query("SELECT * FROM drip_orders WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 100", [tenant.id, user.id]),
+        ensurePaymentMethods(tenant),
       ]);
       const spent = await one("SELECT coalesce(sum(charge),0) AS total FROM orders WHERE tenant_id=$1 AND user_id=$2 AND status<>'canceled'", [tenant.id, user.id]);
+      const [favorites, childPanels, referralStats, pages] = await Promise.all([
+        query("SELECT service_id FROM favorites WHERE tenant_id=$1 AND user_id=$2", [tenant.id, user.id]),
+        query("SELECT * FROM tenants WHERE owner_user_id=$1 AND parent_tenant_id=$2 ORDER BY created_at", [user.id, tenant.id]),
+        one(`SELECT count(*)::int AS referrals,
+          (SELECT coalesce(sum(amount),0) FROM ledger WHERE user_id=$1 AND type='referral_bonus') AS earnings
+          FROM users WHERE referred_by=$1`, [user.id]),
+        query("SELECT id,slug,title,body,sort FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]),
+      ]);
       const msgs = tickets.length ? await query("SELECT * FROM ticket_messages WHERE ticket_id = ANY($1) ORDER BY created_at", [tickets.map((t) => t.id)]) : [];
-      return json({ user: publicUser(user), tenant: publicTenant(tenant), balance: await walletBalance(s(user.id)), spent: spent?.total ?? "0",
+      const guestOrders = await query("SELECT * FROM guest_orders WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 20", [tenant.id, user.id]);
+      return json({ user: publicUser(user), tenant: publicTenant(tenant), balance: await walletBalance(s(user.id)), spent: spent?.total ?? "0", guestOrders: strip(guestOrders),
         orders: strip(orders), ledger: strip(ledger), payments: strip(payments), tickets: strip(tickets), ticketMessages: strip(msgs),
         notifications: strip(notifications), services: strip(services).map((x) => { delete x.cost_per_1000; delete x.provider_id; delete x.provider_service_id; return x; }),
-        referrals: referrals?.c ?? 0 });
+        referrals: referrals?.c ?? 0, dripOrders: strip(dripOrders),
+        paymentMethods: methods.filter((m) => m.status === "active").map(publicPaymentMethod),
+        favorites: favorites.map((f) => s(f.service_id)),
+        childPanels: childPanels.map(publicTenant),
+        referralStats, pages: strip(pages),
+        impersonation: await sessionInfo(req),
+        popup: await activePopup(tenant, "customer") });
     }
     if (path.startsWith("admin/")) {
       const { user: adminUser, tenant } = await requireTenantAdmin(req, path.slice(6));
       if (adminUser.role === "owner" && s(tenant.owner_user_id) !== s(adminUser.id)) {
         await audit(s(adminUser.id), s(tenant.id), "owner.admin_access", s(tenant.slug));
       }
-      const [customers, providers, services, categories, orders, payments, coupons, tickets, stats, daily] = await Promise.all([
-        query(`SELECT u.id,u.email,u.name,u.status,u.created_at,u.referral_code,w.balance FROM users u LEFT JOIN wallets w ON w.user_id=u.id WHERE u.tenant_id=$1 ORDER BY u.created_at DESC LIMIT 500`, [tenant.id]),
-        query("SELECT id,tenant_id,name,url,balance,currency,status,last_checked_at,created_at FROM providers WHERE tenant_id=$1 ORDER BY created_at", [tenant.id]),
+      const [customers, providers, services, categories, orders, payments, coupons, tickets, stats, daily, methods, dripOrders] = await Promise.all([
+        query(`SELECT u.id,u.email,u.name,u.status,u.created_at,u.referral_code,u.discount_pct,u.totp_enabled,w.balance,
+          (SELECT count(*)::int FROM orders o WHERE o.user_id=u.id) AS orders_count,
+          (SELECT coalesce(sum(charge),0) FROM orders o WHERE o.user_id=u.id AND o.status<>'canceled') AS spent
+          FROM users u LEFT JOIN wallets w ON w.user_id=u.id WHERE u.tenant_id=$1 ORDER BY u.created_at DESC LIMIT 500`, [tenant.id]),
+        query("SELECT id,tenant_id,name,url,balance,currency,status,last_checked_at,created_at,priority,low_balance_threshold,last_error FROM providers WHERE tenant_id=$1 ORDER BY priority,created_at", [tenant.id]),
         query("SELECT sv.*,c.name AS category FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 ORDER BY c.name,sv.name LIMIT 1000", [tenant.id]),
         query("SELECT * FROM categories WHERE tenant_id=$1 ORDER BY sort,name", [tenant.id]),
         query("SELECT o.*,u.email AS customer_email FROM orders o JOIN users u ON u.id=o.user_id WHERE o.tenant_id=$1 ORDER BY o.created_at DESC LIMIT 300", [tenant.id]),
@@ -110,18 +244,51 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
           (SELECT coalesce(sum(amount),0) FROM payments WHERE tenant_id=$1 AND status='approved') AS deposits,
           (SELECT count(*)::int FROM payments WHERE tenant_id=$1 AND status='pending') AS pending_payments,
           (SELECT count(*)::int FROM tickets WHERE tenant_id=$1 AND status='open') AS open_tickets`, [tenant.id]),
-        query(`SELECT date_trunc('day',created_at)::date AS day, count(*)::int AS orders, coalesce(sum(charge),0) AS revenue
-          FROM orders WHERE tenant_id=$1 AND created_at > now() - interval '14 days' GROUP BY 1 ORDER BY 1`, [tenant.id]),
+        query(`SELECT date_trunc('day',created_at)::date AS day, count(*)::int AS orders,
+            coalesce(sum(charge) FILTER (WHERE status<>'canceled'),0) AS revenue,
+            coalesce(sum(cost) FILTER (WHERE status<>'canceled'),0) AS cost,
+            coalesce(sum(commission_amount),0) AS commission
+          FROM orders WHERE tenant_id=$1 AND created_at > now() - interval '90 days' GROUP BY 1 ORDER BY 1`, [tenant.id]),
+        ensurePaymentMethods(tenant),
+        query("SELECT d.*,u.email AS customer_email FROM drip_orders d JOIN users u ON u.id=d.user_id WHERE d.tenant_id=$1 ORDER BY d.created_at DESC LIMIT 200", [tenant.id]),
       ]);
       const msgs = tickets.length ? await query("SELECT * FROM ticket_messages WHERE ticket_id = ANY($1) ORDER BY created_at", [tickets.map((t) => t.id)]) : [];
+      const [orderEvents, providerLogs, popups, pages, managers, topProviders, childPanels, platformTx, topups, wallet] = await Promise.all([
+        query("SELECT * FROM order_events WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 500", [tenant.id]),
+        query("SELECT * FROM provider_logs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100", [tenant.id]),
+        query("SELECT * FROM popups WHERE tenant_id=$1 ORDER BY created_at DESC", [tenant.id]),
+        query("SELECT * FROM tenant_pages WHERE tenant_id=$1 ORDER BY sort,title", [tenant.id]),
+        query("SELECT * FROM tenant_managers WHERE tenant_id=$1 ORDER BY created_at", [tenant.id]),
+        query("SELECT * FROM top_providers WHERE status='active' ORDER BY sort,name"),
+        query(`SELECT t.*, u.email AS buyer_email FROM tenants t LEFT JOIN users u ON u.id=t.owner_user_id
+          WHERE t.parent_tenant_id=$1 ORDER BY t.created_at DESC`, [tenant.id]),
+        query("SELECT * FROM platform_transactions WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 200", [tenant.id]),
+        query("SELECT * FROM platform_topups WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50", [tenant.id]),
+        platformWalletState(tenant),
+      ]);
+      let cannedReplies: string[] = [];
+      try { cannedReplies = JSON.parse(s(tenant.canned_replies) || "[]"); } catch { cannedReplies = []; }
+      let notificationMatrix: Record<string, unknown> = {};
+      try { notificationMatrix = JSON.parse(s(tenant.notification_matrix) || "{}"); } catch { notificationMatrix = {}; }
       return json({ tenant: publicTenant(tenant), customers: strip(customers), providers: strip(providers), services: strip(services),
         categories: strip(categories), orders: strip(orders), payments: strip(payments), coupons: strip(coupons),
-        tickets: strip(tickets), ticketMessages: strip(msgs), stats, daily: strip(daily) });
+        tickets: strip(tickets), ticketMessages: strip(msgs), stats, daily: strip(daily),
+        paymentMethods: methods.map(publicPaymentMethod), dripOrders: strip(dripOrders),
+        activationFee: await platformSetting("activation_fee", "10"), wallet,
+        orderEvents: strip(orderEvents), providerLogs: strip(providerLogs), popups: strip(popups),
+        pages: strip(pages), managers: strip(managers), managerPermissions: MANAGER_PERMISSIONS,
+        topProviders: strip(topProviders), childPanels: childPanels.map((c) => ({ ...publicTenant(c), buyer_email: c.buyer_email })),
+        platformTx: strip(platformTx), topups: strip(topups), cannedReplies, notificationMatrix,
+        integrationsConfigured: {
+          smtp: Boolean(tenant.smtp_enc), webhook: Boolean(tenant.webhook_url),
+          telegramBot: Boolean(tenant.telegram_bot_token_enc), adminApiKey: Boolean(tenant.admin_api_key_hash),
+        },
+        impersonation: await sessionInfo(req) });
     }
     if (path === "owner/data") {
       const user = await requireUser(req);
       if (user.role !== "owner") throw new HttpError(403, "Owner access only.");
-      const [tenants, plans, auditLogs, stats, platformTx] = await Promise.all([
+      const [tenants, plans, auditLogs, stats, platformTx, topProviders, topups, blocked, daily] = await Promise.all([
         query(`SELECT t.*,u.email AS owner_email,u.panel_limit FROM tenants t JOIN users u ON u.id=t.owner_user_id ORDER BY t.created_at DESC LIMIT 500`),
         query("SELECT * FROM plans ORDER BY price_usd"),
         query("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 100"),
@@ -129,10 +296,27 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
           (SELECT count(*)::int FROM users WHERE role='customer') AS customers,(SELECT count(*)::int FROM orders) AS orders,
           (SELECT coalesce(sum(charge),0) FROM orders WHERE status='completed') AS volume,
           (SELECT coalesce(-sum(amount),0) FROM platform_transactions WHERE type='commission') AS commission`),
-        query("SELECT * FROM platform_transactions ORDER BY created_at DESC LIMIT 100"),
+        query("SELECT * FROM platform_transactions ORDER BY created_at DESC LIMIT 200"),
+        query("SELECT * FROM top_providers ORDER BY sort,name"),
+        query(`SELECT pt.*, t.name AS panel_name, t.slug AS panel_slug, u.email AS owner_email
+          FROM platform_topups pt JOIN tenants t ON t.id=pt.tenant_id JOIN users u ON u.id=pt.user_id
+          ORDER BY pt.created_at DESC LIMIT 200`),
+        query("SELECT * FROM blocked_identities ORDER BY created_at DESC"),
+        query(`SELECT date_trunc('day',created_at)::date AS day, count(*)::int AS orders,
+            coalesce(sum(charge) FILTER (WHERE status='completed'),0) AS gmv,
+            coalesce(sum(commission_amount),0) AS commission
+          FROM orders WHERE created_at > now() - interval '90 days' GROUP BY 1 ORDER BY 1`),
       ]);
-      return json({ tenants: strip(tenants).map((t) => ({ ...publicTenant(t), owner_email: t.owner_email, panel_limit: t.panel_limit })),
-        plans: strip(plans), audit: strip(auditLogs), stats, platformTx: strip(platformTx) });
+      const tenantViews = [];
+      for (const t of tenants) tenantViews.push({ ...publicTenant(t), owner_email: t.owner_email,
+        panel_limit: t.panel_limit, wallet: await platformWalletState(t) });
+      return json({ tenants: tenantViews,
+        plans: strip(plans), audit: strip(auditLogs), stats, platformTx: strip(platformTx),
+        topProviders: strip(topProviders), topups: strip(topups), blocked: strip(blocked), daily: strip(daily),
+        activationFee: await platformSetting("activation_fee", "10"),
+        trialOrderLimit: await platformSetting("trial_order_limit", "10"),
+        lowWalletThreshold: await platformSetting("low_wallet_threshold", "2"),
+        baseDomain: baseDomain(), impersonation: await sessionInfo(req) });
     }
     throw new HttpError(404, "Not found.");
   } catch (e) { return errorJson(e); }
@@ -147,24 +331,58 @@ function errorJson(e: unknown) {
 export async function POST(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   try {
     const path = (await ctx.params).path.join("/");
+    if (path.startsWith("webhooks/")) return gatewayWebhook(req, path.slice("webhooks/".length));
     const ct = req.headers.get("content-type") || "";
     let body: Record<string, unknown> = {};
     if (ct.includes("application/json")) body = await req.json().catch(() => ({}));
     else if (ct.includes("form")) { const f = await req.formData(); f.forEach((v, k) => { body[k] = String(v); }); }
 
     if (path === "v2") return panelApi(req, body);
+    if (path === "admin-api") return adminApi(req, body);
+    if (path === "popup-event") {
+      const tenant = await tenantBySlug(s(body.slug));
+      const col = { view: "views", dismiss: "dismissals", click: "clicks" }[s(body.event) as "view" | "dismiss" | "click"];
+      if (!col || !s(body.popupId)) return json({ ok: true });
+      await query(`UPDATE popups SET ${col}=${col}+1,updated_at=now() WHERE id=$1 AND tenant_id=$2`, [s(body.popupId), tenant.id]);
+      return json({ ok: true });
+    }
+    if (path === "guest-order") {
+      const tenant = await tenantBySlug(s(body.slug));
+      if (!tenant.guest_order_enabled) throw new HttpError(403, "Guest ordering is not enabled on this panel. Register free instead.");
+      const svc = await one("SELECT * FROM services WHERE id=$1 AND tenant_id=$2 AND status='active'", [s(body.serviceId), tenant.id]);
+      if (!svc) throw new HttpError(404, "Service not found on this panel.");
+      const qty = Math.floor(Number(body.quantity));
+      if (!Number.isFinite(qty) || qty < Number(svc.min_qty) || qty > Number(svc.max_qty))
+        throw new HttpError(400, `Quantity must be between ${svc.min_qty} and ${svc.max_qty}.`);
+      if (!s(body.link).trim()) throw new HttpError(400, "Enter the link / username.");
+      const methods = await ensurePaymentMethods(tenant);
+      const method = methods.find((m) => s(m.name) === s(body.method) && m.status === "active" && s(m.gateway || "manual") === "manual");
+      if (!method) throw new HttpError(400, "Pick a manual payment method for guest order proof.");
+      if (s(body.proof).trim().length < 4) throw new HttpError(400, "Paste your transaction ID / proof.");
+      const charge = svc.kind === "custom" ? Number(svc.rate_per_1000) : Number(svc.rate_per_1000) * qty / 1000;
+      const tempPassword = "Guest-" + token().slice(0, 10) + "!";
+      const signup = await signupCustomer(s(tenant.slug), s(body.email), s(body.name), tempPassword);
+      const paymentId = id(); const guestId = id();
+      await query("INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference) VALUES($1,$2,$3,$4,$5,$6,$7)",
+        [paymentId, tenant.id, signup.user.id, s(method.name), charge.toFixed(6), s(body.proof).trim(), `pay:${paymentId}`]);
+      await query(`INSERT INTO guest_orders(id,tenant_id,user_id,service_id,service_name,link,quantity,charge,payment_id)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [guestId, tenant.id, signup.user.id, svc.id, svc.name, s(body.link).trim(), qty, charge.toFixed(6), paymentId]);
+      const owner = await one("SELECT owner_user_id FROM tenants WHERE id=$1", [tenant.id]);
+      if (owner) await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Guest order payment to review',$4)",
+        [id(), tenant.id, owner.owner_user_id, `$${charge.toFixed(2)} guest order: ${s(svc.name)}`]);
+      return json({ ok: true, tempPassword, charge: charge.toFixed(6),
+        message: "Guest order saved and payment proof submitted. Save your temporary password, log in, and confirm the order after admin approves payment." },
+        200, signup.session, req);
+    }
     if (path === "cron/sync") {
       const secret = process.env.CRON_SECRET;
       if (secret && req.headers.get("authorization") !== `Bearer ${secret}` && body.secret !== secret) throw new HttpError(401, "Bad cron secret.");
-      const open = await query("SELECT * FROM orders WHERE provider_order_id IS NOT NULL AND status IN ('pending','processing','in_progress') ORDER BY updated_at LIMIT 50");
-      let synced = 0;
-      for (const o of open) { try { await syncOrderFromProvider(o); synced++; } catch { /* keep going */ } }
-      await getRates().catch(() => null);
-      return json({ ok: true, synced, checked: open.length });
+      return json(await runCron());
     }
     if (path === "auth/signup") { const r = await signupPlatform(s(body.email), s(body.name), s(body.password)); const { session, ...rest } = r; return json(rest, 200, session, req); }
     if (path === "auth/signup-customer") { const r = await signupCustomer(s(body.slug), s(body.email), s(body.name), s(body.password), s(body.ref)); const { session, ...rest } = r; return json(rest, 200, session, req); }
-    if (path === "auth/login") { const r = await login(body.slug ? s(body.slug) : null, s(body.email), s(body.password)); const { session, ...rest } = r; return json(rest, 200, session, req); }
+    if (path === "auth/login") { const r = await login(body.slug ? s(body.slug) : null, s(body.email), s(body.password), s(body.totpCode)); const { session, ...rest } = r; return json(rest, 200, session, req); }
     if (path === "auth/logout") { await logout(req.cookies.get(COOKIE)?.value); return json({ ok: true }, 200, null, req); }
     if (path === "contact") {
       if (!s(body.email).includes("@") || s(body.message).trim().length < 5) throw new HttpError(400, "Enter your email and a short message.");
@@ -178,13 +396,28 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
       if (user.role === "customer") throw new HttpError(403, "Create a platform account to build your own panel.");
       return json({ panel: await createPanel(user, body) });
     }
-    if (path === "action") return json(await runAction(req, body));
+    if (path === "action") {
+      const result = await runAction(req, body);
+      const session = typeof result.__session === "string" ? result.__session : undefined;
+      const { __session: _drop, ...rest } = result;
+      return json(rest, 200, session, req);
+    }
     throw new HttpError(404, "Not found.");
   } catch (e) { return errorJson(e); }
 }
 
 async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<Record<string, unknown>> {
   const action = s(b.action); const slug = s(b.slug);
+  if (action === "auth.stop-impersonation") {
+    const info = await sessionInfo(req);
+    if (!info?.impersonator_id) throw new HttpError(400, "You are not in a login-as session.");
+    const current = await requireUser(req);
+    await audit(s(info.impersonator_id), s(current.tenant_id) || null, "impersonation.stop", s(current.email));
+    const raw = req.cookies.get(COOKIE)?.value;
+    if (raw) await query("DELETE FROM sessions WHERE token_hash=$1", [sha256(raw)]);
+    return { ok: true, redirect: s(info.return_path) || "/dashboard",
+      __session: await makeSessionFor(s(info.impersonator_id)) };
+  }
   // Customer actions
   if (action.startsWith("c.")) {
     const { user, tenant } = await requireCustomer(req, slug);
@@ -207,14 +440,55 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         }
         return { results, balance: await walletBalance(uid) };
       }
+      case "c.drip-order": {
+        const drip = await createDripOrder({ tenant, userId: uid, serviceId: s(b.serviceId), link: s(b.link),
+          totalQuantity: Number(b.totalQuantity), runs: Number(b.runs), intervalMinutes: Number(b.intervalMinutes),
+          idempotencyKey: s(b.idempotencyKey) || token(), note: s(b.note) });
+        return { drip, balance: await walletBalance(uid),
+          message: `Drip-feed started: ${drip.total_quantity} in ${drip.runs} runs. Each run is charged when it starts; first run already placed.` };
+      }
+      case "c.drip-status": {
+        const status = ["paused", "canceled", "active"].includes(s(b.status)) ? s(b.status) : "";
+        if (!status) throw new HttpError(400, "Pick pause, resume or cancel.");
+        const rows = await query("UPDATE drip_orders SET status=$1, next_run_at=now(), updated_at=now() WHERE id=$2 AND tenant_id=$3 AND user_id=$4 AND status<>'completed' RETURNING *",
+          [status, s(b.dripId), tid, uid]);
+        if (!rows.length) throw new HttpError(404, "Drip-feed order not found.");
+        return { drip: rows[0] };
+      }
       case "c.add-funds": {
         const amount = Number(b.amount);
         if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) throw new HttpError(400, "Enter an amount in USD (example: 10).");
-        if (!["Easypaisa", "JazzCash", "Bank transfer", "Crypto (manual)"].includes(s(b.method))) throw new HttpError(400, "Pick a payment method.");
-        if (s(b.proof).trim().length < 4) throw new HttpError(400, "Paste your transaction ID / proof so admin can verify.");
+        const methods = await ensurePaymentMethods(tenant);
+        const method = methods.find((m) => s(m.name) === s(b.method) && m.status === "active");
+        if (!method) throw new HttpError(400, "Pick an active payment method.");
+        const minDeposit = Math.max(Number(tenant.min_deposit ?? 0), Number(method.min_amount ?? 0));
+        if (amount < minDeposit) throw new HttpError(400, `Minimum deposit for ${s(method.name)} is $${minDeposit}.`);
+        if (Number(method.max_amount ?? 0) > 0 && amount > Number(method.max_amount))
+          throw new HttpError(400, `Maximum deposit for ${s(method.name)} is $${Number(method.max_amount)}.`);
+        const gateway = s(method.gateway || "manual");
+        if (gateway === "manual" && s(b.proof).trim().length < 4)
+          throw new HttpError(400, "Paste your transaction ID / proof so admin can verify.");
+        const promoCode = s(b.promoCode).trim().toUpperCase();
+        if (promoCode) {
+          const coupon = await one("SELECT * FROM coupons WHERE tenant_id=$1 AND code=$2 AND status='active' AND kind='deposit_bonus'", [tid, promoCode]);
+          if (!coupon) throw new HttpError(400, "Deposit promocode not found or inactive.");
+          if (amount < Number(coupon.min_amount ?? 0)) throw new HttpError(400, `Promocode needs a deposit of at least $${Number(coupon.min_amount)}.`);
+          if (coupon.expires_at && new Date(s(coupon.expires_at)) < new Date()) throw new HttpError(400, "Promocode has expired.");
+        }
         const pid = id();
-        await query("INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference) VALUES($1,$2,$3,$4,$5,$6,$7)",
-          [pid, tid, uid, s(b.method), amount.toFixed(6), s(b.proof).trim(), `pay:${pid}`]);
+        await query(`INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,promo_code,gateway)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [pid, tid, uid, s(b.method), amount.toFixed(6), s(b.proof).trim(), `pay:${pid}`, promoCode, gateway]);
+        if (gateway !== "manual") {
+          try {
+            const checkoutUrl = await createGatewayCheckout(req, tenant, user, method, pid, amount);
+            return { ok: true, checkoutUrl, paymentId: pid,
+              message: "Opening secure checkout. Balance credits automatically after the gateway confirms payment." };
+          } catch (e) {
+            await query("UPDATE payments SET status='rejected',reviewed_at=now() WHERE id=$1", [pid]);
+            throw e;
+          }
+        }
         const owner = await one("SELECT owner_user_id FROM tenants WHERE id=$1", [tid]);
         if (owner) await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'New payment to review',$4)", [id(), tid, owner.owner_user_id, `$${amount} via ${s(b.method)}`]);
         return { ok: true, message: "Payment submitted. Balance is credited after admin verifies your proof." };
@@ -222,7 +496,10 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "c.ticket": {
         if (s(b.subject).trim().length < 3 || s(b.message).trim().length < 3) throw new HttpError(400, "Write a subject and message.");
         const ticketId = id();
-        await query("INSERT INTO tickets(id,tenant_id,user_id,subject,order_id) VALUES($1,$2,$3,$4,$5)", [ticketId, tid, uid, s(b.subject).trim(), s(b.orderId) || null]);
+        const category = ["general", "order", "payment", "account", "technical"].includes(s(b.category)) ? s(b.category) : "general";
+        const priority = ["low", "normal", "high", "urgent"].includes(s(b.priority)) ? s(b.priority) : "normal";
+        await query("INSERT INTO tickets(id,tenant_id,user_id,subject,order_id,category,priority) VALUES($1,$2,$3,$4,$5,$6,$7)",
+          [ticketId, tid, uid, s(b.subject).trim(), s(b.orderId) || null, category, priority]);
         await query("INSERT INTO ticket_messages(id,ticket_id,tenant_id,author_id,author_role,body) VALUES($1,$2,$3,$4,'customer',$5)", [id(), ticketId, tid, uid, s(b.message).trim()]);
         return { ok: true };
       }
@@ -237,6 +514,8 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         const code = s(b.code).trim().toUpperCase();
         const coupon = await one("SELECT * FROM coupons WHERE tenant_id=$1 AND code=$2 AND status='active'", [tid, code]);
         if (!coupon) throw new HttpError(404, "Coupon not found or inactive.");
+        if (coupon.kind === "deposit_bonus") throw new HttpError(400, "This is a deposit promocode — enter it in Add funds with your payment.");
+        if (coupon.expires_at && new Date(s(coupon.expires_at)) < new Date()) throw new HttpError(400, "This coupon has expired.");
         if (Number(coupon.used_count) >= Number(coupon.max_uses)) throw new HttpError(400, "This coupon is fully used.");
         try { await query("INSERT INTO coupon_redemptions(coupon_id,user_id) VALUES($1,$2)", [coupon.id, uid]); }
         catch { throw new HttpError(400, "You already used this coupon."); }
@@ -247,6 +526,8 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "c.order-cancel": {
         const o = await one("SELECT * FROM orders WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [s(b.orderId), tid, uid]);
         if (!o) throw new HttpError(404, "Order not found.");
+        const svcToggle = await one("SELECT cancel_enabled FROM services WHERE id=$1", [o.service_id]);
+        if (svcToggle && svcToggle.cancel_enabled === false) throw new HttpError(400, "Cancel is disabled for this service. Open a ticket for help.");
         if (o.provider_order_id) {
           const svc = await one("SELECT provider_id FROM services WHERE id=$1", [o.service_id]);
           const provider = svc?.provider_id ? await one("SELECT * FROM providers WHERE id=$1 AND tenant_id=$2", [svc.provider_id, tid]) : null;
@@ -262,7 +543,10 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "c.order-refill": {
         const o = await one("SELECT * FROM orders WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [s(b.orderId), tid, uid]);
         if (!o) throw new HttpError(404, "Order not found.");
+        const svcRefill = await one("SELECT refill_enabled FROM services WHERE id=$1", [o.service_id]);
+        if (svcRefill && svcRefill.refill_enabled === false) throw new HttpError(400, "Refill is disabled for this service. Open a ticket for help.");
         if (!o.provider_order_id) throw new HttpError(400, "Refill is only available on provider orders. Open a ticket for manual help.");
+        await logOrderEvent(tid, s(o.id), "refill_requested", "Customer requested refill", uid);
         const svc = await one("SELECT provider_id FROM services WHERE id=$1", [o.service_id]);
         const provider = svc?.provider_id ? await one("SELECT * FROM providers WHERE id=$1 AND tenant_id=$2", [svc.provider_id, tid]) : null;
         if (!provider) throw new HttpError(400, "Provider is no longer connected. Open a ticket.");
@@ -284,6 +568,89 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         await query("UPDATE users SET password_hash=$1 WHERE id=$2", [hashPassword(s(b.next)), uid]);
         return { ok: true };
       }
+      case "c.favorite": {
+        const svc = await one("SELECT id FROM services WHERE id=$1 AND tenant_id=$2", [s(b.serviceId), tid]);
+        if (!svc) throw new HttpError(404, "Service not found.");
+        if (b.favorite) await query("INSERT INTO favorites(tenant_id,user_id,service_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", [tid, uid, svc.id]);
+        else await query("DELETE FROM favorites WHERE user_id=$1 AND service_id=$2", [uid, svc.id]);
+        return { ok: true, favorite: Boolean(b.favorite) };
+      }
+      case "c.child-panel-buy": {
+        const child = await createChildPanel({ parent: tenant, buyer: user, name: s(b.name), slug: s(b.childSlug),
+          idempotencyKey: s(b.idempotencyKey) || token() });
+        return { ok: true, child, balance: await walletBalance(uid),
+          message: `Child panel created at ${s(child.address)}. Open its admin to set payment details and prices.` };
+      }
+      case "c.guest-order-confirm": {
+        const guest = await one("SELECT * FROM guest_orders WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [s(b.guestOrderId), tid, uid]);
+        if (!guest) throw new HttpError(404, "Guest order not found.");
+        if (guest.status === "placed") return { ok: true, orderId: guest.order_id, message: "Guest order already placed." };
+        if (guest.status !== "ready") throw new HttpError(400, "Payment is not approved yet. Confirm after admin approves your proof.");
+        const order = await placeOrder({ tenant, userId: uid, serviceId: s(guest.service_id), link: s(guest.link),
+          quantity: Number(guest.quantity), idempotencyKey: `guest:${s(guest.id)}`, note: "Guest/fast order" });
+        await query("UPDATE guest_orders SET status='placed',order_id=$1,updated_at=now() WHERE id=$2", [order.id, guest.id]);
+        return { ok: true, order, balance: await walletBalance(uid), message: "Guest order placed." };
+      }
+      case "c.gateway-verify": {
+        const payment = await one("SELECT * FROM payments WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [s(b.paymentId), tid, uid]);
+        if (!payment) throw new HttpError(404, "Payment not found.");
+        if (payment.status === "approved") return { ok: true, balance: await walletBalance(uid), message: "Already credited." };
+        if (s(payment.gateway) === "paypal") {
+          await capturePayPalPayment(tenant, payment);
+          return { ok: true, balance: await walletBalance(uid), message: "PayPal payment verified and credited." };
+        }
+        return { ok: true, message: "Waiting for gateway webhook confirmation. Refresh in a minute; credit is automatic and exactly once." };
+      }
+      case "c.totp-setup": {
+        if (!verifyPassword(s(b.password), s(user.password_hash))) throw new HttpError(400, "Password is wrong.");
+        const secret = newTotpSecret();
+        await query("UPDATE users SET totp_secret_enc=$1,totp_enabled=false WHERE id=$2", [encryptSecret(secret), uid]);
+        return { ok: true, secret, otpauth: `otpauth://totp/${encodeURIComponent(s(tenant.name))}:${encodeURIComponent(s(user.email))}?secret=${secret}&issuer=${encodeURIComponent(s(tenant.name))}`,
+          message: "Add the secret to your authenticator app, then confirm with a 6-digit code." };
+      }
+      case "c.totp-confirm": {
+        let secret = "";
+        try { secret = decryptSecret(s(user.totp_secret_enc)); } catch { secret = ""; }
+        if (!secret || !verifyTotp(secret, s(b.code))) throw new HttpError(400, "Code does not match. Check your authenticator app time and retry.");
+        await query("UPDATE users SET totp_enabled=true WHERE id=$1", [uid]);
+        await audit(uid, tid, "customer.2fa_enabled", s(user.email));
+        return { ok: true, message: "Two-factor authentication is on. Login now needs your authenticator code." };
+      }
+      case "c.totp-disable": {
+        if (!verifyPassword(s(b.password), s(user.password_hash))) throw new HttpError(400, "Password is wrong.");
+        let secret = "";
+        try { secret = decryptSecret(s(user.totp_secret_enc)); } catch { secret = ""; }
+        if (user.totp_enabled && !verifyTotp(secret, s(b.code))) throw new HttpError(400, "Enter a valid authenticator code to disable 2FA.");
+        await query("UPDATE users SET totp_enabled=false,totp_secret_enc=NULL WHERE id=$1", [uid]);
+        await audit(uid, tid, "customer.2fa_disabled", s(user.email));
+        return { ok: true, message: "Two-factor authentication is off." };
+      }
+      case "c.notification-prefs": {
+        const prefs = (b.prefs && typeof b.prefs === "object") ? b.prefs : {};
+        await query("UPDATE users SET notification_prefs=$1 WHERE id=$2", [JSON.stringify(prefs), uid]);
+        return { ok: true };
+      }
+    }
+    throw new HttpError(400, "Unknown action.");
+  }
+  // Tenant owner platform-wallet top-up request (owner approves in owner panel)
+  if (action.startsWith("t.")) {
+    const user = await requireUser(req);
+    const tenant = await tenantBySlug(slug);
+    if (user.role !== "owner" && s(tenant.owner_user_id) !== s(user.id)) throw new HttpError(403, "You do not own this panel.");
+    if (action === "t.topup-submit") {
+      const amount = Number(b.amount);
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) throw new HttpError(400, "Enter a top-up amount in USD.");
+      if (s(b.proof).trim().length < 4) throw new HttpError(400, "Paste transaction ID / proof.");
+      const topupId = id();
+      await query(`INSERT INTO platform_topups(id,tenant_id,user_id,amount,method,proof,reference)
+        VALUES($1,$2,$3,$4,$5,$6,$7)`,
+        [topupId, tenant.id, user.id, amount.toFixed(6), s(b.method) || "Manual", s(b.proof).trim(), `topup:${topupId}`]);
+      const owners = await query("SELECT id FROM users WHERE role='owner'");
+      for (const o of owners) await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Platform top-up to review',$4)",
+        [id(), tenant.id, o.id, `$${amount} for ${s(tenant.name)} (${s(tenant.slug)})`]);
+      await audit(s(user.id), s(tenant.id), "platform_topup.submit", `$${amount}`);
+      return { ok: true, message: "Top-up submitted. Platform wallet credits after owner verifies proof; activation is automatic at the fee threshold." };
     }
     throw new HttpError(400, "Unknown action.");
   }
@@ -316,6 +683,10 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         await query("UPDATE tenants SET platform_balance=$1 WHERE id=$2", [fromMicro(after), t.id]);
         await query(`INSERT INTO platform_transactions(id,tenant_id,amount,balance_before,balance_after,type,reference,reason)
           VALUES($1,$2,$3,$4,$5,'adjustment',$6,$7)`, [id(), t.id, fromMicro(toMicro(amount)), fromMicro(before), fromMicro(after), `adj:${id()}`, s(b.reason).trim()]);
+        const fee = Number(await platformSetting("activation_fee", "10"));
+        if (!t.activated_at && fee > 0 && Number(fromMicro(after)) >= fee) {
+          await query("UPDATE tenants SET activated_at=now() WHERE id=$1", [t.id]);
+        }
         await audit(s(user.id), s(t.id), "tenant.balance", `${amount} — ${s(b.reason)}`);
         return { ok: true, balance: fromMicro(after) };
       }
@@ -326,6 +697,24 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         await audit(s(user.id), s(b.tenantId), "user.panel_limit", s(b.limit));
         return { ok: true };
       }
+      case "o.platform-settings": {
+        const fee = Number(b.activationFee);
+        if (!Number.isFinite(fee) || fee < 0 || fee > 10000) throw new HttpError(400, "Activation fee must be between $0 and $10,000.");
+        const trial = Math.max(0, Math.min(1000, Math.floor(Number(b.trialOrderLimit ?? 10)) || 0));
+        const low = Math.max(0, Number(b.lowWalletThreshold ?? 2) || 0);
+        for (const [key, value] of [["activation_fee", String(fee)], ["trial_order_limit", String(trial)], ["low_wallet_threshold", String(low)]] as const) {
+          await query("INSERT INTO platform_settings(key,value,updated_at) VALUES($1,$2,now()) ON CONFLICT(key) DO UPDATE SET value=$2,updated_at=now()", [key, value]);
+        }
+        await audit(s(user.id), null, "platform.settings", `activation_fee=${fee} trial=${trial} low=${low}`);
+        return { ok: true, activationFee: String(fee), trialOrderLimit: String(trial), lowWalletThreshold: String(low) };
+      }
+      case "o.tenant-activate": {
+        const active = Boolean(b.activated ?? b.active);
+        const t = await one("UPDATE tenants SET activated_at=CASE WHEN $1 THEN now() ELSE NULL END WHERE id=$2 RETURNING *", [active, s(b.tenantId)]);
+        if (!t) throw new HttpError(404, "Panel not found.");
+        await audit(s(user.id), s(t.id), "tenant.activation", active ? "activated" : "deactivated");
+        return { ok: true };
+      }
       case "o.plan-save": {
         const planId = s(b.id).trim().toLowerCase().replace(/[^a-z0-9-]/g, "-") || id().slice(0, 8);
         await query(`INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES($1,$2,$3,$4,$5,$6,$7)
@@ -334,13 +723,108 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         await audit(s(user.id), null, "plan.save", planId);
         return { ok: true };
       }
+      case "o.tenant-commission": {
+        const raw = s(b.commissionPct).trim();
+        const pct = raw === "" ? null : Number(raw);
+        if (pct != null && (!Number.isFinite(pct) || pct < 0 || pct > 100)) throw new HttpError(400, "Commission must be 0–100%, or blank for plan default.");
+        const t = await one("UPDATE tenants SET commission_pct_override=$1 WHERE id=$2 RETURNING *", [pct, s(b.tenantId)]);
+        if (!t) throw new HttpError(404, "Panel not found.");
+        await audit(s(user.id), s(t.id), "tenant.commission_override", raw === "" ? "plan default" : `${pct}%`);
+        return { ok: true };
+      }
+      case "o.login-as-tenant": {
+        const t = await one("SELECT * FROM tenants WHERE id=$1", [s(b.tenantId)]);
+        if (!t) throw new HttpError(404, "Panel not found.");
+        await audit(s(user.id), s(t.id), "owner.login_as_tenant", s(t.slug));
+        return { ok: true, redirect: `/panel/${s(t.slug)}/admin`,
+          __session: await makeSessionFor(s(t.owner_user_id), user, "/owner") };
+      }
+      case "o.top-provider-save": {
+        if (!s(b.name).trim() || !/^https?:\/\//.test(s(b.url).trim())) throw new HttpError(400, "Provider name and https API URL required.");
+        const fields = [s(b.name).trim(), s(b.url).trim(), s(b.description), s(b.category),
+          s(b.status) === "disabled" ? "disabled" : "active", Math.floor(Number(b.sort) || 0)];
+        if (b.providerId) {
+          const upd = await query(`UPDATE top_providers SET name=$1,url=$2,description=$3,category=$4,status=$5,sort=$6,updated_at=now()
+            WHERE id=$7 RETURNING id`, [...fields, s(b.providerId)]);
+          if (!upd.length) throw new HttpError(404, "Top provider not found.");
+        } else {
+          await query("INSERT INTO top_providers(id,name,url,description,category,status,sort) VALUES($7,$1,$2,$3,$4,$5,$6)", [...fields, id()]);
+        }
+        await audit(s(user.id), null, "top_provider.save", s(b.name));
+        return { ok: true };
+      }
+      case "o.top-provider-delete": {
+        await query("DELETE FROM top_providers WHERE id=$1", [s(b.providerId)]);
+        await audit(s(user.id), null, "top_provider.delete", s(b.providerId));
+        return { ok: true };
+      }
+      case "o.broadcast": {
+        const title = s(b.title).trim(); const bodyText = s(b.body).trim();
+        if (!title || !bodyText) throw new HttpError(400, "Broadcast title and message required.");
+        const audience = s(b.audience) === "customers" ? "customer" : "tenant";
+        const recipients = await query("SELECT id,tenant_id FROM users WHERE role=$1 AND status='active'", [audience]);
+        for (const r of recipients) {
+          await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,$4,$5)",
+            [id(), r.tenant_id ?? null, r.id, title, bodyText]);
+        }
+        await audit(s(user.id), null, "platform.broadcast", `${audience}: ${title} -> ${recipients.length}`);
+        return { ok: true, sent: recipients.length, message: `Broadcast sent to ${recipients.length} ${audience}s.` };
+      }
+      case "o.blocked-add": {
+        const value = s(b.value).trim().toLowerCase().replace(/^@/, "");
+        const kind = s(b.kind) === "domain" || s(b.kind) === "email" ? s(b.kind) : (value.includes("@") ? "email" : "domain");
+        if (!value) throw new HttpError(400, "Enter an email or domain to block.");
+        await query("INSERT INTO blocked_identities(id,kind,value,reason) VALUES($1,$2,$3,$4) ON CONFLICT(kind,value) DO UPDATE SET reason=$4",
+          [id(), kind, value, s(b.reason)]);
+        await audit(s(user.id), null, "abuse.block", `${kind}:${value}`);
+        return { ok: true };
+      }
+      case "o.blocked-delete": {
+        await query("DELETE FROM blocked_identities WHERE id=$1", [s(b.blockedId)]);
+        await audit(s(user.id), null, "abuse.unblock", s(b.blockedId));
+        return { ok: true };
+      }
+      case "o.topup-approve": {
+        const topup = await one("SELECT * FROM platform_topups WHERE id=$1", [s(b.topupId)]);
+        if (!topup) throw new HttpError(404, "Top-up not found.");
+        if (topup.status === "approved") return { ok: true, message: "Already approved and credited once." };
+        if (topup.status === "rejected") throw new HttpError(400, "Top-up was rejected.");
+        const tenantRow = await one("SELECT * FROM tenants WHERE id=$1", [topup.tenant_id]);
+        if (!tenantRow) throw new HttpError(404, "Panel not found.");
+        const before = toMicro(s(tenantRow.platform_balance));
+        const after = before + toMicro(s(topup.amount));
+        await query("UPDATE tenants SET platform_balance=$1 WHERE id=$2", [fromMicro(after), tenantRow.id]);
+        await query(`INSERT INTO platform_transactions(id,tenant_id,amount,balance_before,balance_after,type,reference,reason)
+          VALUES($1,$2,$3,$4,$5,'topup',$6,$7) ON CONFLICT(reference) DO NOTHING`,
+          [id(), tenantRow.id, s(topup.amount), fromMicro(before), fromMicro(after), `topup-credit:${s(topup.id)}`,
+           `Platform top-up via ${s(topup.method)}`]);
+        await query("UPDATE platform_topups SET status='approved',reviewed_by=$1,reviewed_at=now() WHERE id=$2", [user.id, topup.id]);
+        const fee = Number(await platformSetting("activation_fee", "10"));
+        if (!tenantRow.activated_at && fee > 0 && Number(fromMicro(after)) >= fee) {
+          await query("UPDATE tenants SET activated_at=now() WHERE id=$1", [tenantRow.id]);
+        }
+        await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Platform wallet topped up',$4)",
+          [id(), tenantRow.id, topup.user_id, `$${s(topup.amount)} credited. Balance $${fromMicro(after)}.`]);
+        await audit(s(user.id), s(tenantRow.id), "platform_topup.approve", `$${s(topup.amount)}`);
+        return { ok: true, balance: fromMicro(after) };
+      }
+      case "o.topup-reject": {
+        const rows = await query("UPDATE platform_topups SET status='rejected',reviewed_by=$1,reviewed_at=now() WHERE id=$2 AND status='pending' RETURNING *",
+          [user.id, s(b.topupId)]);
+        if (!rows.length) throw new HttpError(400, "Top-up is not pending.");
+        await audit(s(user.id), s(rows[0].tenant_id), "platform_topup.reject", s(b.topupId));
+        return { ok: true };
+      }
     }
     throw new HttpError(400, "Unknown action.");
   }
   // Tenant admin actions
   if (action.startsWith("a.")) {
-    const { user, tenant } = await requireTenantAdmin(req, slug);
+    const { user, tenant, permissions } = await requireTenantAdmin(req, slug);
     const tid = s(tenant.id);
+    if (permissions && !permissions.includes(permissionForAction(action))) {
+      throw new HttpError(403, `Your manager role does not include ${permissionForAction(action)} permission. Ask the panel owner.`);
+    }
     switch (action) {
       case "a.customer-adjust": {
         const cust = await one("SELECT id FROM users WHERE id=$1 AND tenant_id=$2", [s(b.customerId), tid]);
@@ -360,7 +844,9 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "a.provider-add": {
         if (!s(b.name).trim() || !s(b.url).trim() || !s(b.key).trim()) throw new HttpError(400, "Provider name, API URL and key are required.");
         const pid = id();
-        await query("INSERT INTO providers(id,tenant_id,name,url,key_enc) VALUES($1,$2,$3,$4,$5)", [pid, tid, s(b.name).trim(), s(b.url).trim(), encryptSecret(s(b.key).trim())]);
+        await query("INSERT INTO providers(id,tenant_id,name,url,key_enc,priority,low_balance_threshold) VALUES($1,$2,$3,$4,$5,$6,$7)",
+          [pid, tid, s(b.name).trim(), s(b.url).trim(), encryptSecret(s(b.key).trim()),
+           Math.floor(Number(b.priority) || 100), Math.max(0, Number(b.lowBalanceThreshold) || 5)]);
         await audit(s(user.id), tid, "provider.add", s(b.name));
         return { ok: true, providerId: pid };
       }
@@ -372,9 +858,18 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         return { provider: res };
       }
       case "a.provider-import": {
-        const count = await importProviderServices(tenant, s(b.providerId), Number(b.markup ?? tenant.markup_pct ?? 30));
-        await audit(s(user.id), tid, "provider.import", `${count} services`);
-        return { ok: true, imported: count };
+        const result = await importProviderServices(tenant, s(b.providerId), Number(b.markup ?? tenant.markup_pct ?? 30));
+        await audit(s(user.id), tid, "provider.import", `${result.count} services, ${result.priceRises.length} price rises held`);
+        return { ok: true, imported: result.count, priceRises: result.priceRises,
+          message: result.priceRises.length
+            ? `Imported ${result.count}. ${result.priceRises.length} provider price rise(s) detected — old selling prices kept. Review Services, then bulk markup when ready.`
+            : `Imported ${result.count} services.` };
+      }
+      case "a.provider-settings": {
+        const rows = await query(`UPDATE providers SET priority=$1,low_balance_threshold=$2 WHERE id=$3 AND tenant_id=$4 RETURNING id`,
+          [Math.floor(Number(b.priority) || 100), Math.max(0, Number(b.lowBalanceThreshold) || 0), s(b.providerId), tid]);
+        if (!rows.length) throw new HttpError(404, "Provider not found.");
+        return { ok: true };
       }
       case "a.provider-toggle": await query("UPDATE providers SET status=$1 WHERE id=$2 AND tenant_id=$3", [b.status === "disabled" ? "disabled" : "active", s(b.providerId), tid]); return { ok: true };
       case "a.provider-delete": await query("DELETE FROM providers WHERE id=$1 AND tenant_id=$2", [s(b.providerId), tid]); return { ok: true };
@@ -384,17 +879,27 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         return { ok: true };
       }
       case "a.category-delete": await query("DELETE FROM categories WHERE id=$1 AND tenant_id=$2", [s(b.categoryId), tid]); return { ok: true };
+      case "a.category-reorder": {
+        const ids = Array.isArray(b.categoryIds) ? b.categoryIds.map(s).slice(0, 200) : [];
+        for (let i = 0; i < ids.length; i++) {
+          await query("UPDATE categories SET sort=$1 WHERE id=$2 AND tenant_id=$3", [i, ids[i], tid]);
+        }
+        return { ok: true };
+      }
       case "a.service-save": {
         const rate = Number(b.rate); const min = Math.max(1, Number(b.min) || 1); const max = Math.max(min, Number(b.max) || min);
         if (!s(b.name).trim() || !Number.isFinite(rate) || rate < 0) throw new HttpError(400, "Service name and a valid price are required.");
-        const fields = [tid, s(b.categoryId) || null, s(b.name).trim(), s(b.description), rate.toFixed(6), (Number(b.cost) || 0).toFixed(6), min, max, s(b.avgTime), s(b.kind) === "custom" ? "custom" : "standard", s(b.packages), s(b.status) === "disabled" ? "disabled" : "active"];
+        const fields = [tid, s(b.categoryId) || null, s(b.name).trim(), s(b.description), rate.toFixed(6), (Number(b.cost) || 0).toFixed(6), min, max, s(b.avgTime), s(b.kind) === "custom" ? "custom" : "standard", s(b.packages), s(b.status) === "disabled" ? "disabled" : "active",
+          b.refillEnabled !== false, b.cancelEnabled !== false, b.dripEnabled !== false,
+          ["default", "package", "subscription", "custom"].includes(s(b.serviceType)) ? s(b.serviceType) : "default"];
         if (b.serviceId) {
-          const upd = await query(`UPDATE services SET category_id=$2,name=$3,description=$4,rate_per_1000=$5,cost_per_1000=$6,min_qty=$7,max_qty=$8,avg_time=$9,kind=$10,packages=$11,status=$12
-            WHERE id=$13 AND tenant_id=$1 RETURNING id`, [...fields, s(b.serviceId)]);
+          const upd = await query(`UPDATE services SET category_id=$2,name=$3,description=$4,rate_per_1000=$5,cost_per_1000=$6,min_qty=$7,max_qty=$8,avg_time=$9,kind=$10,packages=$11,status=$12,
+              refill_enabled=$13,cancel_enabled=$14,drip_enabled=$15,service_type=$16
+            WHERE id=$17 AND tenant_id=$1 RETURNING id`, [...fields, s(b.serviceId)]);
           if (!upd.length) throw new HttpError(404, "Service not found on this panel.");
         } else {
-          await query(`INSERT INTO services(id,tenant_id,category_id,name,description,rate_per_1000,cost_per_1000,min_qty,max_qty,avg_time,kind,packages,status)
-            VALUES($13,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [...fields, id()]);
+          await query(`INSERT INTO services(id,tenant_id,category_id,name,description,rate_per_1000,cost_per_1000,min_qty,max_qty,avg_time,kind,packages,status,refill_enabled,cancel_enabled,drip_enabled,service_type)
+            VALUES($17,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, [...fields, id()]);
         }
         return { ok: true };
       }
@@ -407,8 +912,44 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         return { ok: true, updated: rows.length };
       }
       case "a.order-complete": return { order: await completeOrder(tid, s(b.orderId)) };
-      case "a.order-cancel": return { order: await refundOrder(tid, s(b.orderId), "full") };
-      case "a.order-partial": return { order: await refundOrder(tid, s(b.orderId), "partial", Number(b.remains)) };
+      case "a.order-cancel": return { order: await refundOrder(tid, s(b.orderId), "full", undefined, s(b.reason)) };
+      case "a.order-partial": return { order: await refundOrder(tid, s(b.orderId), "partial", Number(b.remains), s(b.reason)) };
+      case "a.order-counts": {
+        const rows = await query(`UPDATE orders SET start_count=$1,remains=$2,updated_at=now()
+          WHERE id=$3 AND tenant_id=$4 RETURNING *`,
+          [b.startCount === "" || b.startCount == null ? null : Math.max(0, Math.floor(Number(b.startCount)) || 0),
+           b.remains === "" || b.remains == null ? null : Math.max(0, Math.floor(Number(b.remains)) || 0),
+           s(b.orderId), tid]);
+        if (!rows.length) throw new HttpError(404, "Order not found.");
+        await logOrderEvent(tid, s(b.orderId), "counts_updated", `Start ${s(b.startCount)}, remains ${s(b.remains)}`, s(user.id));
+        return { order: rows[0] };
+      }
+      case "a.order-resend": {
+        const o = await one("SELECT * FROM orders WHERE id=$1 AND tenant_id=$2", [s(b.orderId), tid]);
+        if (!o) throw new HttpError(404, "Order not found.");
+        if (["completed", "canceled", "partial"].includes(s(o.status))) throw new HttpError(400, "Final orders cannot be resent.");
+        let override: { providerId: string; providerServiceId: string; costPer1000?: string } | undefined;
+        if (b.targetServiceId) {
+          const target = await one("SELECT * FROM services WHERE id=$1 AND tenant_id=$2 AND provider_id IS NOT NULL", [s(b.targetServiceId), tid]);
+          if (!target?.provider_service_id) throw new HttpError(400, "Pick a target service imported from a provider.");
+          override = { providerId: s(target.provider_id), providerServiceId: s(target.provider_service_id), costPer1000: s(target.cost_per_1000) };
+        } else if (b.providerId && b.providerServiceId) {
+          override = { providerId: s(b.providerId), providerServiceId: s(b.providerServiceId) };
+        }
+        await query("UPDATE orders SET status='pending',provider_order_id=NULL,note='',updated_at=now() WHERE id=$1", [o.id]);
+        await logOrderEvent(tid, s(o.id), "resend", override ? "Resent to another provider/service" : "Resent to provider", s(user.id));
+        await audit(s(user.id), tid, "order.resend", s(o.id));
+        return { order: await submitOrderToProvider({ ...o, status: "pending", provider_order_id: null }, tenant, override) };
+      }
+      case "a.order-refill": {
+        const o = await one("SELECT * FROM orders WHERE id=$1 AND tenant_id=$2", [s(b.orderId), tid]);
+        if (!o?.provider_order_id) throw new HttpError(400, "Refill needs a provider order ID.");
+        const provider = await one("SELECT * FROM providers WHERE id=$1 AND tenant_id=$2", [s(o.provider_id), tid]);
+        if (!provider) throw new HttpError(400, "Provider is no longer connected.");
+        const res = await providerCall(provider, { action: "refill", order: s(o.provider_order_id) });
+        await logOrderEvent(tid, s(o.id), "refill_requested", JSON.stringify(res).slice(0, 200), s(user.id));
+        return { provider: res };
+      }
       case "a.order-status": {
         const allowed = ["pending", "processing", "in_progress", "needs_review"];
         if (!allowed.includes(s(b.status))) throw new HttpError(400, "Use Complete / Cancel / Partial for final states.");
@@ -429,16 +970,28 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       }
       case "a.coupon-add": {
         const code = s(b.code).trim().toUpperCase();
-        if (!code || !(Number(b.amount) > 0)) throw new HttpError(400, "Coupon code and amount required.");
-        try { await query("INSERT INTO coupons(id,tenant_id,code,amount,max_uses) VALUES($1,$2,$3,$4,$5)", [id(), tid, code, Number(b.amount).toFixed(6), Math.max(1, Number(b.maxUses) || 100)]); }
-        catch { throw new HttpError(409, "That coupon code already exists."); }
+        const kind = s(b.kind) === "deposit_bonus" ? "deposit_bonus" : "balance";
+        const amount = Math.max(0, Number(b.amount) || 0);
+        const percent = Math.min(100, Math.max(0, Number(b.percent) || 0));
+        if (!code || (amount <= 0 && percent <= 0)) throw new HttpError(400, "Coupon code and amount or percent required.");
+        try {
+          await query(`INSERT INTO coupons(id,tenant_id,code,amount,max_uses,kind,percent,min_amount,expires_at,max_per_user,first_deposit_only)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+            [id(), tid, code, amount.toFixed(6), Math.max(1, Number(b.maxUses) || 100), kind, percent,
+             Math.max(0, Number(b.minAmount) || 0), s(b.expiresAt) ? new Date(s(b.expiresAt)).toISOString() : null,
+             Math.max(1, Number(b.maxPerUser) || 1), Boolean(b.firstDepositOnly)]);
+        } catch { throw new HttpError(409, "That coupon code already exists."); }
         return { ok: true };
       }
       case "a.coupon-delete": await query("DELETE FROM coupons WHERE id=$1 AND tenant_id=$2", [s(b.couponId), tid]); return { ok: true };
       case "a.settings": {
-        await query(`UPDATE tenants SET name=$1,theme=$2,accent=$3,announcement=$4,payment_details=$5,whatsapp=$6,telegram=$7,language=$8,currency=$9 WHERE id=$10`,
+        await query(`UPDATE tenants SET name=$1,theme=$2,accent=$3,announcement=$4,payment_details=$5,whatsapp=$6,telegram=$7,language=$8,currency=$9,min_deposit=$10,
+            guest_order_enabled=$11,referral_bonus_pct=$12,low_balance_threshold=$13 WHERE id=$14`,
           [s(b.name).trim() || tenant.name, s(b.theme) || tenant.theme, /^#[0-9a-fA-F]{6}$/.test(s(b.accent)) ? s(b.accent) : tenant.accent,
-           s(b.announcement), s(b.paymentDetails), s(b.whatsapp), s(b.telegram), s(b.language) || "en", s(b.currency) || "USD", tid]);
+           s(b.announcement), s(b.paymentDetails), s(b.whatsapp), s(b.telegram), s(b.language) || "en", s(b.currency) || "USD",
+           Math.max(0, Number(b.minDeposit ?? tenant.min_deposit ?? 1) || 0),
+           Boolean(b.guestOrderEnabled), Math.min(100, Math.max(0, Number(b.referralBonusPct) || 0)),
+           Math.max(0, Number(b.lowBalanceThreshold ?? tenant.low_balance_threshold ?? 2) || 0), tid]);
         return { ok: true };
       }
       case "a.domain-add": {
@@ -458,19 +1011,354 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
             vercelNote = res.ok ? "Domain added to the Vercel project. Now add the DNS records below." : `Vercel API replied HTTP ${res.status}. Add the domain in Vercel manually, then add the DNS records below.`;
           } catch { vercelNote = "Could not reach the Vercel API. Add the domain in Vercel manually, then add the DNS records below."; }
         }
-        return { ok: true, domain, status: "pending", vercelNote, dns: [
+        return { ok: true, domain, status: "pending", message: vercelNote, dns: { verified: false, vercel: vercelNote, records: [
           { type: "CNAME", name: domain.split(".").slice(0, -2).join(".") || "@", value: process.env.NEXT_PUBLIC_CNAME_TARGET || "cname.vercel-dns.com" },
           { type: "TXT", name: `_panelforge.${domain}`, value: `panelforge-verify=${domainToken}` },
-        ] };
+        ] } };
       }
-      case "a.domain-verify": return { ...(await verifyDomain(tenant)) };
+      case "a.domain-verify": {
+        const result = await verifyDomain(tenant);
+        const fresh = await tenantBySlug(slug);
+        return { ...result, message: result.detail,
+          dns: { verified: result.verified, vercel: result.detail, records: [
+            { type: "CNAME", name: s(fresh.custom_domain).split(".").slice(0, -2).join(".") || "@", value: process.env.NEXT_PUBLIC_CNAME_TARGET || "cname.vercel-dns.com" },
+            { type: "TXT", name: `_panelforge.${s(fresh.custom_domain)}`, value: `panelforge-verify=${s(fresh.domain_token)}` },
+          ] } };
+      }
       case "a.domain-remove": await query("UPDATE tenants SET custom_domain=NULL,domain_status='none',domain_token=NULL WHERE id=$1", [tid]); return { ok: true };
+      case "a.payment-method-save": {
+        const name = s(b.name).trim();
+        if (!name) throw new HttpError(400, "Payment method name required (example: Easypaisa).");
+        const gateway = ["manual", "stripe", "paypal", "crypto_gateway"].includes(s(b.gateway)) ? s(b.gateway) : "manual";
+        const existingMethod = b.methodId
+          ? await one("SELECT * FROM payment_methods WHERE id=$1 AND tenant_id=$2", [s(b.methodId), tid]) : null;
+        if (b.methodId && !existingMethod) throw new HttpError(404, "Payment method not found.");
+        const oldCfg = gatewayConfig(existingMethod);
+        const cfg: Record<string, string> = { ...oldCfg };
+        for (const key of ["secretKey", "webhookSecret", "clientId", "clientSecret", "webhookId", "apiKey", "ipnSecret", "mode"] as const) {
+          if (s(b[key]).trim()) cfg[key] = s(b[key]).trim();
+        }
+        if (b.clearGatewayConfig) for (const key of Object.keys(cfg)) delete cfg[key];
+        const fields = [tid, name, s(b.details), s(b.instructions), Math.max(0, Number(b.minAmount) || 0),
+          Math.min(100, Math.max(0, Number(b.bonusPct) || 0)), s(b.status) === "disabled" ? "disabled" : "active",
+          gateway, Math.min(100, Math.max(0, Number(b.feePct) || 0)), Math.max(0, Number(b.maxAmount) || 0),
+          s(b.countries).trim(), Object.keys(cfg).length ? encryptSecret(JSON.stringify(cfg)) : null];
+        if (b.methodId) {
+          try {
+            await query(`UPDATE payment_methods SET name=$2,details=$3,instructions=$4,min_amount=$5,bonus_pct=$6,status=$7,
+                gateway=$8,fee_pct=$9,max_amount=$10,countries=$11,config_enc=$12
+              WHERE id=$13 AND tenant_id=$1`, [...fields, s(b.methodId)]);
+          } catch { throw new HttpError(409, "A method with that name already exists."); }
+        } else {
+          try {
+            await query(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,min_amount,bonus_pct,status,sort,gateway,fee_pct,max_amount,countries,config_enc)
+              VALUES($13,$1,$2,$3,$4,$5,$6,$7,(SELECT coalesce(max(sort),0)+1 FROM payment_methods WHERE tenant_id=$1),$8,$9,$10,$11,$12)`,
+              [...fields, id()]);
+          } catch { throw new HttpError(409, "A method with that name already exists."); }
+        }
+        await audit(s(user.id), tid, "payment_method.save", `${name} (${gateway})`);
+        return { ok: true, webhookUrl: gateway === "manual" ? null
+          : `${originFromReq(req)}/api/webhooks/${gateway}?panel=${slug}&method=${encodeURIComponent(name)}` };
+      }
+      case "a.payment-method-delete": {
+        const rows = await query("DELETE FROM payment_methods WHERE id=$1 AND tenant_id=$2 RETURNING id", [s(b.methodId), tid]);
+        if (!rows.length) throw new HttpError(404, "Payment method not found.");
+        return { ok: true };
+      }
+      case "a.popup-save": {
+        await query(`UPDATE tenants SET popup_title=$1,popup_body=$2,popup_enabled=$3,popup_starts_at=$4,popup_ends_at=$5 WHERE id=$6`,
+          [s(b.title).trim(), s(b.body), Boolean(b.enabled),
+           s(b.startsAt) ? new Date(s(b.startsAt)).toISOString() : null,
+           s(b.endsAt) ? new Date(s(b.endsAt)).toISOString() : null, tid]);
+        await audit(s(user.id), tid, "popup.save", s(b.title));
+        return { ok: true };
+      }
+      case "a.announce": {
+        const title = s(b.title).trim(); const bodyText = s(b.body).trim();
+        if (!title || !bodyText) throw new HttpError(400, "Announcement title and message required.");
+        const customers = await query("SELECT id FROM users WHERE tenant_id=$1 AND status='active'", [tid]);
+        for (const c of customers) {
+          await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,$4,$5)", [id(), tid, c.id, title, bodyText]);
+        }
+        if (b.setBanner) await query("UPDATE tenants SET announcement=$1 WHERE id=$2", [`${title}: ${bodyText}`, tid]);
+        await audit(s(user.id), tid, "announcement.send", `${title} -> ${customers.length} customers`);
+        return { ok: true, sent: customers.length, message: `Announcement sent to ${customers.length} customers.` };
+      }
+      case "a.appearance": {
+        const landing = ["classic", "centered", "shop", "bold", "minimal", "split"].includes(s(b.landingLayout)) ? s(b.landingLayout) : "";
+        let faqJson = s(tenant.faq_json);
+        if (Array.isArray(b.faq)) {
+          const clean = (b.faq as Record<string, unknown>[]).slice(0, 12)
+            .map((f) => ({ q: s(f.q).trim(), a: s(f.a).trim() })).filter((f) => f.q && f.a);
+          faqJson = JSON.stringify(clean);
+        }
+        await query(`UPDATE tenants SET theme=$1,accent=$2,landing_layout=$3,logo_text=$4,hero_title=$5,hero_subtitle=$6,faq_json=$7 WHERE id=$8`,
+          [s(b.theme) || tenant.theme, /^#[0-9a-fA-F]{6}$/.test(s(b.accent)) ? s(b.accent) : tenant.accent,
+           landing, s(b.logoText).trim(), s(b.heroTitle).trim(), s(b.heroSubtitle).trim(), faqJson, tid]);
+        await audit(s(user.id), tid, "appearance.save", `${s(b.theme)}/${landing}`);
+        return { ok: true };
+      }
+      case "a.integrations": {
+        const ga = s(b.gaId).trim(); const pixel = s(b.metaPixelId).trim();
+        if (ga && !/^G-[A-Z0-9-]+$/i.test(ga)) throw new HttpError(400, "Google Analytics ID looks like G-XXXXXXXXXX.");
+        if (pixel && !/^[0-9]{5,20}$/.test(pixel)) throw new HttpError(400, "Meta Pixel ID is numbers only.");
+        const smtpCfg: Record<string, string> = {};
+        try { Object.assign(smtpCfg, tenant.smtp_enc ? JSON.parse(decryptSecret(s(tenant.smtp_enc))) : {}); } catch { /* replace */ }
+        for (const key of ["smtpHost", "smtpPort", "smtpUser", "smtpPass", "smtpFrom", "smtpSecure"] as const) {
+          if (s(b[key]).trim()) smtpCfg[key] = s(b[key]).trim();
+        }
+        await query(`UPDATE tenants SET whatsapp=$1,telegram=$2,ga_id=$3,meta_pixel_id=$4,social_instagram=$5,social_tiktok=$6,
+            social_youtube=$7,social_facebook=$8,support_email=$9,smtp_enc=$10,webhook_url=$11,
+            webhook_secret_enc=$12,telegram_bot_token_enc=$13,telegram_chat_id=$14 WHERE id=$15`,
+          [s(b.whatsapp).trim(), s(b.telegram).trim(), ga, pixel,
+           s(b.socialInstagram || b.instagram).trim(), s(b.socialTiktok || b.tiktok).trim(),
+           s(b.socialYoutube || b.youtube).trim(), s(b.socialFacebook || b.facebook).trim(), s(b.supportEmail).trim(),
+           Object.keys(smtpCfg).length ? encryptSecret(JSON.stringify(smtpCfg)) : tenant.smtp_enc ?? null,
+           s(b.webhookUrl).trim(),
+           s(b.webhookSecret).trim() ? encryptSecret(s(b.webhookSecret).trim()) : tenant.webhook_secret_enc ?? null,
+           s(b.telegramBotToken).trim() ? encryptSecret(s(b.telegramBotToken).trim()) : tenant.telegram_bot_token_enc ?? null,
+           s(b.telegramChatId).trim() || s(tenant.telegram_chat_id), tid]);
+        await audit(s(user.id), tid, "integrations.save", "");
+        return { ok: true };
+      }
+      case "a.integration-test": {
+        const kind = s(b.kind);
+        if (kind === "webhook") {
+          if (!tenant.webhook_url) throw new HttpError(400, "Save a webhook URL first.");
+          const payload = JSON.stringify({ event: "panelforge.test", panel: slug, at: new Date().toISOString() });
+          const secret = tenant.webhook_secret_enc ? decryptSecret(s(tenant.webhook_secret_enc)) : "";
+          const res = await fetch(s(tenant.webhook_url), { method: "POST",
+            headers: { "content-type": "application/json",
+              ...(secret ? { "x-panelforge-signature": createHmac("sha256", secret).update(payload).digest("hex") } : {}) },
+            body: payload, signal: AbortSignal.timeout(10000) }).catch((e) => { throw new HttpError(502, `Webhook failed: ${e instanceof Error ? e.message : "network"}`); });
+          if (!res.ok) throw new HttpError(502, `Webhook endpoint replied HTTP ${res.status}.`);
+          return { ok: true, message: `Test webhook delivered (HTTP ${res.status}).` };
+        }
+        if (kind === "telegram") {
+          if (!tenant.telegram_bot_token_enc || !tenant.telegram_chat_id)
+            throw new HttpError(400, "Save Telegram bot token and chat ID first.");
+          const botToken = decryptSecret(s(tenant.telegram_bot_token_enc));
+          const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ chat_id: s(tenant.telegram_chat_id), text: `PanelForge test from ${s(tenant.name)} (${s(tenant.slug)})` }),
+            signal: AbortSignal.timeout(10000) });
+          const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+          if (!res.ok || data.ok !== true) throw new HttpError(502, `Telegram test failed: ${s(data.description) || res.status}`);
+          return { ok: true, message: "Telegram test message sent." };
+        }
+        if (kind === "smtp") {
+          const to = s(b.to).trim() || s(tenant.support_email) || s(user.email);
+          await sendTenantEmail(tenant, to, `PanelForge SMTP test — ${s(tenant.name)}`,
+            "SMTP is working. Customer emails can be sent from this panel.");
+          return { ok: true, message: `Test email sent to ${to}.` };
+        }
+        throw new HttpError(400, "Pick webhook, telegram or smtp test.");
+      }
+      case "a.customer-reset-password": {
+        const cust = await one("SELECT id,email FROM users WHERE id=$1 AND tenant_id=$2", [s(b.customerId), tid]);
+        if (!cust) throw new HttpError(404, "Customer not found on this panel.");
+        const temp = "Temp-" + token().slice(0, 10) + "!";
+        await query("UPDATE users SET password_hash=$1 WHERE id=$2", [hashPassword(temp), cust.id]);
+        await query("DELETE FROM sessions WHERE user_id=$1", [cust.id]);
+        await audit(s(user.id), tid, "customer.password_reset", s(cust.email));
+        return { ok: true, tempPassword: temp, message: `Temporary password for ${s(cust.email)}: ${temp} — share it securely; customer should change it after login.` };
+      }
+      case "a.customer-api-reset": {
+        const rows = await query("UPDATE users SET api_key_hash=NULL WHERE id=$1 AND tenant_id=$2 RETURNING id", [s(b.customerId), tid]);
+        if (!rows.length) throw new HttpError(404, "Customer not found on this panel.");
+        await audit(s(user.id), tid, "customer.api_reset", s(b.customerId));
+        return { ok: true };
+      }
+      case "a.service-toggle": {
+        const rows = await query("UPDATE services SET status=$1 WHERE id=$2 AND tenant_id=$3 RETURNING id",
+          [s(b.status) === "disabled" ? "disabled" : "active", s(b.serviceId), tid]);
+        if (!rows.length) throw new HttpError(404, "Service not found.");
+        return { ok: true };
+      }
+      case "a.drip-status": {
+        const status = ["paused", "canceled", "active"].includes(s(b.status)) ? s(b.status) : "";
+        if (!status) throw new HttpError(400, "Pick pause, resume or cancel.");
+        const rows = await query("UPDATE drip_orders SET status=$1, next_run_at=now(), updated_at=now() WHERE id=$2 AND tenant_id=$3 AND status<>'completed' RETURNING *",
+          [status, s(b.dripId), tid]);
+        if (!rows.length) throw new HttpError(404, "Drip-feed order not found.");
+        await audit(s(user.id), tid, "drip.status", `${s(b.dripId)} ${status}`);
+        return { drip: rows[0] };
+      }
+      case "a.coupon-toggle": {
+        const rows = await query("UPDATE coupons SET status=$1 WHERE id=$2 AND tenant_id=$3 RETURNING id",
+          [s(b.status) === "disabled" ? "disabled" : "active", s(b.couponId), tid]);
+        if (!rows.length) throw new HttpError(404, "Coupon not found.");
+        return { ok: true };
+      }
       case "a.ticket-reply": {
         const t = await one("SELECT * FROM tickets WHERE id=$1 AND tenant_id=$2", [s(b.ticketId), tid]);
         if (!t) throw new HttpError(404, "Ticket not found.");
         await query("INSERT INTO ticket_messages(id,ticket_id,tenant_id,author_id,author_role,body) VALUES($1,$2,$3,$4,'admin',$5)", [id(), t.id, tid, user.id, s(b.message).trim()]);
         await query("UPDATE tickets SET status='answered',updated_at=now() WHERE id=$1", [t.id]);
         await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Ticket reply',$4)", [id(), tid, t.user_id, s(t.subject)]);
+        return { ok: true };
+      }
+      case "a.customer-add": {
+        const email = s(b.email).trim().toLowerCase();
+        const temp = s(b.password).trim() || ("Temp-" + token().slice(0, 10) + "!");
+        const created = await signupCustomer(slug, email, s(b.name), temp);
+        if (Number(b.discountPct) > 0) await query("UPDATE users SET discount_pct=$1 WHERE id=$2", [Math.min(90, Number(b.discountPct)), created.user.id]);
+        if (Number(b.balance) > 0) await adjustBalance(tid, s(created.user.id), String(Number(b.balance)), "Starting balance added by admin", `adj:${id()}`);
+        await audit(s(user.id), tid, "customer.add", email);
+        return { ok: true, customer: created.user, tempPassword: s(b.password).trim() ? null : temp,
+          message: s(b.password).trim() ? "Customer added." : `Customer added. Temporary password: ${temp}` };
+      }
+      case "a.customer-discount": {
+        const pct = Math.min(90, Math.max(0, Number(b.discountPct) || 0));
+        const rows = await query("UPDATE users SET discount_pct=$1 WHERE id=$2 AND tenant_id=$3 RETURNING id", [pct, s(b.customerId), tid]);
+        if (!rows.length) throw new HttpError(404, "Customer not found.");
+        await audit(s(user.id), tid, "customer.discount", `${s(b.customerId)} ${pct}%`);
+        return { ok: true };
+      }
+      case "a.customer-login-as": {
+        const cust = await one("SELECT * FROM users WHERE id=$1 AND tenant_id=$2 AND role='customer'", [s(b.customerId), tid]);
+        if (!cust) throw new HttpError(404, "Customer not found.");
+        await audit(s(user.id), tid, "admin.login_as_customer", s(cust.email));
+        return { ok: true, redirect: `/panel/${slug}`,
+          __session: await makeSessionFor(s(cust.id), user, `/panel/${slug}/admin`) };
+      }
+      case "a.customers-bulk": {
+        const ids = Array.isArray(b.customerIds) ? b.customerIds.map(s).slice(0, 500) : [];
+        if (!ids.length) throw new HttpError(400, "Select at least one customer.");
+        const customers = await query("SELECT id,email FROM users WHERE tenant_id=$1 AND id = ANY($2)", [tid, ids]);
+        if (s(b.bulkAction) === "ban" || s(b.bulkAction) === "unban") {
+          const status = s(b.bulkAction) === "ban" ? "suspended" : "active";
+          await query("UPDATE users SET status=$1 WHERE tenant_id=$2 AND id = ANY($3)", [status, tid, ids]);
+          if (status === "suspended") await query("DELETE FROM sessions WHERE user_id = ANY($1)", [ids]);
+          await audit(s(user.id), tid, "customers.bulk_status", `${status} ${customers.length}`);
+          return { ok: true, count: customers.length, message: `${customers.length} customers ${status === "suspended" ? "banned" : "unbanned"}.` };
+        }
+        if (s(b.bulkAction) === "message") {
+          const title = s(b.title).trim(); const bodyText = s(b.body).trim();
+          if (!title || !bodyText) throw new HttpError(400, "Message title and body required.");
+          let emailed = 0;
+          for (const c of customers) {
+            await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,$4,$5)", [id(), tid, c.id, title, bodyText]);
+            if (tenant.smtp_enc) {
+              try { await sendTenantEmail(tenant, s(c.email), title, bodyText); emailed++; } catch { /* in-app still delivered */ }
+            }
+          }
+          await audit(s(user.id), tid, "customers.bulk_message", `${title} -> ${customers.length}, emailed ${emailed}`);
+          return { ok: true, count: customers.length, emailed,
+            message: tenant.smtp_enc ? `Sent in-app to ${customers.length}; emailed ${emailed}.` : `Sent in-app to ${customers.length}. Save SMTP in Integrations to also email.` };
+        }
+        throw new HttpError(400, "Pick ban, unban or message.");
+      }
+      case "a.services-bulk": {
+        const ids = Array.isArray(b.serviceIds) ? b.serviceIds.map(s).slice(0, 1000) : [];
+        if (!ids.length) throw new HttpError(400, "Select at least one service.");
+        if (s(b.bulkAction) === "enable" || s(b.bulkAction) === "disable") {
+          const rows = await query("UPDATE services SET status=$1 WHERE tenant_id=$2 AND id = ANY($3) RETURNING id",
+            [s(b.bulkAction) === "enable" ? "active" : "disabled", tid, ids]);
+          return { ok: true, count: rows.length };
+        }
+        if (s(b.bulkAction) === "markup") {
+          const pct = Number(b.markup);
+          if (!Number.isFinite(pct)) throw new HttpError(400, "Enter markup percent.");
+          const rows = await query(`UPDATE services SET rate_per_1000=round(cost_per_1000*(1+$1::numeric/100),6)
+            WHERE tenant_id=$2 AND id = ANY($3) AND cost_per_1000>0 RETURNING id`, [pct, tid, ids]);
+          return { ok: true, count: rows.length };
+        }
+        if (s(b.bulkAction) === "category") {
+          const rows = await query("UPDATE services SET category_id=$1 WHERE tenant_id=$2 AND id = ANY($3) RETURNING id",
+            [s(b.categoryId) || null, tid, ids]);
+          return { ok: true, count: rows.length };
+        }
+        throw new HttpError(400, "Pick enable, disable, markup or category.");
+      }
+      case "a.popup-add": {
+        if (!s(b.title).trim()) throw new HttpError(400, "Pop-up title required.");
+        const target = ["all", "guest", "customer"].includes(s(b.target)) ? s(b.target) : "all";
+        await query(`INSERT INTO popups(id,tenant_id,title,body,target,enabled,starts_at,ends_at)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [id(), tid, s(b.title).trim(), s(b.body), target, b.enabled !== false,
+           s(b.startsAt) ? new Date(s(b.startsAt)).toISOString() : null,
+           s(b.endsAt) ? new Date(s(b.endsAt)).toISOString() : null]);
+        await audit(s(user.id), tid, "popup.add", s(b.title));
+        return { ok: true };
+      }
+      case "a.popup-update": {
+        const rows = await query(`UPDATE popups SET title=$1,body=$2,target=$3,enabled=$4,starts_at=$5,ends_at=$6,updated_at=now()
+          WHERE id=$7 AND tenant_id=$8 RETURNING id`,
+          [s(b.title).trim(), s(b.body), ["all", "guest", "customer"].includes(s(b.target)) ? s(b.target) : "all",
+           Boolean(b.enabled), s(b.startsAt) ? new Date(s(b.startsAt)).toISOString() : null,
+           s(b.endsAt) ? new Date(s(b.endsAt)).toISOString() : null, s(b.popupId), tid]);
+        if (!rows.length) throw new HttpError(404, "Pop-up not found.");
+        return { ok: true };
+      }
+      case "a.popup-delete": {
+        await query("DELETE FROM popups WHERE id=$1 AND tenant_id=$2", [s(b.popupId), tid]);
+        return { ok: true };
+      }
+      case "a.page-save": {
+        const pageSlug = s(b.pageSlug).trim().toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/^-|-$/g, "");
+        if (!pageSlug || !s(b.title).trim()) throw new HttpError(400, "Page slug and title required.");
+        const fields = [tid, pageSlug, s(b.title).trim(), s(b.body), s(b.status) === "draft" ? "draft" : "published", Math.floor(Number(b.sort) || 0)];
+        if (b.pageId) {
+          const upd = await query(`UPDATE tenant_pages SET slug=$2,title=$3,body=$4,status=$5,sort=$6,updated_at=now()
+            WHERE id=$7 AND tenant_id=$1 RETURNING id`, [...fields, s(b.pageId)]);
+          if (!upd.length) throw new HttpError(404, "Page not found.");
+        } else {
+          try {
+            await query("INSERT INTO tenant_pages(id,tenant_id,slug,title,body,status,sort) VALUES($7,$1,$2,$3,$4,$5,$6)", [...fields, id()]);
+          } catch { throw new HttpError(409, "A page with that slug already exists."); }
+        }
+        await audit(s(user.id), tid, "page.save", pageSlug);
+        return { ok: true };
+      }
+      case "a.page-delete": {
+        await query("DELETE FROM tenant_pages WHERE id=$1 AND tenant_id=$2", [s(b.pageId), tid]);
+        return { ok: true };
+      }
+      case "a.manager-save": {
+        const email = s(b.email).trim().toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Enter the manager's platform-account email.");
+        const perms = Array.isArray(b.permissions)
+          ? b.permissions.map(s).filter((x) => MANAGER_PERMISSIONS.includes(x)) : [];
+        await query(`INSERT INTO tenant_managers(id,tenant_id,email,role,permissions,status,invited_by)
+          VALUES($1,$2,$3,$4,$5,'invited',$6)
+          ON CONFLICT(tenant_id,email) DO UPDATE SET role=$4,permissions=$5,updated_at=now()`,
+          [id(), tid, email, s(b.role) || "manager", JSON.stringify(perms), user.id]);
+        const existing = await one("SELECT id FROM users WHERE email=$1 AND scope_key='platform'", [email]);
+        if (existing) await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Manager invite',$4)",
+          [id(), tid, existing.id, `You can now manage ${s(tenant.name)} admin with ${perms.length} permission area(s).`]);
+        await audit(s(user.id), tid, "manager.save", `${email} ${perms.join(",")}`);
+        return { ok: true, message: existing
+          ? "Manager saved and notified. They open this panel admin while logged in with that email."
+          : "Invite saved. Ask them to create a platform account with this exact email, then open this panel admin." };
+      }
+      case "a.manager-delete": {
+        await query("DELETE FROM tenant_managers WHERE id=$1 AND tenant_id=$2", [s(b.managerId), tid]);
+        await audit(s(user.id), tid, "manager.delete", s(b.managerId));
+        return { ok: true };
+      }
+      case "a.child-settings": {
+        await query(`UPDATE tenants SET child_panel_enabled=$1,child_panel_price=$2,child_panel_commission_pct=$3,child_panel_markup_pct=$4 WHERE id=$5`,
+          [Boolean(b.enabled), Math.max(0, Number(b.price) || 0),
+           Math.min(100, Math.max(0, Number(b.commissionPct) || 0)),
+           Math.max(0, Number(b.markupPct) || 0), tid]);
+        await audit(s(user.id), tid, "child_panels.settings", s(b.enabled));
+        return { ok: true };
+      }
+      case "a.api-key-admin": {
+        const key = "pf_admin_" + token();
+        await query("UPDATE tenants SET admin_api_key_hash=$1 WHERE id=$2", [sha256(key), tid]);
+        await audit(s(user.id), tid, "admin_api_key.generated", "");
+        return { ok: true, apiKey: key, message: "Copy it now — shown once, stored hashed. Old admin key stops working." };
+      }
+      case "a.notification-matrix": {
+        const matrix = (b.matrix && typeof b.matrix === "object") ? b.matrix : {};
+        await query("UPDATE tenants SET notification_matrix=$1 WHERE id=$2", [JSON.stringify(matrix), tid]);
+        return { ok: true };
+      }
+      case "a.canned-save": {
+        const replies = Array.isArray(b.replies) ? b.replies.map(s).map((x) => x.trim()).filter(Boolean).slice(0, 50) : [];
+        await query("UPDATE tenants SET canned_replies=$1 WHERE id=$2", [JSON.stringify(replies), tid]);
         return { ok: true };
       }
       case "a.ticket-close": await query("UPDATE tickets SET status='closed',updated_at=now() WHERE id=$1 AND tenant_id=$2", [s(b.ticketId), tid]); return { ok: true };
@@ -497,38 +1385,360 @@ async function panelApi(req: NextRequest, b: Record<string, unknown>) {
   try {
     switch (s(b.action)) {
       case "services": {
-        const rows = await query(`SELECT sv.id,sv.name,sv.rate_per_1000,sv.min_qty,sv.max_qty,c.name AS category
+        const rows = await query(`SELECT sv.id,sv.name,sv.rate_per_1000,sv.min_qty,sv.max_qty,sv.refill_enabled,sv.cancel_enabled,sv.drip_enabled,sv.service_type,c.name AS category
           FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 AND sv.status='active' ORDER BY sv.name`, [tid]);
-        return json(rows.map((r) => ({ service: r.id, name: r.name, category: r.category, rate: s(r.rate_per_1000), min: r.min_qty, max: r.max_qty, type: "Default" })));
+        return json(rows.map((r) => ({ service: r.id, name: r.name, category: r.category, rate: s(r.rate_per_1000),
+          min: r.min_qty, max: r.max_qty, type: s(r.service_type) || "Default",
+          refill: Boolean(r.refill_enabled), cancel: Boolean(r.cancel_enabled), dripfeed: Boolean(r.drip_enabled) })));
       }
       case "balance": return json({ balance: await walletBalance(s(user.id)), currency: "USD" });
       case "add": {
+        if (Number(b.runs) > 1) {
+          const drip = await createDripOrder({ tenant, userId: s(user.id), serviceId: s(b.service), link: s(b.link),
+            totalQuantity: Number(b.quantity), runs: Number(b.runs), intervalMinutes: Number(b.interval) || 60,
+            idempotencyKey: s(b.idempotency_key) || `api-drip:${id()}` });
+          return json({ order: drip.id, drip_feed: 1, runs: drip.runs, completed_runs: drip.completed_runs });
+        }
         const order = await placeOrder({ tenant, userId: s(user.id), serviceId: s(b.service), link: s(b.link), quantity: Number(b.quantity),
           idempotencyKey: s(b.idempotency_key) || `api:${id()}` });
         return json({ order: order.id });
       }
       case "status": {
+        const statusMap: Record<string, string> = { pending: "Pending", processing: "Processing", in_progress: "In progress", completed: "Completed", partial: "Partial", canceled: "Canceled", needs_review: "Pending" };
+        const shape = (o: Row) => ({ charge: s(o.charge), start_count: o.start_count ?? 0,
+          status: statusMap[s(o.status)] || "Pending", remains: o.remains ?? o.quantity, currency: "USD" });
+        const multi = s(b.orders).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 100);
+        if (multi.length) {
+          const rows = await query("SELECT * FROM orders WHERE tenant_id=$1 AND user_id=$2 AND id = ANY($3)", [tid, user.id, multi]);
+          const out: Record<string, unknown> = {};
+          for (const oid of multi) {
+            const found = rows.find((r) => s(r.id) === oid);
+            out[oid] = found ? shape(found) : { error: "Order not found." };
+          }
+          return json(out);
+        }
         const o = await one("SELECT * FROM orders WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [s(b.order), tid, user.id]);
         if (!o) return json({ error: "Order not found." }, 404);
-        const statusMap: Record<string, string> = { pending: "Pending", processing: "Processing", in_progress: "In progress", completed: "Completed", partial: "Partial", canceled: "Canceled", needs_review: "Pending" };
-        return json({ charge: s(o.charge), start_count: o.start_count ?? 0, status: statusMap[s(o.status)] || "Pending", remains: o.remains ?? o.quantity, currency: "USD" });
+        return json(shape(o));
       }
       case "cancel": {
-        const o = await one("SELECT * FROM orders WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [s(b.order), tid, user.id]);
-        if (!o) return json({ error: "Order not found." }, 404);
-        if (!["pending", "needs_review"].includes(s(o.status))) return json({ error: "Order already started." }, 400);
-        await refundOrder(tid, s(o.id), "full");
-        return json({ cancel: 1 });
+        const multi = s(b.orders).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 100);
+        const targets = multi.length ? multi : [s(b.order)];
+        const results: Record<string, unknown>[] = [];
+        for (const oid of targets) {
+          const o = await one("SELECT * FROM orders WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [oid, tid, user.id]);
+          if (!o) { results.push({ order: oid, cancel: 0, error: "Order not found." }); continue; }
+          const svc = await one("SELECT cancel_enabled FROM services WHERE id=$1", [o.service_id]);
+          if (svc && svc.cancel_enabled === false) { results.push({ order: oid, cancel: 0, error: "Cancel disabled for this service." }); continue; }
+          if (!["pending", "needs_review"].includes(s(o.status))) { results.push({ order: oid, cancel: 0, error: "Order already started." }); continue; }
+          await refundOrder(tid, s(o.id), "full");
+          results.push({ order: oid, cancel: 1 });
+        }
+        return json(multi.length ? results : (results[0].cancel ? { cancel: 1 } : { error: results[0].error }));
       }
       case "refill": {
-        const o = await one("SELECT * FROM orders WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [s(b.order), tid, user.id]);
-        if (!o?.provider_order_id) return json({ error: "Refill not available for this order." }, 400);
-        const svc = await one("SELECT provider_id FROM services WHERE id=$1", [o.service_id]);
-        const provider = svc?.provider_id ? await one("SELECT * FROM providers WHERE id=$1 AND tenant_id=$2", [svc.provider_id, tid]) : null;
-        if (!provider) return json({ error: "Provider unavailable." }, 400);
-        return json(await providerCall(provider, { action: "refill", order: s(o.provider_order_id) }));
+        const multi = s(b.orders).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 100);
+        const targets = multi.length ? multi : [s(b.order)];
+        const results: Record<string, unknown>[] = [];
+        for (const oid of targets) {
+          const o = await one("SELECT * FROM orders WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [oid, tid, user.id]);
+          if (!o?.provider_order_id) { results.push({ order: oid, refill: 0, error: "Refill not available for this order." }); continue; }
+          const svc = await one("SELECT provider_id,refill_enabled FROM services WHERE id=$1", [o.service_id]);
+          if (svc && svc.refill_enabled === false) { results.push({ order: oid, refill: 0, error: "Refill disabled for this service." }); continue; }
+          const provider = await one("SELECT * FROM providers WHERE id=$1 AND tenant_id=$2", [s(o.provider_id) || s(svc?.provider_id), tid]);
+          if (!provider) { results.push({ order: oid, refill: 0, error: "Provider unavailable." }); continue; }
+          try {
+            const res = await providerCall(provider, { action: "refill", order: s(o.provider_order_id) });
+            await logOrderEvent(tid, s(o.id), "refill_requested", "API refill", s(user.id));
+            results.push({ order: oid, refill: res.refill ?? 1, provider: res });
+          } catch (e) { results.push({ order: oid, refill: 0, error: e instanceof Error ? e.message : "Refill failed" }); }
+        }
+        return json(multi.length ? results : results[0]);
       }
       default: return json({ error: "Unknown action. Use services, balance, add, status, refill or cancel." }, 400);
     }
   } catch (e) { return errorJson(e); }
+}
+
+// ---- Payment gateways (tenant's own keys, encrypted; webhook credit exactly once) ----
+function originFromReq(req: NextRequest): string {
+  const host = req.headers.get("host") || "localhost:3000";
+  const proto = req.headers.get("x-forwarded-proto") || (host.includes("localhost") ? "http" : "https");
+  return `${proto}://${host}`;
+}
+async function paypalToken(cfg: Record<string, string>): Promise<string> {
+  const base = cfg.mode === "sandbox" ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
+  const res = await fetch(`${base}/v1/oauth2/token`, {
+    method: "POST",
+    headers: { authorization: "Basic " + Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString("base64"),
+      "content-type": "application/x-www-form-urlencoded" },
+    body: "grant_type=client_credentials", signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+  if (!res.ok || !data.access_token) throw new HttpError(502, "PayPal rejected the saved client ID/secret. Check Payment Methods gateway settings.");
+  return s(data.access_token);
+}
+export async function createGatewayCheckout(req: NextRequest, tenant: Row, user: Row, method: Row, paymentId: string, amount: number): Promise<string> {
+  const cfg = gatewayConfig(method);
+  const gateway = s(method.gateway);
+  const origin = originFromReq(req);
+  const successUrl = `${origin}/panel/${s(tenant.slug)}?payment=success`;
+  const cancelUrl = `${origin}/panel/${s(tenant.slug)}?payment=cancelled`;
+  if (gateway === "stripe") {
+    if (!cfg.secretKey) throw new HttpError(400, "Stripe secret key is not saved. Admin: Payment Methods → Stripe → paste secret key.");
+    const form = new URLSearchParams({
+      mode: "payment", success_url: successUrl, cancel_url: cancelUrl,
+      "line_items[0][quantity]": "1",
+      "line_items[0][price_data][currency]": "usd",
+      "line_items[0][price_data][unit_amount]": String(Math.round(amount * 100)),
+      "line_items[0][price_data][product_data][name]": `Add funds — ${s(tenant.name)}`,
+      "metadata[payment_id]": paymentId, "metadata[tenant_id]": s(tenant.id), "metadata[user_id]": s(user.id),
+      customer_email: s(user.email),
+    });
+    const res = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+      method: "POST", headers: { authorization: `Bearer ${cfg.secretKey}`, "content-type": "application/x-www-form-urlencoded" },
+      body: form, signal: AbortSignal.timeout(15000),
+    });
+    const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+    if (!res.ok || !data.url) throw new HttpError(502, `Stripe checkout failed: ${s((data.error as Record<string, unknown>)?.message) || res.status}`);
+    await query("UPDATE payments SET external_id=$1 WHERE id=$2", [s(data.id), paymentId]);
+    return s(data.url);
+  }
+  if (gateway === "paypal") {
+    if (!cfg.clientId || !cfg.clientSecret) throw new HttpError(400, "PayPal client ID/secret are not saved. Admin: Payment Methods → PayPal → paste keys.");
+    const base = cfg.mode === "sandbox" ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
+    const access = await paypalToken(cfg);
+    const res = await fetch(`${base}/v2/checkout/orders`, {
+      method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
+      body: JSON.stringify({ intent: "CAPTURE",
+        purchase_units: [{ amount: { currency_code: "USD", value: amount.toFixed(2) }, custom_id: paymentId }],
+        application_context: { return_url: successUrl, cancel_url: cancelUrl } }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+    const links = Array.isArray(data.links) ? data.links as Record<string, unknown>[] : [];
+    const approve = links.find((l) => l.rel === "approve")?.href;
+    if (!res.ok || !approve) throw new HttpError(502, "PayPal order creation failed. Check keys and mode (sandbox/live).");
+    await query("UPDATE payments SET external_id=$1 WHERE id=$2", [s(data.id), paymentId]);
+    return s(approve);
+  }
+  if (gateway === "crypto_gateway") {
+    if (!cfg.apiKey) throw new HttpError(400, "Crypto gateway API key is not saved. Admin: Payment Methods → Crypto gateway → paste NOWPayments API key.");
+    const res = await fetch("https://api.nowpayments.io/v1/invoice", {
+      method: "POST", headers: { "x-api-key": cfg.apiKey, "content-type": "application/json" },
+      body: JSON.stringify({ price_amount: amount, price_currency: "usd", order_id: paymentId,
+        order_description: `Add funds — ${s(tenant.name)}`,
+        ipn_callback_url: `${origin}/api/webhooks/crypto_gateway?panel=${s(tenant.slug)}&method=${encodeURIComponent(s(method.name))}`,
+        success_url: successUrl, cancel_url: cancelUrl }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+    if (!res.ok || !data.invoice_url) throw new HttpError(502, "Crypto invoice creation failed. Check the NOWPayments API key.");
+    await query("UPDATE payments SET external_id=$1 WHERE id=$2", [s(data.id), paymentId]);
+    return s(data.invoice_url);
+  }
+  throw new HttpError(400, "This payment method is manual. Submit proof instead.");
+}
+async function capturePayPalPayment(tenant: Row, payment: Row): Promise<Row> {
+  const method = await one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tenant.id, payment.method]);
+  const cfg = gatewayConfig(method);
+  const base = cfg.mode === "sandbox" ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
+  const access = await paypalToken(cfg);
+  const res = await fetch(`${base}/v2/checkout/orders/${s(payment.external_id)}/capture`, {
+    method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
+    body: "{}", signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+  if (!res.ok || data.status !== "COMPLETED") throw new HttpError(400, "PayPal payment is not completed yet. Finish checkout, then press Verify.");
+  return approvePayment(s(tenant.id), s(payment.id));
+}
+function safeEqualHex(a: string, b: string): boolean {
+  try {
+    const ba = Buffer.from(a); const bb = Buffer.from(b);
+    return ba.length === bb.length && timingSafeEqual(ba, bb);
+  } catch { return false; }
+}
+async function gatewayWebhook(req: NextRequest, gateway: string) {
+  try {
+    const url = new URL(req.url);
+    const tenant = await tenantBySlug(url.searchParams.get("panel") || "");
+    const methodName = url.searchParams.get("method") || "";
+    const method = methodName
+      ? await one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tenant.id, methodName])
+      : await one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND gateway=$2 ORDER BY sort LIMIT 1", [tenant.id, gateway]);
+    if (!method) return json({ error: "Payment method not found." }, 404);
+    const cfg = gatewayConfig(method);
+    const raw = await req.text();
+    let event: Record<string, unknown> = {};
+    try { event = JSON.parse(raw) as Record<string, unknown>; } catch { return json({ error: "Invalid JSON." }, 400); }
+    let paymentId = ""; let paid = false; let eventKey = "";
+    if (gateway === "stripe") {
+      if (!cfg.webhookSecret) return json({ error: "Stripe webhook secret not saved." }, 400);
+      const sig = req.headers.get("stripe-signature") || "";
+      const parts = Object.fromEntries(sig.split(",").map((x) => x.split("=") as [string, string]));
+      const expected = createHmac("sha256", cfg.webhookSecret).update(`${parts.t}.${raw}`).digest("hex");
+      if (!parts.t || !safeEqualHex(expected, parts.v1 || "")) return json({ error: "Bad Stripe signature." }, 401);
+      const obj = ((event.data as Record<string, unknown>)?.object ?? {}) as Record<string, unknown>;
+      paymentId = s((obj.metadata as Record<string, unknown>)?.payment_id);
+      paid = event.type === "checkout.session.completed" && obj.payment_status === "paid";
+      eventKey = `stripe:${s(event.id)}`;
+    } else if (gateway === "paypal") {
+      if (!cfg.webhookId) return json({ error: "PayPal webhook ID not saved." }, 400);
+      const base = cfg.mode === "sandbox" ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
+      const access = await paypalToken(cfg);
+      const verify = await fetch(`${base}/v1/notifications/verify-webhook-signature`, {
+        method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          transmission_id: req.headers.get("paypal-transmission-id"),
+          transmission_time: req.headers.get("paypal-transmission-time"),
+          cert_url: req.headers.get("paypal-cert-url"),
+          auth_algo: req.headers.get("paypal-auth-algo"),
+          transmission_sig: req.headers.get("paypal-transmission-sig"),
+          webhook_id: cfg.webhookId, webhook_event: event,
+        }), signal: AbortSignal.timeout(15000),
+      });
+      const verdict = await verify.json().catch(() => ({})) as Record<string, unknown>;
+      if (verdict.verification_status !== "SUCCESS") return json({ error: "Bad PayPal signature." }, 401);
+      const resource = (event.resource ?? {}) as Record<string, unknown>;
+      paymentId = s(resource.custom_id) || s(resource.invoice_id);
+      paid = event.event_type === "PAYMENT.CAPTURE.COMPLETED";
+      eventKey = `paypal:${s(event.id)}`;
+    } else if (gateway === "crypto_gateway") {
+      if (!cfg.ipnSecret) return json({ error: "Crypto IPN secret not saved." }, 400);
+      const sorted = JSON.stringify(Object.fromEntries(Object.entries(event).sort(([a], [b]) => a.localeCompare(b))));
+      const expected = createHmac("sha512", cfg.ipnSecret).update(sorted).digest("hex");
+      if (!safeEqualHex(expected, req.headers.get("x-nowpayments-sig") || "")) return json({ error: "Bad crypto IPN signature." }, 401);
+      paymentId = s(event.order_id);
+      paid = ["finished", "confirmed"].includes(s(event.payment_status));
+      eventKey = `crypto:${s(event.payment_id)}:${s(event.payment_status)}`;
+    } else return json({ error: "Unknown gateway." }, 404);
+    await query("INSERT INTO webhook_events(id,tenant_id,source,event_key,payload,status) VALUES($1,$2,$3,$4,$5,'received') ON CONFLICT(event_key) DO NOTHING",
+      [id(), tenant.id, gateway, eventKey, raw.slice(0, 4000)]);
+    if (paid && paymentId) {
+      const payment = await one("SELECT * FROM payments WHERE id=$1 AND tenant_id=$2", [paymentId, tenant.id]);
+      if (payment) await approvePayment(s(tenant.id), paymentId);
+      await query("UPDATE webhook_events SET status='processed' WHERE event_key=$1", [eventKey]);
+    }
+    return json({ received: true });
+  } catch (e) { return errorJson(e); }
+}
+
+// ---- Tenant Admin API (separate key, read + order control) ----
+async function adminApi(req: NextRequest, b: Record<string, unknown>) {
+  try {
+    const url = new URL(req.url);
+    let tenant = await tenantByHost(req.headers.get("host") || "");
+    const slugParam = url.searchParams.get("panel") || s(b.panel);
+    if (!tenant && slugParam) tenant = await one("SELECT * FROM tenants WHERE slug=$1", [slugParam.toLowerCase()]);
+    if (!tenant) return json({ error: "Panel not found. Use your panel domain or ?panel=your-slug." }, 404);
+    const key = req.headers.get("x-admin-api-key") || s(b.key);
+    if (!key || !tenant.admin_api_key_hash || sha256(key) !== s(tenant.admin_api_key_hash))
+      return json({ error: "Invalid admin API key." }, 401);
+    await query("INSERT INTO api_logs(id,tenant_id,action,detail) VALUES($1,$2,$3,'admin-api')", [id(), tenant.id, s(b.action)]).catch(() => {});
+    const tid = s(tenant.id);
+    switch (s(b.action)) {
+      case "stats": {
+        const stats = await one(`SELECT (SELECT count(*)::int FROM users WHERE tenant_id=$1) AS users,
+          (SELECT count(*)::int FROM orders WHERE tenant_id=$1) AS orders,
+          (SELECT coalesce(sum(charge),0) FROM orders WHERE tenant_id=$1 AND status='completed') AS gmv_completed,
+          (SELECT coalesce(sum(commission_amount),0) FROM orders WHERE tenant_id=$1) AS commission`, [tid]);
+        return json({ panel: s(tenant.slug), address: publicTenant(tenant).address, stats, wallet: await platformWalletState(tenant) });
+      }
+      case "wallet": return json({ wallet: await platformWalletState(tenant),
+        transactions: strip(await query("SELECT * FROM platform_transactions WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100", [tid])) });
+      case "orders": return json({ orders: strip(await query(
+        "SELECT o.*,u.email AS customer_email FROM orders o JOIN users u ON u.id=o.user_id WHERE o.tenant_id=$1 ORDER BY o.created_at DESC LIMIT 200", [tid])) });
+      case "users": return json({ users: strip(await query(
+        `SELECT u.id,u.email,u.name,u.status,u.discount_pct,w.balance FROM users u LEFT JOIN wallets w ON w.user_id=u.id
+         WHERE u.tenant_id=$1 ORDER BY u.created_at DESC LIMIT 500`, [tid])) });
+      case "services": return json({ services: strip(await query("SELECT * FROM services WHERE tenant_id=$1 ORDER BY name LIMIT 1000", [tid])) });
+      case "order-complete": return json({ order: await completeOrder(tid, s(b.order)) });
+      case "order-cancel": return json({ order: await refundOrder(tid, s(b.order), "full", undefined, s(b.reason)) });
+      default: return json({ error: "Unknown action. Use stats, wallet, orders, users, services, order-complete or order-cancel." }, 400);
+    }
+  } catch (e) { return errorJson(e); }
+}
+
+// ---- Tenant SMTP email (tenant's own server, encrypted config) ----
+async function sendTenantEmail(tenant: Row, to: string, subject: string, bodyText: string): Promise<void> {
+  if (!tenant.smtp_enc) throw new HttpError(400, "SMTP is not saved. Admin: Integrations → SMTP host/user/password/from.");
+  let cfg: Record<string, string> = {};
+  try { cfg = JSON.parse(decryptSecret(s(tenant.smtp_enc))) as Record<string, string>; } catch { cfg = {}; }
+  const host = cfg.smtpHost; const port = Number(cfg.smtpPort || 587);
+  const from = cfg.smtpFrom || cfg.smtpUser;
+  if (!host || !cfg.smtpUser || !cfg.smtpPass || !from) throw new HttpError(400, "SMTP host, user, password and from address are required.");
+  const net = await import("node:net");
+  const tls = await import("node:tls");
+  let socket: import("node:net").Socket = cfg.smtpSecure === "true" || port === 465
+    ? tls.connect({ host, port, servername: host })
+    : net.connect({ host, port });
+  socket.setTimeout(15000);
+  let buffer = "";
+  const waiters: ((line: string) => void)[] = [];
+  const lines: string[] = [];
+  const onData = (chunk: Buffer) => {
+    buffer += chunk.toString("utf8");
+    let idx: number;
+    while ((idx = buffer.indexOf("\r\n")) >= 0) {
+      const line = buffer.slice(0, idx); buffer = buffer.slice(idx + 2);
+      if (waiters.length) waiters.shift()!(line); else lines.push(line);
+    }
+  };
+  socket.on("data", onData);
+  const readLine = () => new Promise<string>((resolve, reject) => {
+    if (lines.length) return resolve(lines.shift()!);
+    const timer = setTimeout(() => reject(new Error("SMTP timeout")), 15000);
+    waiters.push((line) => { clearTimeout(timer); resolve(line); });
+  });
+  const readReply = async (): Promise<string> => {
+    let line = await readLine();
+    const code = line.slice(0, 3);
+    while (line[3] === "-") line = await readLine();
+    if (!/^[23]/.test(code)) throw new HttpError(502, `SMTP error: ${line}`);
+    return line;
+  };
+  const send = async (cmd: string) => { socket.write(cmd + "\r\n"); return readReply(); };
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", resolve); socket.once("secureConnect", resolve);
+      socket.once("error", reject);
+    });
+    await readReply();
+    await send(`EHLO panelforge.local`);
+    if (!(cfg.smtpSecure === "true" || port === 465)) {
+      // Upgrade to TLS when the server offers STARTTLS (587 submission).
+      try {
+        socket.write("STARTTLS\r\n");
+        const reply = await readReply();
+        if (reply.startsWith("220")) {
+          const plain = socket;
+          plain.removeListener("data", onData);
+          socket = tls.connect({ socket: plain, servername: host });
+          socket.setTimeout(15000);
+          buffer = ""; lines.length = 0;
+          socket.on("data", onData);
+          await new Promise<void>((resolve, reject) => {
+            socket.once("secureConnect", resolve); socket.once("error", reject);
+          });
+          await send(`EHLO panelforge.local`);
+        }
+      } catch { /* plain SMTP servers may not offer STARTTLS; continue */ }
+    }
+    await send("AUTH LOGIN");
+    await send(Buffer.from(cfg.smtpUser).toString("base64"));
+    await send(Buffer.from(cfg.smtpPass).toString("base64"));
+    await send(`MAIL FROM:<${from}>`);
+    await send(`RCPT TO:<${to}>`);
+    await send("DATA");
+    const safeBody = bodyText.replace(/\r?\n\./g, "\n..");
+    socket.write([
+      `From: ${s(tenant.name)} <${from}>`, `To: <${to}>`,
+      `Subject: ${subject.replace(/[\r\n]/g, " ")}`,
+      "Content-Type: text/plain; charset=utf-8", "", safeBody, ".", "",
+    ].join("\r\n"));
+    await readReply();
+    socket.write("QUIT\r\n");
+  } finally {
+    socket.end();
+  }
 }

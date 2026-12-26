@@ -5,8 +5,12 @@ import { query, one } from "../src/lib/db";
 import {
   signupPlatform, signupCustomer, createPanel, tenantBySlug, slugAvailable, placeOrder,
   refundOrder, completeOrder, approvePayment, adjustBalance, walletBalance, providerCall, s,
+  splitDrip, createDripOrder, processDripRun, isPopupActive, ensurePaymentMethods,
+  platformWalletState, createChildPanel, activePopup, login,
 } from "../src/lib/core";
-import { id } from "../src/lib/crypto";
+import { parseTenantHost, panelAddress } from "../src/lib/host";
+import { THEMES, LANDING_LAYOUTS } from "../src/lib/themes";
+import { id, newTotpSecret, verifyTotp, encryptSecret } from "../src/lib/crypto";
 
 let passed = 0;
 const check = (name: string, cond: boolean) => { assert(cond, name); passed++; console.log(`ok ${passed} - ${name}`); };
@@ -58,8 +62,18 @@ async function main() {
   const minBal = await one("SELECT min(balance_after) AS m FROM ledger WHERE user_id=$1", [custA.user.id]);
   check("ledger balance_after never negative", Number(minBal?.m) >= 0);
 
-  // Idempotency: same key twice = one order, one charge
+  // Trial gate: 10 parallel orders used the free trial; next order must be blocked until activation
   await adjustBalance(s(tenantA.id), s(custA.user.id), "5", "test fund 2", `fund2:${suffix}`);
+  await assert.rejects(
+    () => placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `trial-${suffix}` }),
+    /Free trial orders are used/);
+  check("trial exhausted blocks new orders before charge", Number(await walletBalance(s(custA.user.id))) === 5);
+  // Simulate owner-approved $10 activation top-up
+  await query("UPDATE tenants SET activated_at=now(), platform_balance=10 WHERE id=$1", [tenantA.id]);
+  const walletState = await platformWalletState(await tenantBySlug(s(panelA.slug)));
+  check("activated wallet state", walletState.activated && Number(walletState.balance) === 10 && walletState.commissionPct === 5);
+
+  // Idempotency: same key twice = one order, one charge
   const o1 = await placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `idem-${suffix}` });
   const o2 = await placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `idem-${suffix}` });
   check("idempotent order returns same order", o1.id === o2.id);
@@ -93,13 +107,159 @@ async function main() {
   await completeOrder(s(tenantA.id), s(o3.id));
   await completeOrder(s(tenantA.id), s(o3.id));
   const tAfter = await tenantBySlug(s(panelA.slug));
-  check("5% commission applied exactly once (-$0.05)", Math.abs(Number(tAfter.platform_balance) + 0.05) < 0.000001);
+  check("5% commission applied exactly once ($10-$0.05)", Math.abs(Number(tAfter.platform_balance) - 9.95) < 0.000001);
 
   // Provider SSRF guard
   await assert.rejects(
     () => providerCall({ url: "http://127.0.0.1:9999/api/v2", key_enc: "x" }, { action: "balance" }),
     /private address/);
   check("provider private-address URL blocked", true);
+
+
+  // ---- V2: subdomain hostname parsing ----
+  check("subdomain host resolves to slug", JSON.stringify(parseTenantHost("demo.panelforge.com", "panelforge.com")) === JSON.stringify({ kind: "subdomain", slug: "demo" }));
+  check("base + www are platform", parseTenantHost("panelforge.com", "panelforge.com").kind === "platform" && parseTenantHost("www.panelforge.com", "panelforge.com").kind === "platform");
+  check("vercel.app host is platform", parseTenantHost("smm-panel-builder.vercel.app", "").kind === "platform");
+  check("localhost subdomain resolves", JSON.stringify(parseTenantHost("demo.localhost:3000", "")) === JSON.stringify({ kind: "subdomain", slug: "demo" }));
+  check("custom domain detected", parseTenantHost("yourpanel.com", "panelforge.com").kind === "custom");
+  check("reserved subdomain is platform", parseTenantHost("admin.panelforge.com", "panelforge.com").kind === "platform");
+  check("panel address uses subdomain", panelAddress("demo", "panelforge.com", null, null) === "demo.panelforge.com");
+  check("verified custom domain wins", panelAddress("demo", "panelforge.com", "yourpanel.com", "verified") === "yourpanel.com");
+  check("no base domain shows placeholder", panelAddress("demo", "", null, null) === "demo.yourdomain.com");
+
+  // ---- V2: themes change layout ----
+  check("six themes", THEMES.length === 6);
+  check("at least four distinct shell layouts", new Set(THEMES.map((x) => x.layout)).size >= 4);
+  check("six distinct landing layouts", new Set(LANDING_LAYOUTS.map((x) => x.slug)).size === 6 && new Set(THEMES.map((x) => x.landing)).size >= 3);
+  check("every theme has sidebar colours/fonts/radius", THEMES.every((x) => x.sidebarBg && x.sidebarInk && x.headingFont && x.font && x.radius));
+
+  // ---- V2: popup scheduling ----
+  const now = new Date("2026-12-26T12:00:00Z");
+  check("popup disabled hidden", !isPopupActive({ popup_enabled: false, popup_title: "Sale" }, now));
+  check("popup enabled shows", isPopupActive({ popup_enabled: true, popup_title: "Sale" }, now));
+  check("popup future start hidden", !isPopupActive({ popup_enabled: true, popup_title: "Sale", popup_starts_at: "2026-12-27T00:00:00Z" }, now));
+  check("popup past end hidden", !isPopupActive({ popup_enabled: true, popup_title: "Sale", popup_ends_at: "2026-12-25T00:00:00Z" }, now));
+  check("popup inside window shows", isPopupActive({ popup_enabled: true, popup_title: "Sale", popup_starts_at: "2026-12-26T00:00:00Z", popup_ends_at: "2026-12-27T00:00:00Z" }, now));
+
+  // ---- V2: drip-feed splitting + charging per run ----
+  check("drip split even", JSON.stringify(splitDrip(10000, 10)) === JSON.stringify(Array(10).fill(1000)));
+  check("drip split remainder to early runs", JSON.stringify(splitDrip(1000, 3)) === JSON.stringify([334, 333, 333]));
+  check("drip split sums to total", splitDrip(12345, 7).reduce((a, b) => a + b, 0) === 12345);
+  const balBeforeDrip = Number(await walletBalance(s(custA.user.id)));
+  const drip = await createDripOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId,
+    link: "https://x.com/a", totalQuantity: 3000, runs: 3, intervalMinutes: 60, idempotencyKey: `drip-${suffix}` });
+  check("drip first run placed immediately", Number(drip.completed_runs) === 1 && drip.status === "active");
+  check("drip charged only first run ($1)", Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforeDrip - 1)) < 0.000001);
+  const dripAgain = await createDripOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId,
+    link: "https://x.com/a", totalQuantity: 3000, runs: 3, intervalMinutes: 60, idempotencyKey: `drip-${suffix}` });
+  check("drip creation idempotent", dripAgain.id === drip.id && Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforeDrip - 1)) < 0.000001);
+  await assert.rejects(() => createDripOrder({ tenant: tenantB, userId: s(custB.user.id), serviceId: svcId,
+    link: "https://x.com/a", totalQuantity: 3000, runs: 3, intervalMinutes: 60, idempotencyKey: `drip-iso-${suffix}` }), /Service not found/);
+  check("cross-tenant drip blocked", true);
+  check("drip second run processes", await processDripRun(s(drip.id)));
+  check("drip second run charged $1", Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforeDrip - 2)) < 0.000001);
+  const dripOrders = await query("SELECT * FROM orders WHERE drip_id=$1", [drip.id]);
+  check("drip runs are real tagged orders", dripOrders.length === 2);
+  await query("UPDATE drip_orders SET status='paused' WHERE id=$1", [drip.id]);
+  check("paused drip does not process", !(await processDripRun(s(drip.id))));
+
+  // ---- V2: payment methods seeded + bonus credited exactly once ----
+  const methods = await ensurePaymentMethods(tenantA);
+  check("default payment methods seeded", methods.length >= 4 && methods.some((m) => m.name === "Easypaisa"));
+  await query("UPDATE payment_methods SET bonus_pct=10 WHERE tenant_id=$1 AND name='Easypaisa'", [tenantA.id]);
+  const balBeforeBonus = Number(await walletBalance(s(custA.user.id)));
+  const bonusPayId = id();
+  await query("INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference) VALUES($1,$2,$3,'Easypaisa',10,'TIDBONUS',$4)",
+    [bonusPayId, tenantA.id, custA.user.id, `pay:${bonusPayId}`]);
+  await approvePayment(s(tenantA.id), bonusPayId);
+  await approvePayment(s(tenantA.id), bonusPayId);
+  check("deposit + 10% bonus credited exactly once", Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforeBonus + 11)) < 0.000001);
+
+  // ---- Checklist: low wallet pause, discount, custom commission, refund reason, events ----
+  await query("UPDATE tenants SET platform_balance=0.01 WHERE id=$1", [tenantA.id]);
+  const balBeforeLow = Number(await walletBalance(s(custA.user.id)));
+  await assert.rejects(
+    () => placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `low-${suffix}` }),
+    /too low to cover commission/);
+  check("low platform wallet pauses order, customer not charged", Number(await walletBalance(s(custA.user.id))) === balBeforeLow);
+  await query("UPDATE tenants SET platform_balance=10, commission_pct_override=10 WHERE id=$1", [tenantA.id]);
+  await query("UPDATE users SET discount_pct=50 WHERE id=$1", [custA.user.id]);
+  const balBeforeDiscount = Number(await walletBalance(s(custA.user.id)));
+  const oDisc = await placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `disc-${suffix}` });
+  check("per-user 50% discount applied server-side", Math.abs(Number(oDisc.charge) - 0.5) < 0.000001 &&
+    Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforeDiscount - 0.5)) < 0.000001);
+  await query("UPDATE users SET discount_pct=0 WHERE id=$1", [custA.user.id]);
+  await completeOrder(s(tenantA.id), s(oDisc.id));
+  const commRow = await one("SELECT commission_amount FROM orders WHERE id=$1", [oDisc.id]);
+  check("custom commission 10% of $0.50 = $0.05 stored", Math.abs(Number(commRow?.commission_amount) - 0.05) < 0.000001);
+  await query("UPDATE tenants SET commission_pct_override=NULL WHERE id=$1", [tenantA.id]);
+  const oRefund = await placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `refund-reason-${suffix}` });
+  await refundOrder(s(tenantA.id), s(oRefund.id), "partial", 400, "Provider delivered 600 only");
+  const refundRow = await one("SELECT refund_reason,status FROM orders WHERE id=$1", [oRefund.id]);
+  check("partial refund stores reason", refundRow?.status === "partial" && String(refundRow?.refund_reason).includes("600"));
+  const events = await query("SELECT event FROM order_events WHERE order_id=$1", [oDisc.id]);
+  check("order events logged (created/completed/commission)",
+    ["created", "completed", "commission"].every((e) => events.some((x) => x.event === e)));
+
+  // ---- Checklist: payment fee + deposit promo + referral, exactly once ----
+  await query("UPDATE tenants SET referral_bonus_pct=10 WHERE id=$1", [tenantA.id]);
+  await query(`INSERT INTO coupons(id,tenant_id,code,amount,kind,percent,min_amount,max_uses,max_per_user)
+    VALUES($1,$2,$3,0,'deposit_bonus',20,5,100,1)`, [id(), tenantA.id, `BONUS-${suffix}`.toUpperCase()]);
+  await query("UPDATE payment_methods SET fee_pct=10, bonus_pct=0 WHERE tenant_id=$1 AND name='Easypaisa'", [tenantA.id]);
+  const refCode = s((await one("SELECT referral_code FROM users WHERE id=$1", [custA.user.id]))?.referral_code);
+  const referred = await signupCustomer(s(panelA.slug), `referred-${suffix}@test.local`, "Referred", "Password123!", refCode);
+  const referrerBefore = Number(await walletBalance(s(custA.user.id)));
+  const promoPayId = id();
+  await query("INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,promo_code) VALUES($1,$2,$3,'Easypaisa',10,'TIDPROMO',$4,$5)",
+    [promoPayId, tenantA.id, referred.user.id, `pay:${promoPayId}`, `BONUS-${suffix}`.toUpperCase()]);
+  await approvePayment(s(tenantA.id), promoPayId);
+  await approvePayment(s(tenantA.id), promoPayId);
+  // $10 - 10% fee = $9 net + 20% promo on net ($1.80) = $10.80; referrer +10% of net ($0.90), once.
+  check("fee + deposit promo credited exactly once", Math.abs(Number(await walletBalance(s(referred.user.id))) - 10.8) < 0.000001);
+  check("referral bonus credited exactly once", Math.abs(Number(await walletBalance(s(custA.user.id))) - (referrerBefore + 0.9)) < 0.000001);
+  await query("UPDATE payment_methods SET fee_pct=0 WHERE tenant_id=$1 AND name='Easypaisa'", [tenantA.id]);
+  await query("UPDATE tenants SET referral_bonus_pct=0 WHERE id=$1", [tenantA.id]);
+
+  // ---- Checklist: child panel purchase ----
+  await query("UPDATE tenants SET child_panel_enabled=true, child_panel_price=5, child_panel_commission_pct=7, child_panel_markup_pct=20 WHERE id=$1", [tenantA.id]);
+  const buyerRow = (await one("SELECT * FROM users WHERE id=$1", [custA.user.id]))!;
+  const parentFresh = await tenantBySlug(s(panelA.slug));
+  const buyerBefore = Number(await walletBalance(s(custA.user.id)));
+  const child = await createChildPanel({ parent: parentFresh, buyer: buyerRow, name: "Child Shop",
+    slug: `child-${suffix}`, idempotencyKey: `buy-${suffix}` });
+  check("child panel created with address", String(child.slug) === `child-${suffix}`);
+  check("child price debited once", Math.abs(Number(await walletBalance(s(custA.user.id))) - (buyerBefore - 5)) < 0.000001);
+  const childAgain = await createChildPanel({ parent: parentFresh, buyer: buyerRow, name: "Child Shop",
+    slug: `child-${suffix}`, idempotencyKey: `buy-${suffix}` });
+  check("child purchase idempotent", childAgain.id === child.id &&
+    Math.abs(Number(await walletBalance(s(custA.user.id))) - (buyerBefore - 5)) < 0.000001);
+  const childServices = await query("SELECT * FROM services WHERE tenant_id=$1", [child.id]);
+  check("child catalogue copied with markup, no provider mapping",
+    childServices.length >= 1 && childServices.every((x) => !x.provider_id) &&
+    Math.abs(Number(childServices[0].rate_per_1000) - 1.2) < 0.000001);
+
+  // ---- Checklist: popups targeting, TOTP, blocked identity ----
+  await query("INSERT INTO popups(id,tenant_id,title,body,target,enabled) VALUES($1,$2,'Guest sale','Guests only','guest',true)",
+    [id(), tenantA.id]);
+  const guestPopup = await activePopup(parentFresh, "guest");
+  const customerPopup = await activePopup(parentFresh, "customer");
+  check("popup targeting guest vs customer", guestPopup?.title === "Guest sale" && customerPopup?.title !== "Guest sale");
+  const secret = newTotpSecret();
+  check("totp secret generated", secret.length >= 16);
+  check("totp wrong code rejected", !verifyTotp(secret, "000000") || verifyTotp(secret, "000000") === false);
+  await query("UPDATE users SET totp_secret_enc=$1, totp_enabled=true WHERE id=$2", [encryptSecret(secret), custB.user.id]);
+  await assert.rejects(() => login(s(panelB.slug), "same@test.local", "Password123!", ""), /authenticator/);
+  check("login requires TOTP code when enabled", true);
+  await query("INSERT INTO blocked_identities(id,kind,value,reason) VALUES($1,'domain','blocked.test','test')", [id()]);
+  await assert.rejects(() => signupPlatform(`x-${suffix}@blocked.test`, "Blocked", "Password123!"), /Registration is not available/);
+  check("blocked domain signup rejected", true);
+
+  // ---- Checklist: statistics reconcile with ledger ----
+  const ledgerSum = await one("SELECT COALESCE(SUM(amount),0) AS total FROM ledger WHERE user_id=$1", [custA.user.id]);
+  check("wallet balance equals ledger sum", Math.abs(Number(ledgerSum?.total) - Number(await walletBalance(s(custA.user.id)))) < 0.000001);
+  const commSum = await one("SELECT COALESCE(SUM(commission_amount),0) AS total FROM orders WHERE tenant_id=$1", [tenantA.id]);
+  const commTx = await one("SELECT COALESCE(SUM(-amount),0) AS total FROM platform_transactions WHERE tenant_id=$1 AND type='commission'", [tenantA.id]);
+  check("order commission equals commission ledger", Math.abs(Number(commSum?.total) - Number(commTx?.total)) < 0.000001);
 
   console.log(`\n${passed}/${passed} tests passed`);
 }

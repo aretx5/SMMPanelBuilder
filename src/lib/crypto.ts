@@ -30,3 +30,39 @@ export function decryptSecret(stored: string): string {
   d.setAuthTag(tag);
   return Buffer.concat([d.update(data), d.final()]).toString("utf8");
 }
+
+// ---- TOTP (RFC 6238, SHA-1, 30s, 6 digits) for authenticator apps ----
+import { createHmac } from "node:crypto";
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+export function base32Encode(buf: Buffer): string {
+  let bits = 0, value = 0, out = "";
+  for (const byte of buf) {
+    value = (value << 8) | byte; bits += 8;
+    while (bits >= 5) { out += B32[(value >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) out += B32[(value << (5 - bits)) & 31];
+  return out;
+}
+export function base32Decode(text: string): Buffer {
+  const clean = text.toUpperCase().replace(/[^A-Z2-7]/g, "");
+  let bits = 0, value = 0; const bytes: number[] = [];
+  for (const ch of clean) {
+    value = (value << 5) | B32.indexOf(ch); bits += 5;
+    if (bits >= 8) { bytes.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(bytes);
+}
+export function newTotpSecret(): string { return base32Encode(randomBytes(20)); }
+function totpAt(secret: string, counter: number): string {
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(counter));
+  const mac = createHmac("sha1", base32Decode(secret)).update(msg).digest();
+  const offset = mac[mac.length - 1] & 15;
+  const code = ((mac[offset] & 127) << 24) | (mac[offset + 1] << 16) | (mac[offset + 2] << 8) | mac[offset + 3];
+  return String(code % 1000000).padStart(6, "0");
+}
+export function verifyTotp(secret: string, code: string): boolean {
+  const clean = String(code || "").replace(/\s/g, "");
+  if (!/^\d{6}$/.test(clean) || !secret) return false;
+  const counter = Math.floor(Date.now() / 30000);
+  return [-1, 0, 1].some((d) => totpAt(secret, counter + d) === clean);
+}

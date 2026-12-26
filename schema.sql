@@ -1,5 +1,6 @@
--- PanelForge SMM Panel Builder — idempotent schema (safe to re-run)
--- Tables also auto-create on first app load.
+-- PanelForge SMM Panel Builder — idempotent schema (safe to re-run on existing Neon data)
+-- Tables/columns also auto-create on first app load. Additive only: no destructive migrations.
+-- Server-side tenant scoping is the primary isolation; RLS policies below are defence in depth.
 
 CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 1, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 1, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
@@ -29,8 +30,108 @@ CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tickets_tenant ON tickets(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_payments_tenant ON payments(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);
+-- v2 additions (idempotent, safe on existing Neon data)
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS landing_layout text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS logo_text text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS hero_title text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS hero_subtitle text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS faq_json text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS popup_title text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS popup_body text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS popup_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS popup_starts_at timestamptz;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS popup_ends_at timestamptz;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS min_deposit numeric(18,6) NOT NULL DEFAULT 1;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS ga_id text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS meta_pixel_id text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS social_instagram text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS social_tiktok text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS social_youtube text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS social_facebook text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS support_email text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS activated_at timestamptz;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS drip_id text;
+CREATE TABLE IF NOT EXISTS payment_methods (id text PRIMARY KEY, tenant_id text NOT NULL, name text NOT NULL, details text NOT NULL DEFAULT '', instructions text NOT NULL DEFAULT '', min_amount numeric(18,6) NOT NULL DEFAULT 0, bonus_pct numeric(8,4) NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'active', sort int NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(tenant_id, name));
+CREATE TABLE IF NOT EXISTS drip_orders (id text PRIMARY KEY, tenant_id text NOT NULL, user_id text NOT NULL, service_id text NOT NULL, service_name text NOT NULL, link text NOT NULL, total_quantity int NOT NULL, runs int NOT NULL, interval_minutes int NOT NULL, completed_runs int NOT NULL DEFAULT 0, delivered_quantity int NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'active', next_run_at timestamptz NOT NULL DEFAULT now(), idempotency_key text UNIQUE NOT NULL, note text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS platform_settings (key text PRIMARY KEY, value text NOT NULL DEFAULT '', updated_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_drip_due ON drip_orders(status, next_run_at);
+CREATE INDEX IF NOT EXISTS idx_payment_methods_tenant ON payment_methods(tenant_id, status);
 
+-- v2 checklist additions (additive only, safe on existing Neon data)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS discount_pct numeric(8,4) NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret_enc text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS notification_prefs text NOT NULL DEFAULT '{}';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS impersonator_id text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS impersonator_role text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS return_path text;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS commission_pct_override numeric(8,4);
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS parent_tenant_id text;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS child_panel_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS child_panel_price numeric(18,6) NOT NULL DEFAULT 25;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS child_panel_commission_pct numeric(8,4) NOT NULL DEFAULT 5;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS child_panel_markup_pct numeric(8,4) NOT NULL DEFAULT 20;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS guest_order_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS referral_bonus_pct numeric(8,4) NOT NULL DEFAULT 0;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS admin_api_key_hash text;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS smtp_enc text;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS webhook_url text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS webhook_secret_enc text;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS telegram_bot_token_enc text;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS telegram_chat_id text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS notification_matrix text NOT NULL DEFAULT '{}';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS canned_replies text NOT NULL DEFAULT '[]';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS low_balance_threshold numeric(18,6) NOT NULL DEFAULT 2;
+ALTER TABLE providers ADD COLUMN IF NOT EXISTS priority int NOT NULL DEFAULT 100;
+ALTER TABLE providers ADD COLUMN IF NOT EXISTS low_balance_threshold numeric(18,6) NOT NULL DEFAULT 5;
+ALTER TABLE providers ADD COLUMN IF NOT EXISTS last_error text NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN IF NOT EXISTS refill_enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE services ADD COLUMN IF NOT EXISTS cancel_enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE services ADD COLUMN IF NOT EXISTS drip_enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE services ADD COLUMN IF NOT EXISTS service_type text NOT NULL DEFAULT 'default';
+ALTER TABLE services ADD COLUMN IF NOT EXISTS parent_service_id text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS provider_id text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_reason text NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS commission_amount numeric(18,6) NOT NULL DEFAULT 0;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS promo_code text NOT NULL DEFAULT '';
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS fee_amount numeric(18,6) NOT NULL DEFAULT 0;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS gateway text NOT NULL DEFAULT 'manual';
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS external_id text;
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS gateway text NOT NULL DEFAULT 'manual';
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS fee_pct numeric(8,4) NOT NULL DEFAULT 0;
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS max_amount numeric(18,6) NOT NULL DEFAULT 0;
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS countries text NOT NULL DEFAULT '';
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS config_enc text;
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'balance';
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS percent numeric(8,4) NOT NULL DEFAULT 0;
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS min_amount numeric(18,6) NOT NULL DEFAULT 0;
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS max_per_user int NOT NULL DEFAULT 1;
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS first_deposit_only boolean NOT NULL DEFAULT false;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS category text NOT NULL DEFAULT 'general';
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS priority text NOT NULL DEFAULT 'normal';
+ALTER TABLE api_logs ADD COLUMN IF NOT EXISTS detail text NOT NULL DEFAULT '';
+ALTER TABLE api_logs ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'ok';
+CREATE TABLE IF NOT EXISTS order_events (id text PRIMARY KEY, tenant_id text NOT NULL, order_id text NOT NULL, event text NOT NULL, detail text NOT NULL DEFAULT '', actor_id text, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS provider_logs (id text PRIMARY KEY, tenant_id text, provider_id text, action text NOT NULL, status text NOT NULL, detail text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS favorites (tenant_id text NOT NULL, user_id text NOT NULL, service_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(user_id, service_id));
+CREATE TABLE IF NOT EXISTS popups (id text PRIMARY KEY, tenant_id text NOT NULL, title text NOT NULL, body text NOT NULL DEFAULT '', target text NOT NULL DEFAULT 'all', enabled boolean NOT NULL DEFAULT true, starts_at timestamptz, ends_at timestamptz, views int NOT NULL DEFAULT 0, dismissals int NOT NULL DEFAULT 0, clicks int NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS tenant_pages (id text PRIMARY KEY, tenant_id text NOT NULL, slug text NOT NULL, title text NOT NULL, body text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'published', sort int NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(tenant_id, slug));
+CREATE TABLE IF NOT EXISTS tenant_managers (id text PRIMARY KEY, tenant_id text NOT NULL, email text NOT NULL, role text NOT NULL DEFAULT 'manager', permissions text NOT NULL DEFAULT '[]', status text NOT NULL DEFAULT 'invited', invited_by text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(tenant_id, email));
+CREATE TABLE IF NOT EXISTS top_providers (id text PRIMARY KEY, name text NOT NULL, url text NOT NULL, description text NOT NULL DEFAULT '', category text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'active', sort int NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS platform_topups (id text PRIMARY KEY, tenant_id text NOT NULL, user_id text NOT NULL, amount numeric(18,6) NOT NULL, method text NOT NULL DEFAULT '', proof text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'pending', reference text UNIQUE NOT NULL, reviewed_by text, created_at timestamptz NOT NULL DEFAULT now(), reviewed_at timestamptz);
+CREATE TABLE IF NOT EXISTS child_panel_purchases (id text PRIMARY KEY, parent_tenant_id text NOT NULL, buyer_user_id text NOT NULL, child_tenant_id text, price numeric(18,6) NOT NULL, reference text UNIQUE NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS blocked_identities (id text PRIMARY KEY, kind text NOT NULL, value text NOT NULL, reason text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(kind, value));
+CREATE TABLE IF NOT EXISTS promo_uses (id text PRIMARY KEY, coupon_id text NOT NULL, user_id text NOT NULL, payment_id text UNIQUE NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS guest_orders (id text PRIMARY KEY, tenant_id text NOT NULL, user_id text NOT NULL, service_id text NOT NULL, service_name text NOT NULL, link text NOT NULL, quantity int NOT NULL, charge numeric(18,6) NOT NULL, payment_id text, order_id text, status text NOT NULL DEFAULT 'awaiting_payment', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_order_events_order ON order_events(order_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_provider_logs_tenant ON provider_logs(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_popups_tenant ON popups(tenant_id, enabled);
+CREATE INDEX IF NOT EXISTS idx_tenant_pages_tenant ON tenant_pages(tenant_id, status, sort);
+CREATE INDEX IF NOT EXISTS idx_managers_tenant ON tenant_managers(tenant_id, email);
+CREATE INDEX IF NOT EXISTS idx_platform_topups_status ON platform_topups(status, created_at DESC);
 
+-- Row Level Security (defence in depth; app also scopes every query by tenant)
 -- Row-level security policies for a least-privilege (non-owner) app role.
 -- The app also enforces tenant_id in every query. To enforce RLS in production,
 -- create a non-owner role, grant it DML on these tables, connect with it, and run:

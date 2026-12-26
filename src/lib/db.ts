@@ -82,8 +82,13 @@ async function seed(q: QueryFn): Promise<void> {
   const tenantUserId = id(); const tenantId = id(); const customerId = id();
   await q("INSERT INTO users(id,email,scope_key,name,password_hash,role,referral_code) VALUES($1,'tenant@demo.local','platform','Demo Tenant',$2,'tenant','TENANT01')", [tenantUserId, hashPassword("Tenant123!")]);
   await q("INSERT INTO wallets(user_id,balance) VALUES($1,0)", [tenantUserId]);
-  await q(`INSERT INTO tenants(id,owner_user_id,name,slug,theme,accent,announcement,payment_details,markup_pct)
-    VALUES($1,$2,'DemoBoost','demo','harbour','#0f766e','Welcome to DemoBoost. Orders usually start within a few minutes.','Easypaisa: 0300-0000000 (Demo) | JazzCash: 0300-0000000 (Demo) | Bank: Demo Bank IBAN PK00DEMO0000000000000000',40)`, [tenantId, tenantUserId]);
+  await q(`INSERT INTO tenants(id,owner_user_id,name,slug,theme,accent,announcement,payment_details,markup_pct,
+      landing_layout,logo_text,hero_title,hero_subtitle,faq_json,activated_at,platform_balance,
+      guest_order_enabled,child_panel_enabled,child_panel_price,referral_bonus_pct)
+    VALUES($1,$2,'DemoBoost','demo','harbour','#0f766e','Welcome to DemoBoost. Orders usually start within a few minutes.','Easypaisa: 0300-0000000 (Demo) | JazzCash: 0300-0000000 (Demo) | Bank: Demo Bank IBAN PK00DEMO0000000000000000',40,
+      'classic','DemoBoost','Grow your accounts with DemoBoost','Followers, likes and views at honest prices. Register, add funds with Easypaisa or JazzCash, and order in minutes.',
+      '[{"q":"How do I add funds?","a":"Register, open Add funds, pay and submit your transaction ID."},{"q":"What if my order does not complete?","a":"Canceled or partial orders refund to your wallet."}]',
+      now(),25,true,true,25,5)`, [tenantId, tenantUserId]);
   await q("INSERT INTO users(id,email,scope_key,tenant_id,name,password_hash,role,referral_code,currency) VALUES($1,'customer@demo.local',$2,$2,'Demo Customer',$3,'customer','CUST0001','PKR')", [customerId, tenantId, hashPassword("Customer123!")]);
   await q("INSERT INTO wallets(user_id,tenant_id,balance) VALUES($1,$2,25)", [customerId, tenantId]);
   await q("INSERT INTO ledger(id,tenant_id,user_id,amount,balance_before,balance_after,type,reference,reason) VALUES($1,$2,$3,25,0,25,'seed',$4,'Demo starting balance')", [id(), tenantId, customerId, "seed:" + customerId]);

@@ -1,13 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { LayoutDashboard, Plus, Store, ShieldCheck, Users, CreditCard, ScrollText, ExternalLink, Settings2 } from "lucide-react";
-import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, type R } from "./ui";
-import { THEMES, CURRENCIES } from "@/lib/themes";
+import { LayoutDashboard, Plus, Store, ShieldCheck, Users, CreditCard, ScrollText, ExternalLink, Settings2, Wallet, Trophy, Megaphone, Ban } from "lucide-react";
+import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, BusyBtn, CopyBtn, downloadCsv, ImpersonationBanner, type R } from "./ui";
+import { THEMES, CURRENCIES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 export function Login() {
   const { err, node } = useMsg();
-  const [form, setForm] = useState({ email: "", password: "" });
+  const [form, setForm] = useState({ email: "", password: "", totpCode: "" });
   const [busy, setBusy] = useState(false);
   const { data } = useLoad("/api/me");
   return (<><Header /><main className="section"><div className="wrap" style={{ maxWidth: 460 }}>
@@ -22,6 +22,7 @@ export function Login() {
     }}>
       <Field label="Email"><input className="input" type="email" name="email" autoComplete="email" spellCheck={false} required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
       <Field label="Password"><input className="input" type="password" name="password" autoComplete="current-password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
+      <Field label="Authenticator code (only if 2FA is on)"><input className="input" name="totpCode" inputMode="numeric" autoComplete="one-time-code" value={form.totpCode} onChange={(e) => setForm({ ...form, totpCode: e.target.value })} placeholder="123456…" /></Field>
       <button className="btn btn-primary" style={{ width: "100%" }} disabled={busy}>{busy ? "Logging in…" : "Log in"}</button>
       <p className="small muted" style={{ marginTop: 14 }}>No account yet? <Link href="/signup">Create your panel</Link>. Forgot your password? <Link href="/contact">Contact support</Link> and we will reset it after verifying your email.</p>
     </form>
@@ -58,10 +59,13 @@ export function CreatePanel() {
   const [form, setForm] = useState(() => {
     const t = typeof location !== "undefined" ? new URLSearchParams(location.search).get("theme") : null;
     const theme = THEMES.find((x) => x.slug === t);
-    return { name: "", slug: "", theme: theme?.slug ?? "harbour", accent: theme?.accent ?? "#0f766e", language: "en", currency: "PKR" };
+    return { name: "", slug: "", theme: theme?.slug ?? "harbour", accent: theme?.accent ?? "#0f766e", landingLayout: theme?.landing ?? "classic", language: "en", currency: "PKR" };
   });
   const [slugState, setSlugState] = useState<{ available: boolean; reason?: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
+  const [darkPrev, setDarkPrev] = useState(false);
+  const stats = useLoad("/api/platform-stats");
   useEffect(() => {
     if (!form.slug) return;
     const timer = setTimeout(async () => {
@@ -79,7 +83,7 @@ export function CreatePanel() {
         e.preventDefault(); setBusy(true);
         try {
           const r = await api("/api/panels", form);
-          ok(`Panel published at /panel/${r.panel.slug}`);
+          ok(`Panel published — your address is ${r.panel.address}. Opening admin…`);
           setTimeout(() => { location.href = `/panel/${r.panel.slug}/admin`; }, 700);
         } catch (ex) { err(ex); setBusy(false); }
       }}>
@@ -87,45 +91,82 @@ export function CreatePanel() {
           const name = e.target.value;
           setForm((f) => ({ ...f, name, slug: f.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) }));
         }} placeholder="Example: BoostBazaar…" /></Field>
-        <Field label="Subdomain" hint={form.slug && slugState ? (slugState.available ? `✓ ${form.slug} is available` : slugState.reason) : "3–30 lowercase letters, numbers or hyphens."}>
-          <input className="input" name="slug" spellCheck={false} autoComplete="off" required value={form.slug}
-            onChange={(e) => setForm({ ...form, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") })} placeholder="yourpanel…" />
+        <Field label="Subdomain" hint={form.slug && slugState ? (slugState.available ? `✓ ${form.slug}.${stats.data?.baseDomain || "yourdomain.com"} is available` : slugState.reason) : "3–30 lowercase letters, numbers or hyphens. This becomes your panel address."}>
+          <div className="row" style={{ flexWrap: "nowrap" }}>
+            <input className="input" name="slug" spellCheck={false} autoComplete="off" required value={form.slug}
+              onChange={(e) => setForm({ ...form, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") })} placeholder="yourpanel…" />
+            <span className="chip" style={{ whiteSpace: "nowrap" }}>.{stats.data?.baseDomain || "yourdomain.com"}</span>
+          </div>
         </Field>
-        <Field label="Theme">
-          <div className="grid grid-3" style={{ gap: 10 }}>
+        {!stats.data?.baseDomain && <div className="toast">Your address will be <strong>{form.slug || "yourpanel"}.yourdomain.com</strong> once the platform domain is attached. Until then a preview link opens your panel — same panel, same data, nothing to redo.</div>}
+        <Field label="Theme — changes layout, not just colour">
+          <div className="grid grid-2" style={{ gap: 12 }}>
             {THEMES.map((t) => (
               <button type="button" key={t.slug} aria-pressed={form.theme === t.slug}
-                className="card" style={{ padding: 12, textAlign: "start", borderColor: form.theme === t.slug ? "var(--accent)" : undefined, borderWidth: form.theme === t.slug ? 2 : 1 }}
-                onClick={() => setForm({ ...form, theme: t.slug, accent: t.accent })}>
-                <span className="chip" style={{ background: t.accent, color: "#fff", borderColor: "transparent" }}>{t.name}</span>
-                <span className="small muted" style={{ display: "block", marginTop: 8 }}>{t.blurb}</span>
+                className="card" style={{ padding: 12, textAlign: "start", cursor: "pointer", outline: form.theme === t.slug ? `3px solid ${t.accent}` : "none" }}
+                onClick={() => setForm({ ...form, theme: t.slug, accent: t.accent, landingLayout: t.landing })}>
+                <ThemePreview theme={t} name={form.name || "Your Panel"} compact dark={darkPrev} />
+                <strong style={{ display: "block", marginTop: 9 }}>{t.name}</strong>
+                <span className="small muted">{t.layout} · {t.landing} landing · {t.density}</span>
               </button>
+            ))}
+          </div>
+        </Field>
+        <Field label="Landing page layout">
+          <div className="grid grid-2" style={{ gap: 10 }}>
+            {LANDING_LAYOUTS.map((l) => (
+              <label key={l.slug} className="card card-flat" style={{ padding: 12, display: "flex", gap: 10, cursor: "pointer",
+                outline: form.landingLayout === l.slug ? "3px solid var(--accent)" : "none" }}>
+                <input type="radio" name="landingLayout" checked={form.landingLayout === l.slug}
+                  onChange={() => setForm({ ...form, landingLayout: l.slug })} />
+                <span><strong className="small">{l.name}</strong><span className="small muted" style={{ display: "block" }}>{l.blurb}</span></span>
+              </label>
             ))}
           </div>
         </Field>
         <div className="grid grid-3">
           <Field label="Accent colour"><input className="input" type="color" name="accent" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })} style={{ padding: 4, height: 44 }} /></Field>
           <Field label="Language"><select className="input" name="language" value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value })}>
-            <option value="en">English</option><option value="ur">Urdu (RTL)</option></select></Field>
+            <option value="en">English</option><option value="ur">Urdu (RTL)</option><option value="ar">Arabic (RTL)</option>
+            <option value="hi">Hindi</option><option value="es">Spanish</option><option value="fr">French</option>
+            <option value="de">German</option><option value="pt">Portuguese</option><option value="tr">Turkish</option><option value="id">Indonesian</option></select></Field>
           <Field label="Display currency"><select className="input" name="currency" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })}>
             {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}</select></Field>
         </div>
         <button className="btn btn-primary" style={{ width: "100%" }} disabled={busy || slugState?.available === false}>{busy ? "Publishing…" : "Publish my panel"}</button>
       </form>
-      <div className="preview" aria-label="Live preview">
-        <div className="preview-bar"><span className="dot" /><span className="dot" /><span className="dot" /><span style={{ marginInlineStart: 8 }}>{form.slug || "yourpanel"} — preview</span></div>
-        <div style={{ padding: 22, background: theme.paper, color: theme.ink, fontFamily: theme.font, minHeight: 320 }}>
-          <div className="spread"><strong style={{ fontSize: "1.25rem" }}>{form.name || "Your Panel"}</strong>
-            <span className="chip" style={{ background: form.accent, color: "#fff", borderColor: "transparent", borderRadius: theme.radius }}>Balance $0.00</span></div>
-          <h2 style={{ margin: "26px 0 8px", fontSize: "1.7rem" }}>Grow your accounts, order in minutes.</h2>
-          <p style={{ opacity: .75, margin: 0 }}>Register, add funds with Easypaisa or JazzCash, and place your first order.</p>
-          <div className="row" style={{ marginTop: 20 }}>
-            <span className="btn" style={{ background: form.accent, color: "#fff", borderColor: "transparent", borderRadius: theme.radius }}>New order</span>
-            <span className="btn" style={{ borderRadius: theme.radius, background: "transparent", color: theme.ink }}>View services</span>
+      <div>
+        <div className="spread" style={{ marginBottom: 12 }}>
+          <strong>Live preview</strong>
+          <div className="row">
+            {(["desktop", "mobile"] as const).map((d) => (
+              <button key={d} type="button" className={`btn btn-sm${device === d ? " btn-dark" : ""}`} onClick={() => setDevice(d)}>{d === "desktop" ? "Desktop" : "Mobile"}</button>
+            ))}
+            <button type="button" className={`btn btn-sm${darkPrev ? " btn-dark" : ""}`} onClick={() => setDarkPrev(!darkPrev)}>{darkPrev ? "Dark" : "Light"}</button>
           </div>
-          <div className="grid grid-3" style={{ marginTop: 24 }}>
-            {["Instagram", "TikTok", "YouTube"].map((c) => <div key={c} className="card" style={{ borderRadius: theme.radius, color: theme.ink }}><strong>{c}</strong><div className="small muted">Services ready</div></div>)}
+        </div>
+        <div className="preview" aria-label="Live preview" style={{ maxWidth: device === "mobile" ? 390 : undefined, marginInline: device === "mobile" ? "auto" : undefined }}>
+          <div className="preview-bar"><span className="dot" /><span className="dot" /><span className="dot" />
+            <span style={{ marginInlineStart: 8 }}>{form.slug || "yourpanel"}.{stats.data?.baseDomain || "yourdomain.com"}</span></div>
+          <div style={{ padding: 14, background: darkPrev ? "#10160f" : theme.paper }}>
+            <ThemePreview theme={theme} accent={form.accent} name={form.name || "Your Panel"} dark={darkPrev} />
+            <div style={{ padding: "16px 4px 4px", color: darkPrev ? "#e9efe9" : theme.ink, fontFamily: theme.font }}>
+              <strong style={{ fontFamily: theme.headingFont, fontSize: "1.3rem" }}>Grow your accounts with {form.name || "your panel"}</strong>
+              <p className="small" style={{ opacity: .75, margin: "6px 0 0" }}>
+                {LANDING_LAYOUTS.find((l) => l.slug === form.landingLayout)?.name} landing · real services &amp; prices · Easypaisa/JazzCash deposits · drip-feed · support tickets.
+              </p>
+            </div>
           </div>
+        </div>
+        <div className="card" style={{ marginTop: 16 }}>
+          <h3 style={{ fontSize: "1.1rem", marginBottom: 8 }}>What you get</h3>
+          <ul className="muted small" style={{ paddingInlineStart: 18, display: "grid", gap: 5, margin: 0 }}>
+            <li>Your own subdomain + landing page customers register on</li>
+            <li>Provider import with markup, or custom services</li>
+            <li>Easypaisa/JazzCash/bank/crypto payment methods with bonuses</li>
+            <li>Drip-feed, promocodes, pop-ups, announcements, reseller API</li>
+            <li>Free trial orders, then ${stats.data?.activationFee ?? "10"} activation top-up and 5% only on completed orders</li>
+          </ul>
         </div>
       </div>
     </div>
@@ -145,6 +186,7 @@ export function Dashboard() {
             { key: "billing", label: "Plan & billing", icon: <CreditCard size={18} aria-hidden /> }]}
       tab={tab} setTab={setTab}
       headerRight={<Link className="btn btn-primary btn-sm" href="/create-panel"><Plus size={16} aria-hidden /> New panel</Link>}>
+      <ImpersonationBanner info={data.impersonation} />
       {tab === "panels" && (<>
         {panels.length === 0 && <div className="card"><Empty title="No panel yet." body="Create your first panel — it takes about a minute." />
           <p style={{ textAlign: "center" }}><Link className="btn btn-primary" href="/create-panel">Build my panel</Link></p></div>}
@@ -153,10 +195,29 @@ export function Dashboard() {
             <article key={p.id} className="card">
               <div className="spread"><h2 style={{ fontSize: "1.35rem" }}>{p.name}</h2><StatusChip status={p.status} /></div>
               <p className="muted small" style={{ margin: "6px 0" }}>
-                Address: <Link href={`/panel/${p.slug}`}>/panel/{p.slug}</Link>
+                Address: <strong>{p.address}</strong>
+                {!p.base_domain && !p.custom_domain && <> · <Link href={`/panel/${p.slug}`}>preview link</Link> until domain attaches</>}
                 {p.custom_domain && <> · Domain: {p.custom_domain} ({p.domain_status})</>}
-                <br />Plan: <strong>{p.plan_id}</strong> · Theme: {p.theme} · Platform balance: <span className="tnum">{money(p.platform_balance)}</span>
+                <br />Plan: <strong>{p.plan_id}</strong> · Theme: {themeBySlug(p.theme).name} · Landing: {p.landing_layout}
+                <br />Platform wallet: <span className="tnum">{money(p.platform_balance)}</span> · {p.wallet?.activated ? "Activated" : `Trial (${p.wallet?.trialRemaining ?? 0} orders left, $${data.activationFee ?? "10"} to activate)`}
+                {p.wallet?.lowBalance && <strong style={{ color: "var(--red)" }}> · LOW WALLET</strong>}
+                <br />Today: {p.today_orders ?? 0} orders · {money(p.today_revenue ?? 0)} revenue
               </p>
+              <div className="grid grid-2" style={{ gap: 8, marginTop: 12 }}>
+                {[
+                  [Boolean(p.wallet?.activated), "Activate wallet", "wallet"],
+                  [Number(p.checklist?.providers ?? 0) > 0, "Connect provider", "providers"],
+                  [Number(p.checklist?.services ?? 0) > 0, "Services live", "services"],
+                  [Number(p.checklist?.payment_methods ?? 0) > 0, "Payment details", "payments"],
+                  [Boolean(p.custom_domain || p.base_domain), "Domain / subdomain", "domain"],
+                  [Number(p.checklist?.customers ?? 0) > 0, "First customer", "customers"],
+                ].map(([done, label, adminTab]) => (
+                  <Link key={String(label)} className="card card-flat" style={{ padding: 10, textDecoration: "none" }}
+                    href={`/panel/${p.slug}/admin?tab=${adminTab}`}>
+                    <strong className="small">{done ? "✓" : "○"} {String(label)}</strong>
+                  </Link>
+                ))}
+              </div>
               <div className="row" style={{ marginTop: 12 }}>
                 <Link className="btn btn-primary btn-sm" href={`/panel/${p.slug}/admin`}><Settings2 size={15} aria-hidden /> Open admin</Link>
                 <Link className="btn btn-sm" href={`/panel/${p.slug}`}><ExternalLink size={15} aria-hidden /> View panel</Link>
@@ -166,21 +227,30 @@ export function Dashboard() {
         </div>
         <p className="small muted" style={{ marginTop: 16 }}>Panel limit on your account: {data.user.panel_limit}. Need more? <Link href="/contact">Ask us</Link> or upgrade your plan.</p>
       </>)}
-      {tab === "billing" && <Billing panels={panels} />}
+      {tab === "billing" && <Billing panels={panels} data={data} />}
     </Shell>
   );
 }
-function Billing({ panels }: { panels: R[] }) {
+function Billing({ panels, data: me }: { panels: R[]; data: R }) {
   const { data } = useLoad("/api/plans");
   return (<div className="grid" style={{ gap: 16 }}>
     <div className="card">
       <h2 style={{ fontSize: "1.3rem", marginBottom: 10 }}>How billing works</h2>
       <ul className="muted" style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 6 }}>
-        <li>Free plan: 5% commission is deducted from your platform balance only when an order completes.</li>
-        <li>A negative platform balance means commission owed. Top it up by contacting support with payment proof; the owner credits it with a ledger entry.</li>
-        <li>Monthly plans (0% commission) are applied by the owner after payment confirmation — your panel never stops working meanwhile.</li>
+        <li>Free create + trial orders. Activation top-up is ${me.activationFee ?? "10"} into your platform wallet.</li>
+        <li>Commission (default 5%, or your plan/custom rate) deducts only when an order completes, with a ledger entry.</li>
+        <li>Low wallet warning shows in admin; new orders pause when the wallet cannot cover estimated commission.</li>
+        <li>Top up in panel admin → My Wallet / Commission with payment proof; owner approval credits exactly once.</li>
+        <li>Monthly plans are applied by the owner after payment confirmation.</li>
       </ul>
-      {panels.map((p) => <p key={p.id} className="tnum" style={{ margin: "12px 0 0" }}><strong>{p.name}</strong> — plan {p.plan_id}, platform balance {money(p.platform_balance)}</p>)}
+      {panels.map((p) => <p key={p.id} className="tnum" style={{ margin: "12px 0 0" }}><strong>{p.name}</strong> — plan {p.plan_id}, wallet {money(p.platform_balance)},
+        {p.wallet?.activated ? " activated" : ` trial ${p.wallet?.trialRemaining ?? 0} left`}
+        {" "}<Link className="btn btn-sm" href={`/panel/${p.slug}/admin?tab=wallet`}>Top up</Link></p>)}
+      {(me.topups ?? []).length > 0 && <div style={{ marginTop: 16 }}>
+        <strong className="small">Your top-ups</strong>
+        {me.topups.map((tp: R) => <div key={tp.id} className="spread small" style={{ padding: "7px 0", borderBottom: "1px solid var(--line)" }}>
+          <span>{money(tp.amount)} via {tp.method} · {dateStr(tp.created_at)}</span><StatusChip status={tp.status} /></div>)}
+      </div>}
     </div>
     <div className="grid grid-3">
       {(data?.plans ?? []).map((p: R) => (
@@ -202,14 +272,21 @@ export function Owner() {
   if (!data) return <main className="wrap section"><Loading label="Loading owner panel…" /></main>;
   const stats = data.stats ?? {};
   const tenants: R[] = (data.tenants ?? []).filter((t: R) => `${t.name} ${t.slug} ${t.owner_email}`.toLowerCase().includes(search.toLowerCase()));
-  const run = async (body: R, message: string) => { try { await action(body); ok(message); reload(); } catch (e) { err(e); } };
+  const run = async (body: R, message: string) => {
+    try { const r = await action(body); ok(message); await reload(); return r; } catch (e) { err(e); }
+  };
   return (
     <Shell title="Owner panel" subtitle="Every tenant, panel and rupee of commission — with an audit trail."
       nav={[{ key: "overview", label: "Overview", icon: <LayoutDashboard size={18} aria-hidden /> },
             { key: "tenants", label: "Tenants", icon: <Users size={18} aria-hidden /> },
-            { key: "plans", label: "Plans", icon: <CreditCard size={18} aria-hidden /> },
+            { key: "topups", label: "Top-ups", icon: <Wallet size={18} aria-hidden /> },
+            { key: "top-providers", label: "Top Providers", icon: <Trophy size={18} aria-hidden /> },
+            { key: "plans", label: "Plans & Activation", icon: <CreditCard size={18} aria-hidden /> },
+            { key: "broadcast", label: "Broadcast", icon: <Megaphone size={18} aria-hidden /> },
+            { key: "abuse", label: "Abuse", icon: <Ban size={18} aria-hidden /> },
             { key: "audit", label: "Audit log", icon: <ScrollText size={18} aria-hidden /> }]}
       tab={tab} setTab={setTab}>
+      <ImpersonationBanner info={data.impersonation} />
       {node}
       {tab === "overview" && <>
         <div className="grid grid-4">
@@ -218,6 +295,28 @@ export function Owner() {
             <div key={String(k)} className="card"><div className="small muted">{k}</div><div className="stat-num">{String(v ?? 0)}</div></div>
           ))}
         </div>
+        <div className="card" style={{ marginTop: 16 }}>
+          <div className="spread"><h2 style={{ fontSize: "1.25rem" }}>GMV &amp; commission (90 days)</h2>
+            <span className="row">
+              <span className="chip">{(data.topups ?? []).filter((x: R) => x.status === "pending").length} pending top-ups</span>
+              <button className="btn btn-sm" onClick={() => downloadCsv("platform-daily.csv",
+                [["day", "orders", "gmv", "commission"], ...(data.daily ?? []).map((d: R) => [String(d.day).slice(0, 10), d.orders, d.gmv, d.commission])])}>Export CSV</button>
+            </span></div>
+          {(data.daily ?? []).length === 0 ? <Empty title="No completed orders yet." /> : <>
+            <div className="bar-row" role="img" aria-label="Daily GMV chart">
+              {data.daily.map((d: R) => {
+                const max = Math.max(1, ...data.daily.map((x: R) => Number(x.gmv)));
+                return <div key={String(d.day)} className="bar" style={{ height: `${Math.max(4, Number(d.gmv) / max * 100)}%` }}
+                  title={`${String(d.day).slice(0, 10)}: GMV ${money(d.gmv)}, commission ${money(d.commission)}, ${d.orders} orders`} />;
+              })}
+            </div>
+            <p className="small muted tnum" style={{ marginTop: 10 }}>
+              GMV {money((data.daily ?? []).reduce((a: number, d: R) => a + Number(d.gmv), 0))} ·
+              Commission {money((data.daily ?? []).reduce((a: number, d: R) => a + Number(d.commission), 0))}
+            </p>
+          </>}
+        </div>
+        <PlatformSettings data={data} run={run} />
         <div className="card" style={{ marginTop: 16 }}>
           <h2 style={{ fontSize: "1.25rem", marginBottom: 10 }}>Recent platform transactions</h2>
           {(data.platformTx ?? []).length === 0 ? <Empty title="No commission or adjustments yet." /> : (
@@ -232,28 +331,38 @@ export function Owner() {
           {tenants.length === 0 && <div className="card"><Empty title="No tenants match." /></div>}
         </div>
       </>}
-      {tab === "plans" && <PlanEditor plans={data.plans ?? []} run={run} />}
-      {tab === "audit" && <div className="card">
-        {(data.audit ?? []).length === 0 ? <Empty title="Nothing logged yet." /> : (
-          <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Action</th><th>Detail</th></tr></thead>
-            <tbody>{data.audit.map((a: R) => <tr key={a.id}><td>{dateStr(a.created_at)}</td><td><code>{a.action}</code></td><td>{a.detail}</td></tr>)}</tbody></table></div>)}
-      </div>}
+      {tab === "topups" && <OwnerTopups data={data} run={run} />}
+      {tab === "top-providers" && <OwnerTopProviders data={data} run={run} />}
+      {tab === "plans" && <><PlatformSettings data={data} run={run} /><div style={{ height: 16 }} /><PlanEditor plans={data.plans ?? []} run={run} /></>}
+      {tab === "broadcast" && <OwnerBroadcast run={run} />}
+      {tab === "abuse" && <OwnerAbuse data={data} run={run} />}
+      {tab === "audit" && <OwnerAudit data={data} />}
     </Shell>
   );
 }
-function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string) => Promise<void> }) {
+function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string) => Promise<R | undefined> }) {
   const [amount, setAmount] = useState(""); const [reason, setReason] = useState(""); const [limit, setLimit] = useState(String(t.panel_limit ?? 1));
+  const [commission, setCommission] = useState(t.commission_pct_override == null ? "" : String(t.commission_pct_override));
   return (
     <article className="card">
       <div className="spread">
-        <div><h3 style={{ fontSize: "1.2rem" }}>{t.name} <span className="muted small">/panel/{t.slug}</span></h3>
-          <p className="small muted" style={{ margin: "4px 0 0" }}>Owner {t.owner_email} · Plan {t.plan_id} · Platform balance <span className="tnum">{money(t.platform_balance)}</span>
+        <div><h3 style={{ fontSize: "1.2rem" }}>{t.name} <span className="muted small">{t.address}</span></h3>
+          <p className="small muted" style={{ margin: "4px 0 0" }}>Owner {t.owner_email} · Plan {t.plan_id} · {t.wallet?.activated ? "Activated" : `Trial ${t.wallet?.trialRemaining ?? 0} left`} · Wallet <span className="tnum">{money(t.platform_balance)}</span>
+          {t.wallet?.lowBalance && <strong style={{ color: "var(--red)" }}> · LOW</strong>} · Commission {t.wallet?.commissionPct ?? 5}%{t.commission_pct_override != null ? " (custom)" : ""}
           {t.custom_domain && <> · {t.custom_domain} ({t.domain_status})</>}</p></div>
         <StatusChip status={t.status} />
       </div>
       <div className="row" style={{ marginTop: 14 }}>
-        <Link className="btn btn-sm" href={`/panel/${t.slug}/admin`}><ShieldCheck size={15} aria-hidden /> Open admin (audited)</Link>
+        <button className="btn btn-sm" onClick={async () => {
+          if (!confirm(`Login as tenant owner ${t.owner_email}? Audit-logged; Stop banner returns you.`)) return;
+          const r = await run({ action: "o.login-as-tenant", tenantId: t.id }, "Opening tenant admin…");
+          if (r?.redirect) location.href = r.redirect;
+        }}><ShieldCheck size={15} aria-hidden /> Login as tenant</button>
+        <Link className="btn btn-sm" href={`/panel/${t.slug}/admin`}>Open admin</Link>
         <Link className="btn btn-sm" href={`/panel/${t.slug}`}><Store size={15} aria-hidden /> View panel</Link>
+        {t.activated_at
+          ? <button className="btn btn-sm" onClick={() => confirm(`Deactivate ${t.name}?`) && run({ action: "o.tenant-activate", tenantId: t.id, active: false }, "Panel deactivated.")}>Deactivate</button>
+          : <button className="btn btn-sm btn-primary" onClick={() => run({ action: "o.tenant-activate", tenantId: t.id, active: true }, "Panel activated.")}>Activate</button>}
         {t.status === "active"
           ? <button className="btn btn-sm btn-danger" onClick={() => confirm(`Suspend ${t.name}? Customers will be blocked from ordering.`) && run({ action: "o.tenant-status", tenantId: t.id, status: "suspended" }, "Panel suspended.")}>Suspend</button>
           : <button className="btn btn-sm" onClick={() => run({ action: "o.tenant-status", tenantId: t.id, status: "active" }, "Panel reactivated.")}>Reactivate</button>}
@@ -269,6 +378,11 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
         <div style={{ alignSelf: "end", marginBottom: 14 }}><button className="btn" onClick={() => run({ action: "o.tenant-balance", tenantId: t.id, amount, reason }, "Platform balance adjusted.")}>Apply adjustment</button></div>
       </div>
       <div className="row">
+        <label className="small">Custom commission % (blank = plan){" "}
+          <input className="input" style={{ width: 100, minHeight: 36, display: "inline-block" }} name="commission" inputMode="decimal" value={commission} onChange={(e) => setCommission(e.target.value)} placeholder="5…" /></label>
+        <button className="btn btn-sm" onClick={() => run({ action: "o.tenant-commission", tenantId: t.id, commissionPct: commission }, "Custom commission saved.")}>Save commission</button>
+      </div>
+      <div className="row">
         <label className="small">Panel limit for owner{" "}
           <input className="input" style={{ width: 90, minHeight: 36, display: "inline-block" }} name="limit" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} /></label>
         <button className="btn btn-sm" onClick={() => run({ action: "o.panel-limit", tenantId: t.id, limit: Number(limit) }, "Panel limit updated.")}>Save limit</button>
@@ -276,7 +390,7 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
     </article>
   );
 }
-function PlanEditor({ plans, run }: { plans: R[]; run: (b: R, m: string) => Promise<void> }) {
+function PlanEditor({ plans, run }: { plans: R[]; run: (b: R, m: string) => Promise<R | undefined> }) {
   const [form, setForm] = useState({ id: "", name: "", kind: "monthly", price: "", commission: "", panelLimit: "1", features: "" });
   return (<div style={{ display: "grid", gap: 16 }}>
     <div className="grid grid-3">{plans.map((p) => (
@@ -298,5 +412,169 @@ function PlanEditor({ plans, run }: { plans: R[]; run: (b: R, m: string) => Prom
       <Field label="Features (comma separated)"><input className="input" name="features" value={form.features} onChange={(e) => setForm({ ...form, features: e.target.value })} /></Field>
       <button className="btn btn-primary">Save plan</button>
     </form>
+  </div>);
+}
+
+
+function PlatformSettings({ data, run }: { data: R; run: (b: R, m: string) => Promise<R | undefined> }) {
+  const [fee, setFee] = useState(String(data.activationFee ?? "10"));
+  const [trial, setTrial] = useState(String(data.trialOrderLimit ?? "10"));
+  const [low, setLow] = useState(String(data.lowWalletThreshold ?? "2"));
+  return (
+    <div className="grid grid-2" style={{ marginTop: 16, alignItems: "start" }}>
+      <form className="card" onSubmit={(e) => { e.preventDefault(); run({ action: "o.platform-settings", activationFee: Number(fee), trialOrderLimit: Number(trial), lowWalletThreshold: Number(low) }, "Activation settings saved."); }}>
+        <h2 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Activation &amp; trial</h2>
+        <p className="muted small">Free create + trial orders. Panels activate when wallet reaches the fee (auto on top-up approval), or manually. Commission default 5% on completed orders; per-tenant custom % overrides plan.</p>
+        <div className="grid grid-3">
+          <Field label="Activation fee (USD)"><input className="input" name="fee" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} /></Field>
+          <Field label="Trial orders"><input className="input" name="trial" inputMode="numeric" value={trial} onChange={(e) => setTrial(e.target.value)} /></Field>
+          <Field label="Low wallet below (USD)"><input className="input" name="low" inputMode="decimal" value={low} onChange={(e) => setLow(e.target.value)} /></Field>
+        </div>
+        <button className="btn btn-primary">Save activation settings</button>
+      </form>
+      <div className="card">
+        <h2 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Subdomain hosting</h2>
+        {data.baseDomain ? (
+          <p className="muted small">Base domain <strong>{data.baseDomain}</strong> is configured. Every panel answers at <code>slug.{data.baseDomain}</code> and admin at <code>slug.{data.baseDomain}/admin</code>.</p>
+        ) : (<>
+          <p className="muted small">No base domain yet — panels use preview links. To switch on true subdomains:</p>
+          <ol className="muted small" style={{ paddingInlineStart: 18, display: "grid", gap: 5, margin: 0 }}>
+            <li>Add your domain + <code>*.yourdomain.com</code> in Vercel → Settings → Domains.</li>
+            <li>DNS: <code>A @ 76.76.21.21</code>, <code>CNAME * cname.vercel-dns.com</code> (or records Vercel shows).</li>
+            <li>Set <code>NEXT_PUBLIC_BASE_DOMAIN=yourdomain.com</code> in Vercel env and redeploy.</li>
+            <li>Wildcard/commercial hosting may need a paid Vercel plan.</li>
+          </ol>
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+type OwnerRun = (b: R, m: string) => Promise<R | undefined>;
+
+function OwnerTopups({ data, run }: { data: R; run: OwnerRun }) {
+  const [filter, setFilter] = useState("pending");
+  const topups: R[] = (data.topups ?? []).filter((x: R) => filter === "all" || x.status === filter);
+  return (<div className="card">
+    <div className="spread"><h2 style={{ fontSize: "1.3rem" }}>Platform wallet top-ups</h2>
+      <span className="row">{["pending", "approved", "rejected", "all"].map((f) => (
+        <button key={f} className={`btn btn-sm${filter === f ? " btn-primary" : ""}`} onClick={() => setFilter(f)}>{f}</button>
+      ))}</span></div>
+    <p className="muted small">Verify proof against your Easypaisa/JazzCash/bank, then approve. Approval credits the tenant wallet exactly once and auto-activates at the fee.</p>
+    {topups.length === 0 ? <Empty title="No top-ups here." /> : (
+      <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Panel</th><th>Method / proof</th><th>Amount</th><th>Status</th><th></th></tr></thead>
+        <tbody>{topups.map((x) => <tr key={x.id}>
+          <td>{dateStr(x.created_at)}</td>
+          <td><strong>{x.panel_name}</strong><div className="small muted">{x.owner_email}</div></td>
+          <td><strong>{x.method}</strong><div className="small muted" style={{ overflowWrap: "anywhere" }}>{x.proof}</div></td>
+          <td className="tnum">{money(x.amount)}</td><td><StatusChip status={x.status} /></td>
+          <td>{x.status === "pending" && <div className="row">
+            <button className="btn btn-sm btn-primary" onClick={() => confirm(`Approve ${money(x.amount)} for ${x.panel_name}?`) &&
+              run({ action: "o.topup-approve", topupId: x.id }, "Top-up approved and credited.")}>Approve</button>
+            <button className="btn btn-sm btn-danger" onClick={() => run({ action: "o.topup-reject", topupId: x.id }, "Top-up rejected.")}>Reject</button>
+          </div>}</td>
+        </tr>)}</tbody></table></div>)}
+  </div>);
+}
+
+function OwnerTopProviders({ data, run }: { data: R; run: OwnerRun }) {
+  const empty = { providerId: "", name: "", url: "", description: "", category: "", status: "active", sort: "0" };
+  const [form, setForm] = useState<R>(empty);
+  return (<div className="grid grid-2" style={{ alignItems: "start" }}>
+    <form className="card" onSubmit={async (e) => {
+      e.preventDefault();
+      const r = await run({ action: "o.top-provider-save", ...form, sort: Number(form.sort) }, "Top provider saved. Tenants see it in admin → Top Providers.");
+      if (r) setForm(empty);
+    }}>
+      <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>{form.providerId ? "Edit top provider" : "Add top provider"}</h2>
+      <p className="muted small">Curated directory only — tenants connect with their own provider API key.</p>
+      <Field label="Name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+      <Field label="API URL"><input className="input" name="url" spellCheck={false} required value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://provider.example/api/v2…" /></Field>
+      <Field label="Description"><textarea className="input" name="description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
+      <div className="grid grid-3">
+        <Field label="Category"><input className="input" name="category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="Instagram, TikTok…" /></Field>
+        <Field label="Sort"><input className="input" name="sort" inputMode="numeric" value={form.sort} onChange={(e) => setForm({ ...form, sort: e.target.value })} /></Field>
+        <Field label="Status"><select className="input" name="status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+          <option value="active">Active</option><option value="disabled">Disabled</option></select></Field>
+      </div>
+      <div className="row"><button className="btn btn-primary">Save provider</button>
+        {form.providerId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
+    </form>
+    <div className="card"><h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Directory</h3>
+      {(data.topProviders ?? []).length === 0 ? <Empty title="No top providers yet." /> : data.topProviders.map((p: R) => (
+        <div key={p.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
+          <div style={{ minWidth: 0 }}><strong>{p.name}</strong> <StatusChip status={p.status} />
+            <div className="small muted" style={{ overflowWrap: "anywhere" }}>{p.url} · {p.category}</div>
+            <div className="small muted">{p.description}</div></div>
+          <div className="row">
+            <button className="btn btn-sm" onClick={() => setForm({ providerId: p.id, name: p.name, url: p.url, description: p.description || "", category: p.category || "", status: p.status, sort: String(p.sort) })}>Edit</button>
+            <button className="btn btn-sm btn-danger" onClick={() => confirm(`Delete ${p.name} from directory?`) && run({ action: "o.top-provider-delete", providerId: p.id }, "Provider removed.")}>Delete</button>
+          </div>
+        </div>))}
+    </div>
+  </div>);
+}
+
+function OwnerBroadcast({ run }: { run: OwnerRun }) {
+  const [form, setForm] = useState({ audience: "tenants", title: "", body: "" });
+  const [busy, setBusy] = useState(false);
+  return (<form className="card" onSubmit={async (e) => {
+    e.preventDefault(); setBusy(true);
+    const r = await run({ action: "o.broadcast", ...form }, "Broadcast sent.");
+    setBusy(false);
+    if (r) { alert(r.message); setForm({ ...form, title: "", body: "" }); }
+  }}>
+    <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Broadcast announcement</h2>
+    <p className="muted small">In-app notification to active tenant owners or all panel customers. Audit-logged.</p>
+    <Field label="Audience"><select className="input" name="audience" value={form.audience} onChange={(e) => setForm({ ...form, audience: e.target.value })}>
+      <option value="tenants">Tenant owners</option><option value="customers">All customers</option></select></Field>
+    <Field label="Title"><input className="input" name="title" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
+    <Field label="Message"><textarea className="input" name="body" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} /></Field>
+    <BusyBtn busy={busy} busyLabel="Sending…">Send broadcast</BusyBtn>
+  </form>);
+}
+
+function OwnerAbuse({ data, run }: { data: R; run: OwnerRun }) {
+  const [form, setForm] = useState({ value: "", reason: "" });
+  return (<div className="grid grid-2" style={{ alignItems: "start" }}>
+    <form className="card" onSubmit={async (e) => {
+      e.preventDefault();
+      const r = await run({ action: "o.blocked-add", ...form }, "Identity blocked from new signups.");
+      if (r) setForm({ value: "", reason: "" });
+    }}>
+      <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Abuse controls</h2>
+      <p className="muted small">Block an email or whole domain from new platform/panel signups. Suspend abusive panels from Tenants.</p>
+      <Field label="Email or domain"><input className="input" name="value" spellCheck={false} required value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} placeholder="spam@example.com or example.com…" /></Field>
+      <Field label="Reason"><input className="input" name="reason" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></Field>
+      <button className="btn btn-danger">Block signup</button>
+    </form>
+    <div className="card"><h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Blocked identities</h3>
+      {(data.blocked ?? []).length === 0 ? <Empty title="Nothing blocked." /> : data.blocked.map((b: R) => (
+        <div key={b.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "9px 0" }}>
+          <div><strong>{b.value}</strong> <span className="chip">{b.kind}</span>
+            <div className="small muted">{b.reason} · {dateStr(b.created_at)}</div></div>
+          <button className="btn btn-sm" onClick={() => run({ action: "o.blocked-delete", blockedId: b.id }, "Block removed.")}>Unblock</button>
+        </div>))}
+    </div>
+  </div>);
+}
+
+function OwnerAudit({ data }: { data: R }) {
+  const [search, setSearch] = useState("");
+  const rows: R[] = (data.audit ?? []).filter((a: R) => `${a.action} ${a.detail}`.toLowerCase().includes(search.toLowerCase()));
+  return (<div className="card">
+    <div className="grid grid-2">
+      <Field label="Search audit log"><input className="input" name="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Action or detail…" /></Field>
+      <div className="row" style={{ alignSelf: "end", marginBottom: 14 }}>
+        <button className="btn" onClick={() => downloadCsv("audit.csv",
+          [["date", "actor", "action", "tenant", "detail"], ...rows.map((a) => [a.created_at, a.actor_id, a.action, a.tenant_id, a.detail])])}>Export audit CSV</button>
+        <button className="btn" onClick={() => downloadCsv("platform-transactions.csv",
+          [["date", "tenant", "type", "amount", "balance_after", "reason"],
+           ...(data.platformTx ?? []).map((x: R) => [x.created_at, x.tenant_id, x.type, x.amount, x.balance_after, x.reason])])}>Export wallet CSV</button>
+      </div>
+    </div>
+    {rows.length === 0 ? <Empty title="Nothing logged here." /> : (
+      <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Action</th><th>Detail</th></tr></thead>
+        <tbody>{rows.map((a) => <tr key={a.id}><td>{dateStr(a.created_at)}</td><td><code>{a.action}</code></td><td>{a.detail}</td></tr>)}</tbody></table></div>)}
   </div>);
 }

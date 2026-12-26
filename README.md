@@ -1,118 +1,138 @@
 # PanelForge — SMM Panel Builder Platform
 
-A multi-tenant SaaS where anyone can create their own branded SMM panel without
-coding: platform owner → tenants (panel owners) → customers. Original code,
-text and design. Built fresh; it shares nothing with the earlier single-panel
-project.
+Multi-tenant SaaS: anyone creates their own branded SMM panel without coding.
+Three levels: **platform owner** (runs PanelForge) → **tenant** (owns a panel) →
+**customer** (registers on a panel, adds funds, orders).
 
-## What works
+Live: https://smm-panel-builder.vercel.app · Repo: `aretx5/SMMPanelBuilder`
+The old single SMM panel (`aretx5/SmmPanel`) is a separate project, untouched.
 
-- **Main website**: home, features, themes gallery (6 original themes, light/dark
-  preview), pricing from the live `plans` table, FAQ, docs/API docs, contact
-  (delivers to owner notifications), Terms/Privacy/Refund.
-- **Panel creation wizard**: name, subdomain with live availability + reserved-name
-  blocking, theme, accent colour, language, currency, live preview, publish.
-  One panel per account by default; owner can raise the limit.
-- **Tenant resolution**: custom domain or `slug.<NEXT_PUBLIC_BASE_DOMAIN>`
-  hostname, plus `/panel/[slug]` path fallback that works on a plain Vercel domain.
-- **Customer panel**: dashboard, new order (search, min/max, server-priced total),
-  mass order, orders with cancel/refill, services, add funds (Easypaisa / JazzCash /
-  bank / manual crypto proof + admin approval), coupons, transaction history with
-  CSV export, support tickets, profile, password change, API key (hashed, shown once),
-  referrals, in-app notifications, multi-currency display.
-- **Tenant admin**: revenue/cost/profit/deposit stats + 14-day chart, customers
-  (balance adjust with ledger reason, suspend), providers (AES-256-GCM encrypted
-  keys, test/balance, SMM API v2 import with markup), services/categories CRUD +
-  bulk markup + custom/manual services with packages, orders (complete / in-progress /
-  partial refund / cancel+refund / provider sync), payments approve/reject, coupons,
-  tickets, settings (theme, announcement, payment details, WhatsApp/Telegram),
-  custom domain add with exact DNS records + real DNS verification.
-- **Owner panel**: platform stats, tenants (suspend, plan change, platform-balance
-  adjustment with reason, panel limit), plan editor, audit log. Opening a tenant's
-  admin as owner is audit-logged and stated in the Terms.
-- **Money**: USD `numeric(18,6)`, integer micro-unit arithmetic, append-only ledger
-  with before/after, order = one transaction (lock wallet → check → deduct → ledger →
-  create), idempotency keys, refunds and payment credits exactly once, balance never
-  negative (DB check constraint + tests). Free-plan commission (5%) is taken only on
-  completed orders, exactly once.
-- **Panel API**: `POST /api/v2` per panel (host-resolved, or `?panel=slug`) with
-  `services / balance / add / status / refill / cancel`. Provider and cost never exposed.
-- **Providers**: standard SMM API v2 (`services, balance, add, status, refill, cancel`),
-  15s timeout; a timed-out `add` marks the order `needs_review` and is never resent.
-  Private-address provider URLs are blocked.
-- **Currencies**: rates fetched from `https://open.er-api.com/v6/latest/USD`
-  (ExchangeRate-API, attribution in Privacy), cached 12h, last-good fallback.
+## Money model
 
-## Run locally (demo mode)
+- Free create + free trial orders (owner-configurable, default 10).
+- Activation top-up (owner-configurable, default **$10**) into the tenant platform
+  wallet: tenant submits proof in Admin → My Wallet / Commission, owner approves,
+  credit exactly once, auto-activates at the fee.
+- **5% commission only on completed orders** (plan rate or per-tenant custom %),
+  auto-deducted from the platform wallet with a commission ledger.
+- Low-wallet warning; new orders pause **before** customer charge when the wallet
+  cannot cover estimated commission.
+- Customer wallet USD `numeric(18,6)`, append-only ledger, server pricing,
+  idempotency, exactly-once refunds/credits, never negative.
+- Provider timeout on `add` → `needs_review`, never auto-resent.
+
+## Platform website
+
+Home (hero + pure-CSS dashboard mockup, honest live counts, speed/features/
+design/ecosystem, activation+commission pricing, themes showcase, how-it-works,
+use-cases, FAQ), Features, Themes (desktop/mobile + light/dark previews),
+Pricing, FAQ, Docs/API, Contact, legal pages. Branded loading/skeletons,
+button loading states everywhere.
+
+## Themes & tenant landing
+
+Six layout themes (sidebar / dark sidebar / top-bar / icon rail / compact /
+wide; density, typography, radius, sidebar colours; light+dark) and six landing
+layouts (classic, centred, shop, bold, minimal, price-first split). Picker with
+live desktop/mobile preview in wizard + Admin → Design, applies instantly.
+Landing: real services/prices, stats, why-us, payment methods, FAQ, login/signup,
+optional fast/guest order + child-panel offer, announcement, targeted pop-up,
+WhatsApp float, socials, GA/Pixel when saved, custom pages in footer.
+
+## Subdomain-first hosting
+
+Hostname resolution: `<slug>.<base-domain>` → panel, `.../admin` → tenant admin,
+verified custom domain → panel. `/panel/[slug]` only silent fallback for hosts
+without wildcard DNS (current `*.vercel.app`). Wizard/admin/My Panels show the
+subdomain address prominently.
+
+True subdomains need the owner's own domain (impossible on `*.vercel.app`):
+1. Vercel → Settings → Domains: add `yourdomain.com` + `*.yourdomain.com`.
+2. DNS `A @ 76.76.21.21`, `CNAME * cname.vercel-dns.com` (or records Vercel shows).
+3. `NEXT_PUBLIC_BASE_DOMAIN=yourdomain.com` in Vercel env + redeploy. Zero code change.
+4. Commercial wildcard/custom domains may need a paid Vercel plan.
+
+Tenant custom domain: Admin → Domain, exact CNAME/TXT records, live verification.
+Optional `VERCEL_TOKEN` + `VERCEL_PROJECT_ID` auto-attaches domains to Vercel.
+
+## My Panels
+
+Status, address, wallet, activation/trial, low warning, today's orders/revenue,
+setup checklist deep-links, top-up history, plan & billing.
+
+## Tenant admin (SocPanel-style nav)
+
+Main: Dashboard, Users, Orders, Services, Support, Statistics, Top Providers.
+Setup: General, Providers, Payment Methods, Design, Managers, Language,
+Support & FAQ, Integrations, Notifications.
+Grow: Promocodes, Pop-ups, Announcements, Child Panels, Pages, Domain.
+Money & API: My Wallet / Commission, Drip-feed, API Settings.
+
+- Orders: status tabs, search/sort/pagination/CSV, profit/cost/commission,
+  complete/in-progress/sync/resend/change-provider+resend/cancel+refund/
+  partial+refund/refund reason/start-remains/refill/order-log timeline.
+- Services: profit calculator, types, refill/cancel/drip toggles, category
+  reorder, bulk enable/disable/markup/move, CSV, custom services.
+- Providers: test+live balance, import/sync markup + price-rise warning,
+  priority, low-balance alerts, API error log, Top Providers connect pre-fill.
+- Users: tabs/CSV/add user/funds with reason/discount %/ban/reset/login-as
+  (audit+banner)/bulk ban/message/email/export.
+- Payments: transactions approve/reject/CSV; manual Easypaisa/JazzCash/bank/
+  crypto or Stripe/PayPal/NOWPayments gateway, fee/bonus/min/max/countries,
+  encrypted keys, verified webhook exactly-once credit.
+- Promocodes: balance/deposit-bonus, percent/amount, min, expiry, max total/
+  per-user, first-deposit-only. Pop-ups: target/schedule/stats.
+- Child Panels: sell sub-panels (price/commission/markup), customer buy flow,
+  copied catalogue; child fulfilment manual unless child connects a provider.
+- Managers: invite + server-enforced per-area permissions + audit.
+- Pages CRUD, Statistics range/cards/chart/CSV, Integrations (WhatsApp/Telegram/
+  socials/GA/Pixel/SMTP/webhook/bot + test buttons), Notifications matrix,
+  Support categories/priorities/canned replies, Language RTL + currencies.
+
+## Customer panel
+
+Dashboard (guest confirm, favourites), New/Mass/Drip-feed orders, Orders tabs/CSV,
+Services favourites/flags, Add funds (manual/gateway/promo/verify), History CSV,
+Affiliate, Child Panel, API, Support, Settings (profile/currency/language/
+password/API key/2FA/notification prefs). PWA manifest + service worker
+(static cache, network-first, API never cached, offline fallback).
+
+## APIs
+
+- Reseller `POST /api/v2`: services/balance/add (+drip runs/interval)/status/
+  refill/cancel, multi `orders=` up to 100, flags, idempotency.
+- Tenant Admin API `POST /api/admin-api?panel=slug` + `x-admin-api-key`:
+  stats/wallet/orders/users/services/order-complete/order-cancel.
+- Provider calls logged without keys.
+
+## Owner panel
+
+GMV/commission dashboard + chart/CSV, tenants (wallet/trial/custom commission/
+login-as/suspend/plan/balance/limit), top-up approvals, Top Providers manager,
+plans & activation settings, broadcast, abuse blocklist, audit + exports.
+
+## Stack & security
+
+Next.js App Router, TypeScript strict, Tailwind, lucide, Neon PostgreSQL
+(pooled + Pool transactions), Drizzle mirror, PGlite demo mode without
+`DATABASE_URL`. Additive idempotent schema auto-created; `schema.sql` mirrors it.
+Hashed passwords, httpOnly sessions, AES-256-GCM secrets, tenant scoping
+(same email per panel), SSRF guard, audit log. Custom auth (not Better Auth);
+no Google login/email verification/self-service reset/file uploads yet.
+
+## Run
 
 ```bash
 npm install
-npm run dev        # http://localhost:3000
+npm run dev     # demo mode, seeded DemoBoost panel
+npm test        # 69 core tests
+npm run typecheck && npm run lint && npm run build
 ```
 
-Without `DATABASE_URL` the app uses an embedded Postgres (PGlite) with the same
-SQL as Neon, seeded with a demo panel. Demo data resets on restart.
+Demo logins (local only): owner `owner@panelforge.local`/`Owner123!`,
+tenant `tenant@demo.local`/`Tenant123!`, customer `customer@demo.local`/
+`Customer123!` on `/panel/demo`.
 
-Demo logins (demo mode only):
-
-| Role | Email | Password | Where |
-|---|---|---|---|
-| Owner | `owner@panelforge.local` | `Owner123!` | `/login` → `/owner` |
-| Tenant | `tenant@demo.local` | `Tenant123!` | `/login` → `/dashboard`, admin at `/panel/demo/admin` |
-| Customer | `customer@demo.local` | `Customer123!` | `/panel/demo` (balance $25, coupon `WELCOME1`) |
-
-## Production: Neon + Vercel
-
-1. Create a **new** Neon project/database for this platform (do not reuse another
-   project's database). Copy the **pooled** connection string (`-pooler` in host).
-2. Create a Vercel project from this repo and set env vars from `.env.example`:
-   `DATABASE_URL` (pooled), `DATABASE_URL_UNPOOLED` (direct, migrations only),
-   `OWNER_EMAIL`, `OWNER_PASSWORD`, `OWNER_NAME`, `ENCRYPTION_KEY` (long random),
-   `CRON_SECRET`, `NEXT_PUBLIC_SITE_URL`.
-3. Deploy. Tables auto-create idempotently on first load and the owner is seeded
-   from env. `schema.sql` is the same schema if you prefer running it yourself
-   (use the direct connection for DDL).
-4. Check `https://your-domain/api/health` → `{"ok":true,"mode":"neon"}`.
-5. Change the owner password after first login (Account flows / support reset),
-   and never paste secrets in chat — Vercel env only.
-
-### Domains
-
-- Path mode works immediately: `your-project.vercel.app/panel/<slug>`.
-- Subdomains: add wildcard `*.<your-domain>` in Vercel Domains and set
-  `NEXT_PUBLIC_BASE_DOMAIN=<your-domain>`. Tenant panels then resolve by hostname.
-- Custom domains: tenant adds the domain in admin; the app shows exact CNAME + TXT
-  records and verifies real DNS. Set `VERCEL_TOKEN` + `VERCEL_PROJECT_ID` to have
-  the app add domains to the Vercel project automatically; otherwise add them in
-  Vercel manually. **Commercial wildcard/custom-domain use needs a paid Vercel plan.**
-
-### Cron
-
-`vercel.json` runs `GET /api/cron/sync` daily (Hobby limit): syncs open provider
-orders and refreshes currency rates. For faster sync use an external scheduler
-(e.g. cron-job.org) calling `POST /api/cron/sync` with
-`Authorization: Bearer <CRON_SECRET>` every few minutes.
-
-### Webhooks / payments
-
-Customer payments are manual-proof + admin approval; approval credits exactly once
-(ledger reference `payment:<id>`), so double-clicks/retries cannot double-credit.
-There is no card gateway automation yet — see PROGRESS.md for the honest list.
-
-## Tests & checks
-
-```bash
-npm run typecheck
-npm run lint
-npm test           # tenant isolation, parallel wallet, idempotency, commission
-npm run build
-```
-
-## Security notes
-
-- Passwords: scrypt hashes. Sessions: random tokens, SHA-256 hashed at rest,
-  httpOnly cookies (Secure on HTTPS). Customer API keys hashed, shown once.
-- Provider keys: AES-256-GCM with `ENCRYPTION_KEY` (required when `DATABASE_URL` set).
-- Every tenant query is scoped by `tenant_id` on the server; the browser is never
-  trusted for price, role, balance or tenant. RLS policies are included in
-  `schema.sql` for a least-privilege role — see PROGRESS.md before enabling FORCE.
+Env: `.env.example`. Tenant keys pasted in tenant admin only. Cron daily in
+`vercel.json`; external scheduler every few minutes with `CRON_SECRET` for
+minute-level drip-feed/provider sync.

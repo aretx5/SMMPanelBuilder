@@ -1,110 +1,161 @@
-# PROGRESS — PanelForge SMM Panel Builder
+# PanelForge V2 — Progress, Audit & Honest Limits
 
-Brand-new project in `~/workspace/projects/SMMPanelBuilder`. The old single-panel
-project (`~/workspace/projects/SMMPanel`, repo `aretx5/SmmPanel`) was not touched,
-reused, pushed to, or deployed over. Target repo (parent pushes): `aretx5/SMMPanelBuilder`.
+Date: 26 December 2026. Repo `aretx5/SMMPanelBuilder`, live V1 at
+https://smm-panel-builder.vercel.app (Neon connected). V2 in this folder is
+**not pushed/deployed by the builder** — parent pushes + deploys after report.
+Old single panel `aretx5/SmmPanel` untouched.
 
-## Skills used (installed inspect-only, no scripts run)
+## 1. Audit result (before V2 checklist work)
 
-Already local, read before building:
-- `frontend-design` (Anthropic skills) — distinctive, non-templated design direction.
-- `ui-ux-pro-max` — accessibility/touch/responsive rules (44px targets, no horizontal scroll, SVG icons).
-- `impeccable` — craft/operate-mode guidance.
+V1 backend was strong (ledger money, tenant isolation, orders, provider
+submit/sync, manual payments, drip-feed, themes/landing/subdomain logic) but
+Anas rejected the design as not SocPanel-like, and the JSON checklist exposed
+missing management depth: activation/trial wallet model, SocPanel nav,
+statistics, top providers, managers, pop-ups manager, child panels, pages,
+gateway payments, full promocode rules, order resend/change-provider/log,
+service profit calculator/bulk/reorder, user discount/login-as/bulk, provider
+priority/low alerts/logs, guest order, favourites, affiliate, 2FA, PWA,
+Admin API, multi-order API v2, owner GMV/custom commission/top-ups/broadcast/
+abuse. Four UI/API mismatches were also found and fixed (integrations social
+field names, domain DNS response shape, announcement message, owner activate
+flag). PROGRESS/README were stale V1 and are rewritten here.
 
-Installed 2026-12-26 into `~/workspace/custom-skills/<name>/` (SKILL.md + references + SOURCE.md):
-- `react-best-practices` — https://github.com/vercel-labs/agent-skills/tree/main/skills/react-best-practices — MIT.
-- `web-design-guidelines` — https://github.com/vercel-labs/agent-skills/tree/main/skills/web-design-guidelines — MIT.
-  Applied: labels on all fields, aria-labels on icon buttons, focus-visible rings,
-  tabular numbers, empty states, reduced-motion, semantic buttons/links.
-- `neon-postgres` — https://github.com/neondatabase/agent-skills/tree/main/skills/neon-postgres — Apache-2.0.
-  Applied: pooled `DATABASE_URL` for app traffic, direct `DATABASE_URL_UNPOOLED`
-  for migrations/DDL, `@neondatabase/serverless` Pool for transactions.
+## 2. Features added by section (V2)
 
-SocPanel research (parent, public pages): no-code panel builder, 5% commission on
-completed orders, $10 activation, 200+ payment systems, 20+ languages, promo codes,
-drip-feed, custom domain, themes/colours/HTML editor, provider list/API.
-PanelForge is an original alternative: own name, copy, themes and code.
+### Design / landing / themes / loading
+- Platform landing redesign: sticky nav, hero + pure-CSS dashboard mockup,
+  honest live stats, speed/features/design/ecosystem, activation/commission
+  pricing, themes showcase, how-it-works, use-cases (no fake testimonials),
+  FAQ, CTA/footer. Flat colours, no AI gradients, lucide SVG icons.
+- Tenant landing: 6 layouts, real prices/stats, FAQ, auth, guest order,
+  child-panel CTA, popup, WhatsApp/socials/GA/Pixel, custom pages footer.
+- 6 layout themes (sidebar/dark-sidebar/topbar/rail/compact/wide, density,
+  typography, radius) light+dark, live desktop/mobile preview in wizard/admin.
+- Branded boot loading, skeletons, empty/error states, BusyBtn spinners,
+  mobile drawer + bottom nav, 44px targets.
 
-## Done and verified
+### Subdomains
+- Hostname-first resolution (`src/lib/host.ts` + proxy rewrite): subdomain →
+  panel, `/admin` → tenant admin, custom domain → panel. `/panel/[slug]` only
+  silent fallback. Address shown as subdomain everywhere.
+- Verified locally: `Host: demo.localhost:3100` serves DemoBoost landing and
+  `/admin` 200. True wildcard needs owner's domain (see Keys).
 
-- Main website, wizard, customer panel, tenant admin, owner panel, panel API v2 —
-  see README "What works". Every visible button/form is wired to a real action;
-  unbuilt features are absent from the UI, listed below.
-- Demo mode (embedded Postgres, seeded) and Neon mode (Pool + transactions) share
-  the same SQL; tables auto-create idempotently; `schema.sql` delivered.
-- Money: numeric(18,6), micro-unit arithmetic, append-only ledger, one-transaction
-  orders, idempotency, exactly-once refund/credit/commission, provider timeout →
-  `needs_review` (never auto-resent), SSRF guard on provider URLs.
-- Custom domain: exact DNS records shown, real TXT+CNAME verification, optional
-  Vercel Domains API when `VERCEL_TOKEN`/`VERCEL_PROJECT_ID` are set; status is
-  never faked as verified.
-- Currency rates: live fetch from open.er-api.com verified during smoke test,
-  12h cache, last-good fallback, no hardcoded rates.
+### Money model
+- Free trial (default 10 orders, owner-configurable) → $10 activation top-up
+  (owner-configurable) → 5% commission only on completed orders from platform
+  wallet + ledger; custom per-tenant commission %; low-wallet warning; orders
+  pause before customer charge when commission cannot be covered.
+- My Panels: status/wallet/today/checklist deep-links/top-ups/billing.
 
-Verification (26 Dec 2026, this machine):
+### Tenant admin
+SocPanel nav (Main/Setup/Grow/Money & API) with Dashboard, Users, Orders,
+Services, Support, Statistics, Top Providers, General, Providers, Payment
+Methods, Design, Managers, Language, Support & FAQ, Integrations,
+Notifications, Promocodes, Pop-ups, Announcements, Child Panels, Pages,
+Domain, My Wallet/Commission, Drip-feed, API Settings. Search/filter/sort/
+pagination/CSV/bulk where listed in README. Order actions incl. resend,
+change-provider, partial/cancel refund + reason, counts, refill, log timeline.
+Service profit calculator/reorder/bulk/toggles/types. Provider priority/low
+alerts/logs/price-rise warning. User discount/login-as/bulk. Gateway payment
+methods with encrypted keys + webhook URL. Full promocode rules. Popup
+targeting/schedule/stats. Child panel selling. Managers permissions enforced
+server-side. Pages CRUD. Statistics reconciled + CSV. Integrations SMTP/
+webhook/Telegram bot with real test sends. Notification matrix saved.
+
+### Customer
+Guest/fast order, favourites, affiliate, child panel buy/list, discount-aware
+ordering, orders tabs/CSV, funds promo/gateway/verify, ticket category/
+priority, Settings 2FA TOTP + notification prefs + language/currency, PWA
+service worker + manifest, impersonation banner, custom page route.
+
+### APIs
+Panel `/api/v2` all actions incl. multi-status/cancel/refill up to 100 and
+drip-feed. Tenant Admin API separate hashed key. Provider error log.
+
+### Owner
+GMV/commission dashboard + 90-day chart/CSV, tenant wallet/trial/custom
+commission/login-as-tenant, top-up approve/reject, Top Providers manager,
+plans/activation/trial/low settings, broadcast, abuse blocklist, audit/exports.
+
+### Schema
+Additive/idempotent only (74 ADD COLUMN IF NOT EXISTS + new tables:
+order_events, provider_logs, favorites, popups, tenant_pages, tenant_managers,
+top_providers, platform_topups, child_panel_purchases, blocked_identities,
+promo_uses, guest_orders). Existing Neon data compatible; existing tenants
+get trial allowance, not falsely activated. `schema.sql` regenerated
+(36 tables incl. RLS section).
+
+## 3. Keys still needed + exact paste place
+
+- **True subdomains:** owner attaches domain + `*.domain` in Vercel Settings →
+  Domains; DNS `A @ 76.76.21.21`, `CNAME * cname.vercel-dns.com` (or Vercel's
+  records); set `NEXT_PUBLIC_BASE_DOMAIN=domain` in Vercel env, redeploy.
+  Impossible on `*.vercel.app`; commercial wildcard may need paid Vercel plan.
+- **Tenant custom domain:** Admin → Domain (records shown, verify).
+  Optional platform env `VERCEL_TOKEN` + `VERCEL_PROJECT_ID` in Vercel.
+- **Provider API:** Admin → Providers / Top Providers → Connect. Paste API URL
+  + key there (encrypted).
+- **Stripe:** Admin → Payment Methods → Stripe method: secret key + webhook
+  secret. Webhook URL shown on save → paste in Stripe dashboard.
+- **PayPal:** Admin → Payment Methods → PayPal: client ID/secret/webhook ID/mode.
+  Webhook URL shown on save → paste in PayPal dashboard.
+- **NOWPayments crypto:** Admin → Payment Methods → Crypto gateway: API key +
+  IPN secret. IPN callback auto-set on invoice.
+- **SMTP:** Admin → Integrations → SMTP host/port/user/password/from/secure.
+- **Telegram bot:** Admin → Integrations: bot token + chat ID, then Test.
+- **Webhook:** Admin → Integrations: URL + signing secret, then Test.
+- **GA / Meta Pixel:** Admin → Integrations IDs (render only when set).
+- **Cron:** `CRON_SECRET` in Vercel env; external scheduler POST
+  `/api/cron/sync` with bearer secret every few minutes for minute-level
+  drip-feed/provider sync (Vercel cron in repo is daily).
+- **Neon rotation:** chat-shared Neon password must be rotated in Neon;
+  new `DATABASE_URL` only in Vercel env, never chat.
+
+## 4. Test proof (this build, local demo mode)
+
 - `npm run typecheck` — pass.
-- `npm run lint` — 0 errors, 3 warnings (intentional full-page reload after auth/logout).
-- `npm test` — **18/18 pass**: reserved/taken slugs, one-panel limit, same email on
-  two panels, cross-tenant order/refund/payment blocked, 20 parallel $1 orders on
-  $10 → exactly 10 succeed and balance ends at 0, ledger never negative, idempotent
-  order charged once, min-qty server enforcement, refund/payment credited exactly
-  once, 5% commission exactly once, provider private-address blocked.
-- `npm run build` — pass (Next.js 16.5.3, 17 routes).
-- HTTP smoke against production build — **39/39 pass**: all marketing/auth/panel/
-  admin/owner/legal pages 200, plans, slug check, demo services, rates, customer/
-  tenant/owner login, order placement, API key + `/api/v2` balance/services/status,
-  bad key rejected, admin completes order, new signup → wizard → panel → admin,
-  customer blocked from admin (403).
-- Mobile: bottom navigation + sidebar, tables scroll inside wrappers,
-  `overflow-x: clip` on html/body, 44px touch targets. Not screenshot-verified on a
-  real phone (no browser in this environment) — Anas's phone test is the verdict.
+- `npm run lint` — 0 errors, 14 warnings (intentional full-page reloads after
+  auth/impersonation, unused-var style warnings).
+- `npm test` — **69/69 pass**: isolation, parallel orders never negative,
+  idempotency, refunds, payment exactly-once, commission, SSRF, subdomain
+  parsing, themes, popup schedule/targeting, drip split/per-run charge,
+  payment bonus, trial gate, activated wallet, low-wallet pause, discount,
+  custom commission, refund reason, order events, fee+promo+referral,
+  child panel buy/idempotent/catalogue, TOTP login gate, blocked domain,
+  ledger/commission reconciliation.
+- `npm run build` — pass (14 routes incl. `/panel/[slug]/page/[page]`).
+- HTTP smoke vs production build — **84/84 pass**: public pages, stats, demo
+  payload, signup/wizard, My Panels, top-up→owner approve→activation $10 once,
+  admin payload, service, Stripe method save (no secret echo), popup+stats,
+  page route, child settings, top provider, customer funds promo $60, favourite,
+  order/mass/drip/ticket, complete→$0.10 commission, counts/partial, API v2
+  balance/services/add/multi-status/multi-cancel/drip, Admin API + wrong key,
+  child buy, guest order→approve→confirm, manager allowed/forbidden 403,
+  login-as + stop, custom commission, broadcast, abuse block, Stripe webhook
+  signature accept/reject, customer blocked from admin/owner.
+- Subdomain Host-header check via curl: landing + admin 200 on
+  `demo.localhost`. **Not screenshot-verified** (no browser tooling here);
+  Anas's phone test is the visual verdict. No console-error claim.
 
-## Honest deviations / not yet built
+## 5. What is NOT done / honest limits
 
-- **Auth is custom** (scrypt + hashed session tokens), **not Better Auth**.
-  No Google login, email verification, self-service password reset (support reset
-  via contact), or TOTP 2FA yet.
-- **Payments**: manual Easypaisa/JazzCash/bank/crypto proof + approval only.
-  No Stripe/PayPal/crypto-gateway automation, no custom gateway builder, no
-  inbound payment webhooks yet. Approval credit is idempotent by ledger reference.
-- **Files/uploads**: none. Payment proof is a transaction-ID text field; no logos,
-  banners, ticket attachments, delivery files, R2/Blob storage yet.
-- **Push/PWA**: manifest + in-app notifications only; no Web Push service worker yet.
-- **Themes**: 6 original themes change palette/typography/radius; layout is shared.
-  No drag-and-drop page builder, blog, menus, popups, visual editor, or custom
-  design/CSS upload yet. Announcements + settings cover the basics.
-- **Custom services**: create/list/order with packages text and manual status flow
-  (complete/partial/cancel). No form builder, order chat, delivery files, revisions,
-  or digital stock yet.
-- **Not in UI**: drip-feed, subscriptions, scheduled orders, staff roles/permissions,
-  favourites, reviews, referral bonuses (referral code + count only), email/SMTP,
-  Telegram bot alerts, GA/Meta Pixel, live chat (WhatsApp/Telegram links only),
-  IP blocking, fraud queue, impersonation-as-customer (owner can open tenant admin,
-  audit-logged; no banner session).
-- **Urdu**: RTL direction switch works; UI text is English, not translated yet.
-- **RLS**: policies are in `schema.sql` but not auto-applied or FORCEd; isolation is
-  enforced in server queries and proven by tests. To enforce RLS, use a non-owner
-  DB role, set `app.tenant_id` per transaction, then `FORCE ROW LEVEL SECURITY`.
-- **Drizzle**: schema mirror in `src/db/schema.ts` + `drizzle.config.ts`; runtime
-  uses parameterised SQL through the Neon Pool so demo and Neon share one path.
-- **Plan billing**: plans/commission/platform balance are real; collecting monthly
-  plan payment is manual (owner applies plan after payment confirmation).
-- Live provider, real custom domain, and Neon production mode were **not**
-  live-tested here (no keys/domain/DB provided); code paths are implemented and
-  fail honestly. First real test: deploy with Neon env, connect one provider,
-  place one small order.
-
-## How to run / test
-
-```bash
-npm install && npm run dev     # demo mode, seeded logins in README
-npm run typecheck && npm run lint && npm test && npm run build
-```
-
-## Next step needed from Anas
-
-Parent pushes this folder to `aretx5/SMMPanelBuilder` and deploys to Vercel.
-Anas then needs (in Vercel/Neon only, never chat): a **new Neon database** for this
-platform, env vars from `.env.example` (owner email/password, `ENCRYPTION_KEY`,
-`CRON_SECRET`), and later a domain for subdomains/custom domains (paid Vercel plan
-for commercial use). Provider API key goes in tenant admin, not chat.
+- Gateway checkout/webhooks coded (Stripe signature smoke-tested with dummy
+  secret) but **not live-tested with real Stripe/PayPal/NOWPayments keys**.
+  NOWPayments signature uses top-level sorted JSON; verify with a real IPN.
+- SMTP/Telegram/webhook test actions coded, not live-tested with real
+  server/bot/endpoint. Notification matrix saved; full email/Telegram/webhook
+  dispatch for every event is not wired (in-app is; bulk email uses SMTP).
+- Child panels: copied catalogue + manual fulfilment; **no parent-provider
+  auto-forwarding**. Provider **automatic fallback** not implemented (priority
+  ordering + manual resend/change-provider instead).
+- Language switcher/RTL works; full UI translation for all languages incomplete.
+- PWA offline shell only; no Web Push. No file uploads, Google login, email
+  verification, self-service password reset. Custom auth, not Better Auth.
+- RLS policies present but not FORCE-enabled; server tenant scoping is primary.
+- Plan monthly payment collection manual/owner-applied.
+- Minute-level drip-feed depends on external cron frequency.
+- Manager admin GET returns full payload; actions are permission-enforced
+  server-side and UI sections should be treated as visible-but-guarded.
+- Demo seed panel is activated with $25 platform balance for trying flows;
+  production tenants follow trial→activation.

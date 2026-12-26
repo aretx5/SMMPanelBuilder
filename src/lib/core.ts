@@ -1,7 +1,8 @@
 import { query, one, tx, type Row, type QueryFn } from "./db";
-import { id, token, sha256, hashPassword, verifyPassword, encryptSecret, decryptSecret } from "./crypto";
+import { id, token, sha256, hashPassword, verifyPassword, encryptSecret, decryptSecret, verifyTotp } from "./crypto";
 import { toMicro, fromMicro, chargeFor } from "./money";
-import { RESERVED } from "./themes";
+import { RESERVED, themeBySlug } from "./themes";
+import { parseTenantHost, panelAddress } from "./host";
 
 export class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 export const s = (v: unknown) => (v == null ? "" : String(v));
@@ -25,12 +26,15 @@ async function makeSession(userId: string): Promise<string> {
   await query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2, now() + interval '30 days')", [sha256(raw), userId]);
   return raw;
 }
-export const publicUser = (u: Row) => ({ id: u.id, email: u.email, name: u.name, role: u.role, tenant_id: u.tenant_id, panel_limit: u.panel_limit, referral_code: u.referral_code, currency: u.currency, language: u.language, status: u.status });
+export const publicUser = (u: Row) => ({ id: u.id, email: u.email, name: u.name, role: u.role, tenant_id: u.tenant_id, panel_limit: u.panel_limit, referral_code: u.referral_code, currency: u.currency, language: u.language, status: u.status, discount_pct: u.discount_pct ?? 0, totp_enabled: Boolean(u.totp_enabled) });
 
 async function createUser(email: string, name: string, password: string, role: string, scope: string, tenantId: string | null, refCode?: string): Promise<Row> {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Enter a valid email address.");
   if (password.length < 8) throw new HttpError(400, "Password must be at least 8 characters.");
   if (!name.trim()) throw new HttpError(400, "Enter your name.");
+  const blocked = await one("SELECT id FROM blocked_identities WHERE (kind='email' AND value=$1) OR (kind='domain' AND value=$2)",
+    [email, email.split("@")[1] || ""]).catch(() => null);
+  if (blocked) throw new HttpError(403, "Registration is not available for this email. Contact support.");
   let referredBy: string | null = null;
   if (refCode) {
     const ref = await one("SELECT id FROM users WHERE referral_code=$1 AND scope_key=$2", [refCode.trim().toUpperCase(), scope]);
@@ -56,38 +60,121 @@ export async function signupCustomer(slug: string, email: string, name: string, 
   const user = await createUser(cleanEmail(email), name, password, "customer", s(tenant.id), s(tenant.id), refCode);
   return { user: publicUser(user), session: await makeSession(s(user.id)), tenant: publicTenant(tenant) };
 }
-export async function login(scopeSlug: string | null, email: string, password: string) {
+export async function login(scopeSlug: string | null, email: string, password: string, totpCode = "") {
   let scope = "platform"; let tenant: Row | null = null;
   if (scopeSlug) { tenant = await tenantBySlug(scopeSlug); scope = s(tenant.id); }
   const user = await one("SELECT * FROM users WHERE email=$1 AND scope_key=$2", [cleanEmail(email), scope]);
   if (!user || !verifyPassword(password, s(user.password_hash))) throw new HttpError(401, "Email or password is incorrect.");
   if (user.status !== "active") throw new HttpError(403, "This account is suspended. Contact support to appeal.");
+  if (user.totp_enabled) {
+    let secret = "";
+    try { secret = decryptSecret(s(user.totp_secret_enc)); } catch { secret = ""; }
+    if (!verifyTotp(secret, totpCode)) throw new HttpError(401, "Enter the 6-digit code from your authenticator app.");
+  }
   return { user: publicUser(user), session: await makeSession(s(user.id)), tenant: tenant ? publicTenant(tenant) : null };
 }
 export async function logout(raw: string | undefined) {
   if (raw) await query("DELETE FROM sessions WHERE token_hash=$1", [sha256(raw)]);
 }
 
+export const baseDomain = () => (process.env.NEXT_PUBLIC_BASE_DOMAIN || "").trim().toLowerCase();
 export const publicTenant = (t: Row) => ({
   id: t.id, name: t.name, slug: t.slug, theme: t.theme, accent: t.accent, language: t.language,
   currency: t.currency, status: t.status, plan_id: t.plan_id, custom_domain: t.custom_domain,
   domain_status: t.domain_status, announcement: t.announcement, payment_details: t.payment_details,
   whatsapp: t.whatsapp, telegram: t.telegram, markup_pct: t.markup_pct, platform_balance: t.platform_balance,
   owner_user_id: t.owner_user_id, created_at: t.created_at,
+  landing_layout: s(t.landing_layout) || themeBySlug(s(t.theme)).landing,
+  logo_text: t.logo_text || "", hero_title: t.hero_title || "", hero_subtitle: t.hero_subtitle || "",
+  faq_json: t.faq_json || "", min_deposit: t.min_deposit ?? "1",
+  ga_id: t.ga_id || "", meta_pixel_id: t.meta_pixel_id || "",
+  social_instagram: t.social_instagram || "", social_tiktok: t.social_tiktok || "",
+  social_youtube: t.social_youtube || "", social_facebook: t.social_facebook || "",
+  support_email: t.support_email || "", activated_at: t.activated_at ?? null,
+  parent_tenant_id: t.parent_tenant_id ?? null,
+  child_panel_enabled: Boolean(t.child_panel_enabled), child_panel_price: t.child_panel_price ?? "25",
+  child_panel_commission_pct: t.child_panel_commission_pct ?? "5", child_panel_markup_pct: t.child_panel_markup_pct ?? "20",
+  guest_order_enabled: Boolean(t.guest_order_enabled), referral_bonus_pct: t.referral_bonus_pct ?? "0",
+  low_balance_threshold: t.low_balance_threshold ?? "2",
+  commission_pct_override: t.commission_pct_override ?? null,
+  popup_title: t.popup_title || "", popup_body: t.popup_body || "",
+  popup_enabled: Boolean(t.popup_enabled), popup_starts_at: t.popup_starts_at ?? null, popup_ends_at: t.popup_ends_at ?? null,
+  address: panelAddress(s(t.slug), baseDomain(), s(t.custom_domain) || null, s(t.domain_status)),
+  base_domain: baseDomain(),
 });
+export function isPopupActive(t: Row, now = new Date()): boolean {
+  if (!t.popup_enabled || !s(t.popup_title).trim()) return false;
+  if (t.popup_starts_at && new Date(s(t.popup_starts_at)) > now) return false;
+  if (t.popup_ends_at && new Date(s(t.popup_ends_at)) < now) return false;
+  return true;
+}
+export async function platformSetting(key: string, fallback = "", q: QueryFn = query): Promise<string> {
+  const row = (await q("SELECT value FROM platform_settings WHERE key=$1", [key]).catch(() => []))[0] ?? null;
+  return row ? s(row.value) : fallback;
+}
+export async function logOrderEvent(tenantId: string, orderId: string, event: string, detail = "", actorId: string | null = null, q: QueryFn = query) {
+  await q("INSERT INTO order_events(id,tenant_id,order_id,event,detail,actor_id) VALUES($1,$2,$3,$4,$5,$6)",
+    [id(), tenantId, orderId, event, detail.slice(0, 500), actorId]).catch(() => {});
+}
+export async function commissionPctFor(tenantId: string, q: QueryFn = query): Promise<number> {
+  const row = (await q(`SELECT t.commission_pct_override, p.commission_pct FROM tenants t
+    LEFT JOIN plans p ON p.id=t.plan_id WHERE t.id=$1`, [tenantId]))[0] ?? null;
+  if (!row) return 0;
+  return row.commission_pct_override != null ? Number(row.commission_pct_override) : Number(row.commission_pct ?? 0);
+}
+export async function platformWalletState(tenant: Row, q: QueryFn = query) {
+  const fee = Number(await platformSetting("activation_fee", "10", q));
+  const lowThreshold = Number(tenant.low_balance_threshold ?? await platformSetting("low_wallet_threshold", "2", q));
+  const trialLimit = Math.max(0, Number(await platformSetting("trial_order_limit", "10", q)) || 0);
+  const countRow = (await q("SELECT count(*)::int AS c FROM orders WHERE tenant_id=$1 AND status<>'canceled'", [tenant.id]))[0] ?? null;
+  const ordersUsed = Number(countRow?.c ?? 0);
+  const activated = Boolean(tenant.activated_at) || fee <= 0;
+  const balance = Number(tenant.platform_balance ?? 0);
+  return {
+    activationFee: fee, lowThreshold, trialLimit, ordersUsed,
+    trialRemaining: Math.max(0, trialLimit - ordersUsed), activated,
+    balance, lowBalance: activated && balance < lowThreshold,
+    commissionPct: await commissionPctFor(s(tenant.id), q),
+  };
+}
+async function assertCanAcceptOrder(tenant: Row, estimatedChargeMicro: bigint, q: QueryFn = query) {
+  const state = await platformWalletState(tenant, q);
+  if (!state.activated && state.ordersUsed >= state.trialLimit) {
+    throw new HttpError(403, `Free trial orders are used. Top up $${state.activationFee} in My Wallet / Commission to activate this panel and keep selling.`);
+  }
+  if (state.activated && state.commissionPct > 0) {
+    const estCommission = (estimatedChargeMicro * BigInt(Math.round(state.commissionPct * 100))) / 10000n;
+    if (toMicro(String(state.balance)) < estCommission) {
+      throw new HttpError(403, "Platform wallet is too low to cover commission on this order. Top up My Wallet / Commission, then retry. Customer balance was not charged.");
+    }
+  }
+  return state;
+}
+export async function ensurePaymentMethods(tenant: Row): Promise<Row[]> {
+  const existing = await query("SELECT * FROM payment_methods WHERE tenant_id=$1 ORDER BY sort,name", [tenant.id]);
+  if (existing.length) return existing;
+  const defaults: [string, string][] = [
+    ["Easypaisa", "Send to the Easypaisa number below, then submit your transaction ID."],
+    ["JazzCash", "Send to the JazzCash number below, then submit your transaction ID."],
+    ["Bank transfer", "Transfer to the bank account below, then submit your reference."],
+    ["Crypto (manual)", "Send USDT to the wallet below, then submit the transaction hash."],
+  ];
+  for (let i = 0; i < defaults.length; i++) {
+    await query("INSERT INTO payment_methods(id,tenant_id,name,details,instructions,sort) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(tenant_id,name) DO NOTHING",
+      [id(), tenant.id, defaults[i][0], s(tenant.payment_details), defaults[i][1], i]);
+  }
+  return query("SELECT * FROM payment_methods WHERE tenant_id=$1 ORDER BY sort,name", [tenant.id]);
+}
 export async function tenantBySlug(slug: string): Promise<Row> {
   const t = await one("SELECT * FROM tenants WHERE slug=$1", [slug.toLowerCase()]);
   if (!t) throw new HttpError(404, "Panel not found.");
   return t;
 }
 export async function tenantByHost(host: string): Promise<Row | null> {
-  const clean = host.split(":")[0].toLowerCase();
-  const byDomain = await one("SELECT * FROM tenants WHERE custom_domain=$1 AND domain_status='verified'", [clean]);
-  if (byDomain) return byDomain;
-  const base = (process.env.NEXT_PUBLIC_BASE_DOMAIN || "").toLowerCase();
-  if (base && clean.endsWith("." + base)) {
-    const sub = clean.slice(0, -(base.length + 1));
-    if (sub && !sub.includes(".")) return one("SELECT * FROM tenants WHERE slug=$1", [sub]);
+  const parsed = parseTenantHost(host, baseDomain());
+  if (parsed.kind === "subdomain") return one("SELECT * FROM tenants WHERE slug=$1", [parsed.slug]);
+  if (parsed.kind === "custom") {
+    return one("SELECT * FROM tenants WHERE custom_domain=$1 AND domain_status='verified'", [parsed.host]);
   }
   return null;
 }
@@ -114,16 +201,26 @@ export async function createPanel(user: Row, input: Record<string, unknown>): Pr
   const limit = Number(user.panel_limit ?? 1);
   if (Number(count?.c ?? 0) >= limit) throw new HttpError(403, `Your account allows ${limit} panel(s). Ask the platform owner to raise your limit, or upgrade your plan.`);
   const tenantId = id();
-  const theme = s(input.theme) || "harbour";
-  const accent = /^#[0-9a-fA-F]{6}$/.test(s(input.accent)) ? s(input.accent) : "#0f766e";
+  const theme = themeBySlug(s(input.theme) || "harbour");
+  const accent = /^#[0-9a-fA-F]{6}$/.test(s(input.accent)) ? s(input.accent) : theme.accent;
+  const landing = ["classic", "centered", "shop", "bold", "minimal", "split"].includes(s(input.landingLayout)) ? s(input.landingLayout) : theme.landing;
+  const faq = JSON.stringify([
+    { q: "How do I add funds?", a: "Register, open Add funds, pay with Easypaisa, JazzCash or bank transfer, then submit your transaction ID. Your balance is credited after admin verification." },
+    { q: "How fast do orders start?", a: "Most services start within minutes to a few hours. Each service shows its average start time before you order." },
+    { q: "What if my order does not complete?", a: "Canceled or partially delivered orders are refunded to your wallet automatically for the undelivered part." },
+  ]);
   try {
-    await query(`INSERT INTO tenants(id,owner_user_id,name,slug,theme,accent,language,currency,payment_details)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [tenantId, user.id, name, slug, theme, accent, s(input.language) || "en", s(input.currency) || "USD",
-       "Add your Easypaisa / JazzCash / bank details in Admin → Settings so customers know where to pay."]);
+    await query(`INSERT INTO tenants(id,owner_user_id,name,slug,theme,accent,language,currency,payment_details,landing_layout,logo_text,hero_title,hero_subtitle,faq_json,announcement)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+      [tenantId, user.id, name, slug, theme.slug, accent, s(input.language) || "en", s(input.currency) || "USD",
+       "Add your Easypaisa / JazzCash / bank details in Admin → Payments so customers know where to pay.",
+       landing, name, `Grow your accounts with ${name}`,
+       "Followers, likes and views at honest prices. Register, add funds, and order in minutes — delivery starts automatically.",
+       faq, `Welcome to ${name}. New here? Register, add funds, and place your first order in minutes.`]);
   } catch { throw new HttpError(409, "That subdomain was just taken. Pick another."); }
   const cats = ["Instagram", "TikTok", "YouTube", "Custom services"];
   for (const c of cats) await query("INSERT INTO categories(id,tenant_id,name) VALUES($1,$2,$3)", [id(), tenantId, c]);
+  await ensurePaymentMethods(await tenantBySlug(slug));
   await audit(s(user.id), tenantId, "panel.created", slug);
   return publicTenant(await tenantBySlug(slug));
 }
@@ -168,39 +265,67 @@ export async function placeOrder(opts: { tenant: Row; userId: string; serviceId:
     const qty = Math.floor(opts.quantity);
     if (!Number.isFinite(qty) || qty < Number(svc.min_qty) || qty > Number(svc.max_qty))
       throw new HttpError(400, `Quantity must be between ${svc.min_qty} and ${svc.max_qty}.`);
-    const charge = svc.kind === "custom" ? fromMicro(toMicro(s(svc.rate_per_1000))) : chargeFor(s(svc.rate_per_1000), qty);
+    const buyer = (await q("SELECT discount_pct FROM users WHERE id=$1", [userId]))[0];
+    const discountPct = Math.min(90, Math.max(0, Number(buyer?.discount_pct ?? 0)));
+    const listCharge = svc.kind === "custom" ? fromMicro(toMicro(s(svc.rate_per_1000))) : chargeFor(s(svc.rate_per_1000), qty);
+    const chargeMicro = discountPct > 0
+      ? (toMicro(listCharge) * BigInt(Math.round((100 - discountPct) * 100))) / 10000n
+      : toMicro(listCharge);
+    const charge = fromMicro(chargeMicro);
     const cost = svc.kind === "custom" ? fromMicro(toMicro(s(svc.cost_per_1000))) : chargeFor(s(svc.cost_per_1000), qty);
+    const freshTenant = (await q("SELECT * FROM tenants WHERE id=$1", [tenant.id]))[0] ?? tenant;
+    await assertCanAcceptOrder(freshTenant, chargeMicro, q);
     const orderId = id();
     await moveMoney(q, s(tenant.id), userId, -toMicro(charge), "order", `order:${orderId}`, `Order: ${s(svc.name)}`);
-    await q(`INSERT INTO orders(id,tenant_id,user_id,service_id,service_name,link,quantity,charge,cost,status,idempotency_key,note)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10,$11)`,
-      [orderId, tenant.id, userId, svc.id, svc.name, opts.link.trim(), qty, charge, cost, opts.idempotencyKey, opts.note || ""]);
+    await q(`INSERT INTO orders(id,tenant_id,user_id,service_id,service_name,link,quantity,charge,cost,status,idempotency_key,note,provider_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10,$11,$12)`,
+      [orderId, tenant.id, userId, svc.id, svc.name, opts.link.trim(), qty, charge, cost, opts.idempotencyKey, opts.note || "", svc.provider_id ?? null]);
+    await logOrderEvent(s(tenant.id), orderId, "created", `${s(svc.name)} x ${qty}; charged $${charge}${discountPct > 0 ? ` (${discountPct}% user discount)` : ""}`, userId, q);
     await notify(q, s(tenant.id), userId, "Order placed", `${s(svc.name)} × ${qty} — $${charge}`);
     return (await q("SELECT * FROM orders WHERE id=$1", [orderId]))[0];
   });
   // Submit to provider outside the money transaction. Timeout => needs_review, never auto-resend.
-  if (order.status === "pending") {
-    const svc = await one("SELECT * FROM services WHERE id=$1", [order.service_id]);
-    if (svc?.provider_id && svc.provider_service_id) {
-      const provider = await one("SELECT * FROM providers WHERE id=$1 AND tenant_id=$2", [svc.provider_id, tenant.id]);
-      if (provider && provider.status === "active") {
-        try {
-          const res = await providerCall(provider, { action: "add", service: s(svc.provider_service_id), link: s(order.link), quantity: s(order.quantity) });
-          const pid = (res as Record<string, unknown>).order;
-          if (pid) await query("UPDATE orders SET provider_order_id=$1,status='processing',updated_at=now() WHERE id=$2", [s(pid), order.id]);
-          else await query("UPDATE orders SET status='needs_review',note=$1,updated_at=now() WHERE id=$2", [`Provider reply: ${JSON.stringify(res).slice(0, 300)}`, order.id]);
-        } catch (e) {
-          await query("UPDATE orders SET status='needs_review',note=$1,updated_at=now() WHERE id=$2",
-            [`Provider submit failed or timed out (${e instanceof Error ? e.message : "error"}). Not resent automatically — check the provider before retrying.`, order.id]);
-        }
-        return (await one("SELECT * FROM orders WHERE id=$1", [order.id]))!;
-      }
-    }
-  }
+  if (order.status === "pending") return submitOrderToProvider(order, tenant);
   return order;
 }
 
-export async function refundOrder(tenantId: string, orderId: string, mode: "full" | "partial", remains?: number): Promise<Row> {
+export async function submitOrderToProvider(order: Row, tenant: Row, override?: { providerId: string; providerServiceId: string; costPer1000?: string }): Promise<Row> {
+  const svc = await one("SELECT * FROM services WHERE id=$1", [order.service_id]);
+  const providerId = override?.providerId || s(order.provider_id) || s(svc?.provider_id);
+  const providerServiceId = override?.providerServiceId || s(svc?.provider_service_id);
+  if (!providerId || !providerServiceId) {
+    await logOrderEvent(s(tenant.id), s(order.id), "manual", "No provider mapping; waiting for manual fulfilment.");
+    return (await one("SELECT * FROM orders WHERE id=$1", [order.id]))!;
+  }
+  const provider = await one("SELECT * FROM providers WHERE id=$1 AND tenant_id=$2", [providerId, tenant.id]);
+  if (!provider || provider.status !== "active") {
+    await query("UPDATE orders SET status='needs_review',note=$1,provider_id=$2,updated_at=now() WHERE id=$3",
+      ["Provider is disabled or missing. Resend to another provider from Orders.", providerId, order.id]);
+    await logOrderEvent(s(tenant.id), s(order.id), "needs_review", "Provider disabled or missing.");
+    return (await one("SELECT * FROM orders WHERE id=$1", [order.id]))!;
+  }
+  try {
+    const res = await providerCall(provider, { action: "add", service: providerServiceId, link: s(order.link), quantity: s(order.quantity) });
+    const pid = (res as Record<string, unknown>).order;
+    if (pid) {
+      const cost = override?.costPer1000 != null ? chargeFor(override.costPer1000, Number(order.quantity)) : s(order.cost);
+      await query("UPDATE orders SET provider_order_id=$1,provider_id=$2,cost=$3,status='processing',note='',updated_at=now() WHERE id=$4",
+        [s(pid), providerId, cost, order.id]);
+      await logOrderEvent(s(tenant.id), s(order.id), "provider_submitted", `${s(provider.name)} order #${s(pid)}`);
+    } else {
+      await query("UPDATE orders SET status='needs_review',provider_id=$1,note=$2,updated_at=now() WHERE id=$3",
+        [providerId, `Provider reply: ${JSON.stringify(res).slice(0, 300)}`, order.id]);
+      await logOrderEvent(s(tenant.id), s(order.id), "needs_review", `Provider reply without order id: ${JSON.stringify(res).slice(0, 200)}`);
+    }
+  } catch (e) {
+    await query("UPDATE orders SET status='needs_review',provider_id=$1,note=$2,updated_at=now() WHERE id=$3",
+      [providerId, `Provider submit failed or timed out (${e instanceof Error ? e.message : "error"}). Not resent automatically — check the provider before retrying.`, order.id]);
+    await logOrderEvent(s(tenant.id), s(order.id), "needs_review", e instanceof Error ? e.message : "Provider submit failed");
+  }
+  return (await one("SELECT * FROM orders WHERE id=$1", [order.id]))!;
+}
+
+export async function refundOrder(tenantId: string, orderId: string, mode: "full" | "partial", remains?: number, reason = ""): Promise<Row> {
   return tx(async (q) => {
     const rows = await q("SELECT * FROM orders WHERE id=$1 AND tenant_id=$2 FOR UPDATE", [orderId, tenantId]);
     if (!rows.length) throw new HttpError(404, "Order not found.");
@@ -210,12 +335,14 @@ export async function refundOrder(tenantId: string, orderId: string, mode: "full
     if (mode === "partial") {
       const rem = Math.max(0, Math.min(Number(o.quantity), Math.floor(remains ?? 0)));
       refundMicro = (toMicro(s(o.charge)) * BigInt(rem)) / BigInt(Number(o.quantity) || 1);
-      await q("UPDATE orders SET status='partial',remains=$1,refunded=true,updated_at=now() WHERE id=$2", [rem, orderId]);
+      await q("UPDATE orders SET status='partial',remains=$1,refunded=true,refund_reason=$2,updated_at=now() WHERE id=$3", [rem, reason, orderId]);
     } else {
       refundMicro = toMicro(s(o.charge));
-      await q("UPDATE orders SET status='canceled',remains=quantity,refunded=true,updated_at=now() WHERE id=$1", [orderId]);
+      await q("UPDATE orders SET status='canceled',remains=quantity,refunded=true,refund_reason=$1,updated_at=now() WHERE id=$2", [reason, orderId]);
     }
-    if (refundMicro > 0n) await moveMoney(q, tenantId, s(o.user_id), refundMicro, "refund", `refund:${orderId}`, `Refund for order ${orderId.slice(0, 8)}`);
+    if (refundMicro > 0n) await moveMoney(q, tenantId, s(o.user_id), refundMicro, "refund", `refund:${orderId}`, reason || `Refund for order ${orderId.slice(0, 8)}`);
+    await logOrderEvent(tenantId, orderId, mode === "partial" ? "partial_refund" : "canceled_refund",
+      `$${fromMicro(refundMicro)} refunded${reason ? `: ${reason}` : ""}`, null, q);
     await notify(q, tenantId, s(o.user_id), "Order refunded", `$${fromMicro(refundMicro)} returned to your balance.`);
     return (await q("SELECT * FROM orders WHERE id=$1", [orderId]))[0];
   });
@@ -229,13 +356,14 @@ export async function completeOrder(tenantId: string, orderId: string): Promise<
     return o;
   }
   const o = rows[0];
+  await logOrderEvent(tenantId, orderId, "completed", "Order marked completed; commission applies now.");
   await applyCommission(o);
   await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Order completed',$4)", [id(), tenantId, o.user_id, s(o.service_name)]);
   return o;
 }
 async function applyCommission(order: Row) {
-  const tenant = await one("SELECT t.*, p.commission_pct FROM tenants t LEFT JOIN plans p ON p.id=t.plan_id WHERE t.id=$1", [order.tenant_id]);
-  const pct = Number(tenant?.commission_pct ?? 0);
+  const tenant = await one("SELECT * FROM tenants WHERE id=$1", [order.tenant_id]);
+  const pct = await commissionPctFor(s(order.tenant_id));
   if (!tenant || pct <= 0) return;
   const amountMicro = (toMicro(s(order.charge)) * BigInt(Math.round(pct * 100))) / 10000n;
   if (amountMicro <= 0n) return;
@@ -248,6 +376,13 @@ async function applyCommission(order: Row) {
     await q(`INSERT INTO platform_transactions(id,tenant_id,amount,balance_before,balance_after,type,reference,reason)
       VALUES($1,$2,$3,$4,$5,'commission',$6,$7)`,
       [id(), order.tenant_id, fromMicro(-amountMicro), fromMicro(before), fromMicro(after), ref, `${pct}% commission on completed order`]);
+    await q("UPDATE orders SET commission_amount=$1 WHERE id=$2", [fromMicro(amountMicro), order.id]);
+    await logOrderEvent(s(order.tenant_id), s(order.id), "commission", `${pct}% = $${fromMicro(amountMicro)} deducted from platform wallet`, null, q);
+    const threshold = Number(tenant.low_balance_threshold ?? 2);
+    if (Number(fromMicro(after)) < threshold && tenant.owner_user_id) {
+      await notify(q, s(order.tenant_id), s(tenant.owner_user_id), "Platform wallet low",
+        `Balance is $${fromMicro(after)}. Top up My Wallet / Commission before it cannot cover commission; new orders pause then.`);
+    }
   });
 }
 
@@ -259,11 +394,139 @@ export async function approvePayment(tenantId: string, paymentId: string): Promi
     const p = rows[0];
     if (p.status === "approved") return p;
     if (p.status === "rejected") throw new HttpError(400, "This payment was already rejected.");
-    await moveMoney(q, tenantId, s(p.user_id), toMicro(s(p.amount)), "deposit", `payment:${paymentId}`, `Add funds via ${s(p.method)}`);
-    await q("UPDATE payments SET status='approved',reviewed_at=now() WHERE id=$1", [paymentId]);
-    await notify(q, tenantId, s(p.user_id), "Funds added", `$${s(p.amount)} credited to your balance.`);
+    const method = (await q("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tenantId, p.method]))[0];
+    const grossMicro = toMicro(s(p.amount));
+    const feePct = Number(method?.fee_pct ?? 0);
+    const feeMicro = feePct > 0 ? (grossMicro * BigInt(Math.round(feePct * 100))) / 10000n : 0n;
+    const netMicro = grossMicro - feeMicro;
+    if (netMicro <= 0n) throw new HttpError(400, "Payment fee leaves nothing to credit. Check the method fee.");
+    await moveMoney(q, tenantId, s(p.user_id), netMicro, "deposit", `payment:${paymentId}`,
+      `Add funds via ${s(p.method)}${feeMicro > 0n ? ` (fee $${fromMicro(feeMicro)})` : ""}`);
+    const bonusPct = Number(method?.bonus_pct ?? 0);
+    let bonusNote = "";
+    if (bonusPct > 0) {
+      const bonusMicro = (netMicro * BigInt(Math.round(bonusPct * 100))) / 10000n;
+      if (bonusMicro > 0n) {
+        await moveMoney(q, tenantId, s(p.user_id), bonusMicro, "bonus", `payment-bonus:${paymentId}`, `${bonusPct}% deposit bonus via ${s(p.method)}`);
+        bonusNote += ` Includes ${bonusPct}% method bonus.`;
+      }
+    }
+    // Deposit promocode (percent or fixed), validated again at approval, credited once.
+    const promoCode = s(p.promo_code).trim().toUpperCase();
+    if (promoCode) {
+      const coupon = (await q("SELECT * FROM coupons WHERE tenant_id=$1 AND code=$2 AND status='active'", [tenantId, promoCode]))[0];
+      const prior = (await q("SELECT count(*)::int AS c FROM payments WHERE tenant_id=$1 AND user_id=$2 AND status='approved'", [tenantId, p.user_id]))[0];
+      const userUses = coupon ? (await q("SELECT count(*)::int AS c FROM promo_uses WHERE coupon_id=$1 AND user_id=$2", [coupon.id, p.user_id]))[0] : null;
+      const valid = coupon && coupon.kind === "deposit_bonus"
+        && Number(p.amount) >= Number(coupon.min_amount ?? 0)
+        && (!coupon.expires_at || new Date(s(coupon.expires_at)) > new Date())
+        && Number(coupon.used_count) < Number(coupon.max_uses)
+        && Number(userUses?.c ?? 0) < Math.max(1, Number(coupon.max_per_user ?? 1))
+        && (!coupon.first_deposit_only || Number(prior?.c ?? 0) === 0);
+      if (valid) {
+        const promoMicro = Number(coupon.percent) > 0
+          ? (netMicro * BigInt(Math.round(Number(coupon.percent) * 100))) / 10000n
+          : toMicro(s(coupon.amount));
+        if (promoMicro > 0n) {
+          // Redemption row is the exactly-once guard for max-per-user; ledger ref guards money.
+          await q("INSERT INTO promo_uses(id,coupon_id,user_id,payment_id) VALUES($1,$2,$3,$4) ON CONFLICT(payment_id) DO NOTHING", [id(), coupon.id, p.user_id, paymentId]);
+          await q("UPDATE coupons SET used_count=used_count+1 WHERE id=$1", [coupon.id]);
+          await moveMoney(q, tenantId, s(p.user_id), promoMicro, "promo_bonus", `payment-promo:${paymentId}`, `Promocode ${promoCode} deposit bonus`);
+          bonusNote += ` Promocode ${promoCode} bonus $${fromMicro(promoMicro)} added.`;
+        }
+      }
+    }
+    // Referral bonus to the inviter on this customer's approved deposit.
+    const tenant = (await q("SELECT referral_bonus_pct FROM tenants WHERE id=$1", [tenantId]))[0];
+    const referralPct = Number(tenant?.referral_bonus_pct ?? 0);
+    if (referralPct > 0) {
+      const buyer = (await q("SELECT referred_by FROM users WHERE id=$1", [p.user_id]))[0];
+      if (buyer?.referred_by) {
+        const refMicro = (netMicro * BigInt(Math.round(referralPct * 100))) / 10000n;
+        if (refMicro > 0n) {
+          await moveMoney(q, tenantId, s(buyer.referred_by), refMicro, "referral_bonus",
+            `referral:${paymentId}`, `${referralPct}% referral bonus from a friend's deposit`);
+          await notify(q, tenantId, s(buyer.referred_by), "Referral bonus", `$${fromMicro(refMicro)} credited from your referral's deposit.`);
+        }
+      }
+    }
+    await q("UPDATE payments SET status='approved',fee_amount=$1,reviewed_at=now() WHERE id=$2", [fromMicro(feeMicro), paymentId]);
+    await q("UPDATE guest_orders SET status='ready',updated_at=now() WHERE payment_id=$1 AND status='awaiting_payment'", [paymentId]).catch(() => []);
+    await notify(q, tenantId, s(p.user_id), "Funds added", `$${fromMicro(netMicro)} credited to your balance.${bonusNote}`);
     return (await q("SELECT * FROM payments WHERE id=$1", [paymentId]))[0];
   });
+}
+
+// ---- Drip-feed / subscriptions (real splitting, charged per run) ----
+export function splitDrip(totalQuantity: number, runs: number): number[] {
+  const total = Math.floor(totalQuantity); const n = Math.floor(runs);
+  if (total <= 0 || n <= 0) return [];
+  const base = Math.floor(total / n); const extra = total - base * n;
+  return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0));
+}
+export async function createDripOrder(opts: {
+  tenant: Row; userId: string; serviceId: string; link: string;
+  totalQuantity: number; runs: number; intervalMinutes: number; idempotencyKey: string; note?: string;
+}): Promise<Row> {
+  const { tenant, userId } = opts;
+  if (tenant.status !== "active") throw new HttpError(403, "This panel is currently suspended.");
+  if (!opts.link.trim()) throw new HttpError(400, "Enter the link / username for this drip-feed order.");
+  const runs = Math.floor(opts.runs); const total = Math.floor(opts.totalQuantity);
+  const interval = Math.floor(opts.intervalMinutes);
+  if (runs < 2 || runs > 100) throw new HttpError(400, "Runs must be between 2 and 100.");
+  if (interval < 5 || interval > 43200) throw new HttpError(400, "Interval must be between 5 minutes and 30 days.");
+  const svc = await one("SELECT * FROM services WHERE id=$1 AND tenant_id=$2 AND status='active'", [opts.serviceId, tenant.id]);
+  if (!svc) throw new HttpError(404, "Service not found on this panel.");
+  if (svc.kind === "custom") throw new HttpError(400, "Drip-feed works on standard services, not custom/manual ones.");
+  if (svc.drip_enabled === false) throw new HttpError(400, "Drip-feed is disabled for this service.");
+  const parts = splitDrip(total, runs);
+  if (parts.some((q) => q < Number(svc.min_qty))) throw new HttpError(400, `Each run must be at least ${svc.min_qty}. Increase total quantity or reduce runs.`);
+  if (parts.some((q) => q > Number(svc.max_qty))) throw new HttpError(400, `Each run can be at most ${svc.max_qty}. Reduce total quantity or add runs.`);
+  const dup = await one("SELECT * FROM drip_orders WHERE idempotency_key=$1", [opts.idempotencyKey]);
+  if (dup) {
+    if (s(dup.user_id) !== userId || s(dup.tenant_id) !== s(tenant.id)) throw new HttpError(409, "Idempotency key already used.");
+    return dup;
+  }
+  const dripId = id();
+  await query(`INSERT INTO drip_orders(id,tenant_id,user_id,service_id,service_name,link,total_quantity,runs,interval_minutes,idempotency_key,note)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [dripId, tenant.id, userId, svc.id, svc.name, opts.link.trim(), total, runs, interval, opts.idempotencyKey, opts.note || ""]);
+  // First run immediately so the customer sees it start; the rest run on schedule via cron.
+  await processDripRun(dripId).catch(() => {});
+  return (await one("SELECT * FROM drip_orders WHERE id=$1", [dripId]))!;
+}
+export async function processDripRun(dripId: string): Promise<boolean> {
+  const drip = await one("SELECT * FROM drip_orders WHERE id=$1 AND status='active'", [dripId]);
+  if (!drip) return false;
+  const done = Number(drip.completed_runs); const runs = Number(drip.runs);
+  if (done >= runs) { await query("UPDATE drip_orders SET status='completed',updated_at=now() WHERE id=$1", [dripId]); return false; }
+  const qty = splitDrip(Number(drip.total_quantity), runs)[done];
+  const tenant = await one("SELECT * FROM tenants WHERE id=$1", [drip.tenant_id]);
+  if (!tenant) return false;
+  try {
+    const order = await placeOrder({
+      tenant, userId: s(drip.user_id), serviceId: s(drip.service_id), link: s(drip.link),
+      quantity: qty, idempotencyKey: `drip:${dripId}:${done}`, note: `Drip-feed run ${done + 1}/${runs}`,
+    });
+    await query("UPDATE orders SET drip_id=$1 WHERE id=$2", [dripId, order.id]);
+    const nextDone = done + 1;
+    await query(`UPDATE drip_orders SET completed_runs=$1, delivered_quantity=delivered_quantity+$2,
+      status=$3, next_run_at=now() + ($4 || ' minutes')::interval, updated_at=now() WHERE id=$5`,
+      [nextDone, qty, nextDone >= runs ? "completed" : "active", Number(drip.interval_minutes), dripId]);
+    return true;
+  } catch (e) {
+    // Insufficient balance etc: pause, notify, never charge partially.
+    await query("UPDATE drip_orders SET status='paused',updated_at=now() WHERE id=$1", [dripId]);
+    await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Drip-feed paused',$4)",
+      [id(), drip.tenant_id, drip.user_id, `${s(drip.service_name)} paused at run ${done + 1}/${runs}: ${e instanceof Error ? e.message : "error"} Add funds and resume from Drip-feed.`]).catch(() => {});
+    return false;
+  }
+}
+export async function processDueDrips(limit = 50): Promise<number> {
+  const due = await query("SELECT id FROM drip_orders WHERE status='active' AND next_run_at <= now() ORDER BY next_run_at LIMIT $1", [limit]);
+  let ran = 0;
+  for (const d of due) { if (await processDripRun(s(d.id))) ran++; }
+  return ran;
 }
 
 // ---- Provider SMM API v2 ----
@@ -275,22 +538,38 @@ export async function providerCall(provider: Row, params: Record<string, string>
   const host = parsed.hostname;
   if (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1)/.test(host)) throw new HttpError(400, "Provider URL points to a private address and was blocked.");
   const body = new URLSearchParams({ key: decryptSecret(s(provider.key_enc)), ...params });
+  const logProvider = async (status: string, detail: string) => {
+    await query("INSERT INTO provider_logs(id,tenant_id,provider_id,action,status,detail) VALUES($1,$2,$3,$4,$5,$6)",
+      [id(), provider.tenant_id ?? null, provider.id ?? null, params.action || "", status, detail.slice(0, 400)]).catch(() => {});
+    if (provider.id) await query("UPDATE providers SET last_error=$1 WHERE id=$2", [status === "ok" ? "" : detail.slice(0, 300), provider.id]).catch(() => {});
+  };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
     const res = await fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body, signal: ctrl.signal });
     const text = await res.text();
-    try { return JSON.parse(text) as Record<string, unknown>; }
-    catch { throw new HttpError(502, `Provider returned a non-JSON reply (HTTP ${res.status}).`); }
+    let parsedRes: Record<string, unknown>;
+    try { parsedRes = JSON.parse(text) as Record<string, unknown>; }
+    catch {
+      await logProvider("error", `Non-JSON reply (HTTP ${res.status})`);
+      throw new HttpError(502, `Provider returned a non-JSON reply (HTTP ${res.status}).`);
+    }
+    const errText = s((parsedRes as Record<string, unknown>).error);
+    await logProvider(errText ? "error" : "ok", errText || `HTTP ${res.status}`);
+    return parsedRes;
+  } catch (e) {
+    if (!(e instanceof HttpError)) await logProvider("error", e instanceof Error ? e.message : "Provider request failed");
+    throw e;
   } finally { clearTimeout(timer); }
 }
-export async function importProviderServices(tenant: Row, providerId: string, markupPct: number): Promise<number> {
+export async function importProviderServices(tenant: Row, providerId: string, markupPct: number): Promise<{ count: number; priceRises: { name: string; oldCost: string; newCost: string }[] }> {
   const provider = await one("SELECT * FROM providers WHERE id=$1 AND tenant_id=$2", [providerId, tenant.id]);
   if (!provider) throw new HttpError(404, "Provider not found.");
   const res = await providerCall(provider, { action: "services" });
   const list = Array.isArray(res) ? res : (res as { services?: unknown[] }).services;
   if (!Array.isArray(list)) throw new HttpError(502, `Provider did not return a service list: ${JSON.stringify(res).slice(0, 200)}`);
   let count = 0;
+  const priceRises: { name: string; oldCost: string; newCost: string }[] = [];
   for (const raw of list as Record<string, unknown>[]) {
     const cost = Number(raw.rate);
     if (!raw.service || !raw.name || !Number.isFinite(cost)) continue;
@@ -298,18 +577,29 @@ export async function importProviderServices(tenant: Row, providerId: string, ma
     let cat = await one("SELECT id FROM categories WHERE tenant_id=$1 AND name=$2", [tenant.id, catName]);
     if (!cat) { const cid = id(); await query("INSERT INTO categories(id,tenant_id,name) VALUES($1,$2,$3)", [cid, tenant.id, catName]); cat = { id: cid }; }
     const rate = (cost * (1 + markupPct / 100)).toFixed(6);
-    const existing = await one("SELECT id FROM services WHERE tenant_id=$1 AND provider_id=$2 AND provider_service_id=$3", [tenant.id, providerId, s(raw.service)]);
+    const refill = raw.refill === true || s(raw.refill).toLowerCase() === "true";
+    const cancel = raw.cancel === true || s(raw.cancel).toLowerCase() === "true";
+    const existing = await one("SELECT * FROM services WHERE tenant_id=$1 AND provider_id=$2 AND provider_service_id=$3", [tenant.id, providerId, s(raw.service)]);
     if (existing) {
-      await query("UPDATE services SET name=$1,category_id=$2,rate_per_1000=$3,cost_per_1000=$4,min_qty=$5,max_qty=$6 WHERE id=$7",
-        [s(raw.name), cat.id, rate, cost.toFixed(6), Number(raw.min) || 10, Number(raw.max) || 100000, existing.id]);
+      const oldCost = Number(existing.cost_per_1000);
+      const rose = cost > oldCost + 0.0000005;
+      if (rose) priceRises.push({ name: s(raw.name), oldCost: oldCost.toFixed(6), newCost: cost.toFixed(6) });
+      // Price-rise protection: update cost, keep the old selling price, warn admin.
+      // Cost drops/same: re-price at the chosen markup.
+      await query(`UPDATE services SET name=$1,category_id=$2,rate_per_1000=$3,cost_per_1000=$4,min_qty=$5,max_qty=$6,
+        refill_enabled=$7,cancel_enabled=$8,service_type=$9 WHERE id=$10`,
+        [s(raw.name), cat.id, rose ? s(existing.rate_per_1000) : rate, cost.toFixed(6),
+         Number(raw.min) || 10, Number(raw.max) || 100000, refill, cancel, s(raw.type) || "default", existing.id]);
     } else {
-      await query(`INSERT INTO services(id,tenant_id,category_id,provider_id,provider_service_id,name,rate_per_1000,cost_per_1000,min_qty,max_qty)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [id(), tenant.id, cat.id, providerId, s(raw.service), s(raw.name), rate, cost.toFixed(6), Number(raw.min) || 10, Number(raw.max) || 100000]);
+      await query(`INSERT INTO services(id,tenant_id,category_id,provider_id,provider_service_id,name,rate_per_1000,cost_per_1000,min_qty,max_qty,refill_enabled,cancel_enabled,service_type)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [id(), tenant.id, cat.id, providerId, s(raw.service), s(raw.name), rate, cost.toFixed(6),
+         Number(raw.min) || 10, Number(raw.max) || 100000, refill, cancel, s(raw.type) || "default"]);
     }
     count++;
   }
-  return count;
+  await query("UPDATE providers SET last_checked_at=now() WHERE id=$1", [providerId]).catch(() => {});
+  return { count, priceRises };
 }
 export const PROVIDER_STATUS: Record<string, string> = {
   Pending: "pending", "In progress": "in_progress", Processing: "processing",
@@ -318,8 +608,9 @@ export const PROVIDER_STATUS: Record<string, string> = {
 export async function syncOrderFromProvider(order: Row): Promise<Row> {
   if (!order.provider_order_id) return order;
   const svc = await one("SELECT provider_id FROM services WHERE id=$1", [order.service_id]);
-  if (!svc?.provider_id) return order;
-  const provider = await one("SELECT * FROM providers WHERE id=$1 AND tenant_id=$2", [svc.provider_id, order.tenant_id]);
+  const providerId = s(order.provider_id) || s(svc?.provider_id);
+  if (!providerId) return order;
+  const provider = await one("SELECT * FROM providers WHERE id=$1 AND tenant_id=$2", [providerId, order.tenant_id]);
   if (!provider) return order;
   const res = await providerCall(provider, { action: "status", order: s(order.provider_order_id) });
   const mapped = PROVIDER_STATUS[s(res.status)];
@@ -327,8 +618,10 @@ export async function syncOrderFromProvider(order: Row): Promise<Row> {
   if (mapped === "completed") return completeOrder(s(order.tenant_id), s(order.id));
   if (mapped === "canceled") return refundOrder(s(order.tenant_id), s(order.id), "full");
   if (mapped === "partial") return refundOrder(s(order.tenant_id), s(order.id), "partial", Number(res.remains) || 0);
-  await query("UPDATE orders SET status=$1,start_count=$2,remains=$3,updated_at=now() WHERE id=$4",
+  await query(`UPDATE orders SET status=$1,
+      start_count=COALESCE($2,start_count), remains=COALESCE($3,remains), updated_at=now() WHERE id=$4`,
     [mapped, res.start_count != null ? Number(res.start_count) : null, res.remains != null ? Number(res.remains) : null, order.id]);
+  await logOrderEvent(s(order.tenant_id), s(order.id), "provider_sync", `Provider status: ${s(res.status)}`);
   return (await one("SELECT * FROM orders WHERE id=$1", [order.id]))!;
 }
 
@@ -376,3 +669,100 @@ export async function verifyDomain(tenant: Row): Promise<{ verified: boolean; de
   return { verified, detail: notes.join(" ") };
 }
 export { encryptSecret };
+
+// ---- Pop-ups manager (targeted, scheduled, stats) ----
+export async function activePopup(tenant: Row, target: "guest" | "customer"): Promise<Row | null> {
+  const rows = await query(`SELECT id,title,body,target FROM popups
+    WHERE tenant_id=$1 AND enabled=true AND (target='all' OR target=$2)
+      AND (starts_at IS NULL OR starts_at <= now()) AND (ends_at IS NULL OR ends_at >= now())
+    ORDER BY created_at DESC LIMIT 1`, [tenant.id, target]).catch(() => []);
+  if (rows.length) return rows[0];
+  // Legacy single pop-up from earlier v2 keeps working until manager rows exist.
+  if (isPopupActive(tenant)) return { id: null, title: tenant.popup_title, body: tenant.popup_body, target: "all" };
+  return null;
+}
+
+// ---- Gateway config (encrypted JSON on payment_methods.config_enc) ----
+export function gatewayConfig(method: Row | null | undefined): Record<string, string> {
+  if (!method?.config_enc) return {};
+  try { return JSON.parse(decryptSecret(s(method.config_enc))) as Record<string, string>; }
+  catch { return {}; }
+}
+export const publicPaymentMethod = (m: Row) => {
+  const cfg = gatewayConfig(m);
+  const { config_enc: _drop, ...rest } = m;
+  return { ...rest, gateway_configured: Object.keys(cfg).length > 0,
+    gateway_mode: cfg.mode || "live", has_webhook_secret: Boolean(cfg.webhookSecret || cfg.ipnSecret) };
+};
+
+// ---- Child panels (customer buys a working sub-panel on parent catalogue) ----
+export async function createChildPanel(opts: {
+  parent: Row; buyer: Row; name: string; slug: string; idempotencyKey: string;
+}): Promise<Row> {
+  const { parent, buyer } = opts;
+  if (!parent.child_panel_enabled) throw new HttpError(403, "Child panels are not enabled on this panel.");
+  const name = opts.name.trim();
+  if (name.length < 2) throw new HttpError(400, "Give your child panel a name.");
+  const slug = opts.slug.trim().toLowerCase();
+  const price = s(parent.child_panel_price || "25");
+  const reference = `child:${s(buyer.id)}:${opts.idempotencyKey}`;
+  const existing = await one("SELECT * FROM child_panel_purchases WHERE reference=$1", [reference]);
+  if (existing?.child_tenant_id) {
+    const child = await one("SELECT * FROM tenants WHERE id=$1", [existing.child_tenant_id]);
+    if (child) return publicTenant(child);
+  }
+  const avail = await slugAvailable(slug);
+  if (!avail.available) throw new HttpError(400, avail.reason || "Subdomain unavailable.");
+  const childId = id();
+  const markup = Number(parent.child_panel_markup_pct ?? 20);
+  await tx(async (q) => {
+    await moveMoney(q, s(parent.id), s(buyer.id), -toMicro(price), "child_panel", reference,
+      `Child panel ${name} (${slug})`);
+    // Parent owner receives the sale price in their wallet (ledger-visible).
+    if (s(parent.owner_user_id) !== s(buyer.id)) {
+      const ownerWallet = await q("SELECT user_id FROM wallets WHERE user_id=$1", [parent.owner_user_id]);
+      if (ownerWallet.length) {
+        await moveMoney(q, s(parent.id), s(parent.owner_user_id), toMicro(price), "child_panel_sale",
+          `${reference}:sale`, `Child panel sold: ${name} (${slug})`);
+      }
+    }
+    await q(`INSERT INTO tenants(id,owner_user_id,name,slug,theme,accent,language,currency,payment_details,
+        landing_layout,logo_text,hero_title,hero_subtitle,faq_json,announcement,parent_tenant_id,
+        commission_pct_override,activated_at,platform_balance,markup_pct)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now(),0,$18)`,
+      [childId, buyer.id, name, slug, parent.theme, parent.accent, parent.language, parent.currency,
+       "Add your Easypaisa / JazzCash / bank details in Admin → Payment Methods so customers know where to pay.",
+       parent.landing_layout || "", name, `Grow your accounts with ${name}`,
+       "Followers, likes and views at honest prices. Register, add funds, and order in minutes.",
+       parent.faq_json || "[]", `Welcome to ${name}.`, parent.id,
+       Number(parent.child_panel_commission_pct ?? 5), markup]);
+    await q("INSERT INTO child_panel_purchases(id,parent_tenant_id,buyer_user_id,child_tenant_id,price,reference) VALUES($1,$2,$3,$4,$5,$6)",
+      [id(), parent.id, buyer.id, childId, price, reference]);
+    const cats = await q("SELECT * FROM categories WHERE tenant_id=$1 ORDER BY sort,name", [parent.id]);
+    const catMap = new Map<string, string>();
+    for (const c of cats) {
+      const cid = id(); catMap.set(s(c.id), cid);
+      await q("INSERT INTO categories(id,tenant_id,name,sort) VALUES($1,$2,$3,$4)", [cid, childId, c.name, c.sort ?? 0]);
+    }
+    const services = await q("SELECT * FROM services WHERE tenant_id=$1 AND status='active'", [parent.id]);
+    for (const sv of services) {
+      const parentRate = Number(sv.rate_per_1000);
+      const rate = sv.kind === "custom" ? parentRate * (1 + markup / 100) : parentRate * (1 + markup / 100);
+      await q(`INSERT INTO services(id,tenant_id,category_id,name,description,rate_per_1000,cost_per_1000,
+          min_qty,max_qty,avg_time,kind,packages,status,sort,refill_enabled,cancel_enabled,drip_enabled,service_type,parent_service_id)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'active',$13,$14,$15,$16,$17,$18)`,
+        [id(), childId, sv.category_id ? catMap.get(s(sv.category_id)) ?? null : null, sv.name, sv.description,
+         rate.toFixed(6), parentRate.toFixed(6), sv.min_qty, sv.max_qty, sv.avg_time, sv.kind, sv.packages,
+         sv.sort ?? 0, sv.refill_enabled ?? true, sv.cancel_enabled ?? true, sv.drip_enabled ?? true,
+         sv.service_type || "default", sv.id]);
+    }
+    const methods = await q("SELECT * FROM payment_methods WHERE tenant_id=$1 AND gateway='manual'", [parent.id]);
+    for (const m of methods) {
+      await q(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,min_amount,bonus_pct,status,sort,gateway,fee_pct,max_amount,countries)
+        VALUES($1,$2,$3,$4,$5,$6,$7,'disabled',$8,'manual',$9,$10,$11) ON CONFLICT(tenant_id,name) DO NOTHING`,
+        [id(), childId, m.name, "", m.instructions, m.min_amount, m.bonus_pct, m.sort ?? 0, m.fee_pct ?? 0, m.max_amount ?? 0, m.countries ?? ""]);
+    }
+  });
+  await audit(s(buyer.id), childId, "child_panel.created", `${slug} from parent ${s(parent.slug)}`);
+  return publicTenant(await tenantBySlug(slug));
+}
