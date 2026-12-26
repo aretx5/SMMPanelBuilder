@@ -15,10 +15,7 @@ export function Panel({ slug, initialName }: { slug: string; initialName?: strin
   const cust = useLoad(`/api/customer/${slug}`);
   if (pub.error) return <main className="wrap section"><div className="toast toast-err">{pub.error}</div><Link className="btn" href="/">Back to PanelForge</Link></main>;
   if (!pub.data) return (
-    <main className="boot" aria-live="polite">
-      <span className="pf-dot-loader" aria-hidden><i /><i /><i /><i /><i /><i /><i /><i /></span>
-      <p className="boot-sub">Processing Request</p>
-    </main>
+    <main className="wrap section"><Loading /></main>
   );
   const tenant = pub.data.tenant;
   if (!cust.data) return (
@@ -45,10 +42,7 @@ export function PanelAuthPage({ slug, mode }: { slug: string; mode: "login" | "s
   const pub = useLoad(`/api/panel/${slug}`);
   if (pub.error) return <main className="wrap section"><div className="toast toast-err">{pub.error}</div><Link className="btn" href="/">Back to PanelForge</Link></main>;
   if (!pub.data) return (
-    <main className="boot" aria-live="polite">
-      <span className="pf-dot-loader" aria-hidden><i /><i /><i /><i /><i /><i /><i /><i /></span>
-      <p className="boot-sub">Processing Request</p>
-    </main>
+    <main className="wrap section"><Loading /></main>
   );
   const tenant = pub.data.tenant;
   return (
@@ -1136,8 +1130,9 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
   const methods: R[] = activeMethods(data.paymentMethods);
   const [form, setForm] = useState({ method: methods[0]?.name ?? "", amount: "", txnId: "", proof: "", proofName: "", promoCode: "" });
   const method = methods.find((m) => m.name === form.method) ?? methods[0];
-  const isGateway = Boolean(method?.gateway && method.gateway !== "manual");
-  // Transaction ID / proof are asked ONLY when the owner enabled them.
+  const isGateway = Boolean(method?.gateway && !["manual", "custom"].includes(String(method.gateway)));
+  // Manual/custom: transaction ID + proof are always offered; they are
+  // required only when the owner enabled them.
   const requireTxnId = !isGateway && methodFlag(method, "require_txn_id");
   const requireProof = !isGateway && methodFlag(method, "require_proof");
   const [coupon, setCoupon] = useState("");
@@ -1160,8 +1155,8 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
         // payment + redirectUrl for gateways. txnId/proof sent only when required.
         const r = await run({ action: "c.add-funds", idempotencyKey: crypto.randomUUID(), method: method?.name ?? form.method,
           amount: Number(form.amount), promoCode: form.promoCode || undefined,
-          ...(requireTxnId ? { txnId: form.txnId.trim() } : {}),
-          ...(requireProof ? { proof: form.proof } : {}) });
+          ...(!isGateway && form.txnId.trim() ? { txnId: form.txnId.trim() } : {}),
+          ...(!isGateway && form.proof ? { proof: form.proof } : {}) });
         if (r.form?.action) { // signed form gateways (JazzCash / Easypaisa / PayFast)
           const f = document.createElement("form");
           f.method = "POST"; f.action = String(r.form.action);
@@ -1203,7 +1198,7 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
               style={{ justifyContent: "flex-start", gap: 10, ...(form.method === m.name ? { outline: "2px solid var(--accent)" } : {}) }}
               onClick={() => setForm({ ...form, method: m.name, txnId: "", proof: "", proofName: "" })}>
               <PaymentLogo name={m.name} gateway={m.gateway} logoUrl={m.logo_url || ""} size={34} />
-              <span>{m.name}{Number(m.bonus_pct) > 0 ? ` (+${Number(m.bonus_pct)}% bonus)` : ""}{m.gateway && m.gateway !== "manual" ? " · instant" : ""}</span>
+              <span>{m.name}{Number(m.bonus_pct) > 0 ? ` (+${Number(m.bonus_pct)}% bonus)` : ""}{!m.gateway || ["manual", "custom"].includes(String(m.gateway)) ? " · manual approval" : m.gateway_instant ? " · instant" : " · secure checkout"}</span>
             </button>))}
         </span>
       </Field>
@@ -1211,9 +1206,12 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
         {isGateway ? <><strong>Secure gateway checkout</strong>
           <div className="small muted">Enter the amount and press Pay securely — you will be redirected to {method.gateway === "crypto_gateway" ? "NOWPayments" : method.gateway} to complete payment, and your balance credits automatically after verified payment.</div>
           {method.instructions && <div className="small muted" style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{method.instructions}</div>}</>
-        : <><strong>Pay here first{method ? ` — ${method.name}` : ""}:</strong>
+        : <><strong>Step 1 — pay here first{method ? ` (${method.name})` : ""}:</strong>
           <div className="small" style={{ whiteSpace: "pre-wrap" }}>{method?.details || data.tenant.payment_details || "Ask the panel owner for payment details."}</div>
-          {method?.instructions && <div className="small" style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{method.instructions}</div>}</>}
+          {method?.instructions && <div className="small" style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{method.instructions}</div>}
+          <div className="small muted" style={{ marginTop: 6 }}>Step 2 — enter the amount below. Step 3 — add your transaction ID
+            {requireTxnId ? " (required)" : " (optional, helps faster approval)"} and payment proof
+            {requireProof ? " (required)" : " (optional)"}, then submit. The owner checks and approves; your balance credits exactly once after approval.</div></>}
         <div className="small muted" style={{ marginTop: 6 }}>
           Minimum {money(Math.max(Number(data.tenant.min_deposit ?? 0), Number(method?.min_amount ?? 0)))}
           {Number(method?.max_amount ?? 0) > 0 && <> · Maximum {money(method.max_amount)}</>}
@@ -1228,15 +1226,17 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
         <MoneyInput name="amount" required value={form.amount} placeholder="0.00"
           onChange={(v) => setForm({ ...form, amount: v })} /></Field>
       <Field label="Deposit promocode (optional)"><input className="input" name="promoCode" spellCheck={false} value={form.promoCode} onChange={(e) => setForm({ ...form, promoCode: e.target.value.toUpperCase() })} placeholder="BONUS20…" /></Field>
-      {requireTxnId && (
-        <Field label="Transaction ID" hint="Enter the transaction / reference ID from your payment app so the owner can verify it.">
-          <input className="input" name="txnId" required spellCheck={false} value={form.txnId}
+      {!isGateway && (
+        <Field label={requireTxnId ? "Transaction ID (required)" : "Transaction ID (optional)"}
+          hint="Enter the transaction / reference ID from your payment app so the owner can verify it faster.">
+          <input className="input" name="txnId" required={requireTxnId} spellCheck={false} value={form.txnId}
             onChange={(e) => setForm({ ...form, txnId: e.target.value })} placeholder="Example: 123456789…" /></Field>
       )}
-      {requireProof && (
-        <Field label="Payment proof (screenshot / receipt)" hint="Upload a screenshot or receipt of your payment.">
+      {!isGateway && (
+        <Field label={requireProof ? "Payment proof (required)" : "Payment proof (optional)"}
+          hint="Upload a screenshot or receipt of your payment (under 2 MB).">
           <span style={{ display: "grid", gap: 8 }}>
-            <input className="input" type="file" name="proof" accept="image/*,.pdf" required={!form.proof}
+            <input className="input" type="file" name="proof" accept="image/*,.pdf" required={requireProof && !form.proof}
               onChange={(e) => void pickProof(e.target.files?.[0])} />
             {form.proofName && <span className="small muted">Selected: {form.proofName}</span>}
             {form.proof.startsWith("data:image") && <img src={form.proof} alt="Payment proof preview"
@@ -1263,7 +1263,7 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
       <div className="card"><h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Payment history</h3>
         {payments.length === 0 ? <Empty title="No payments yet." body="Your deposits and their approval status will appear here." /> : payments.slice(page * 10, page * 10 + 10).map((p: R) => {
           const st = String(p.status ?? "").toLowerCase();
-          const recovery = st === "pending" && p.gateway && p.gateway !== "manual"
+          const recovery = st === "pending" && p.gateway && !["manual", "custom"].includes(String(p.gateway))
             ? "Waiting for gateway confirmation. Already paid? Press Verify payment to recover your credit."
             : st === "pending" ? "Waiting for the owner to verify and approve."
             : ["rejected", "failed", "expired", "canceled", "cancelled"].includes(st)
@@ -1277,7 +1277,7 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
               {p.promo_code && <div className="small muted">Promo {p.promo_code}</div>}
               {recovery && <div className="small muted">{recovery}</div>}</div>
             <span className="row" style={{ flexShrink: 0 }}><StatusChip status={p.status} />
-              {st === "pending" && p.gateway && p.gateway !== "manual" &&
+              {st === "pending" && p.gateway && !["manual", "custom"].includes(String(p.gateway)) &&
                 <button className="btn btn-sm" onClick={async () => {
                   try { const r = await run({ action: "c.gateway-verify", paymentId: p.id }); notify(r.message); }
                   catch (e) { err(e); }
@@ -1695,7 +1695,7 @@ key=YOUR_KEY&action=cancel&order=ORDER_ID (or orders=...)`}</pre>
 
 function GuestOrder({ slug, tenant, services, paymentMethods }: { slug: string; tenant: R; services: R[]; paymentMethods: R[] }) {
   const { err, node } = useMsg();
-  const manualMethods = activeMethods(paymentMethods).filter((m) => !m.gateway || m.gateway === "manual");
+  const manualMethods = activeMethods(paymentMethods).filter((m) => !m.gateway || ["manual", "custom"].includes(String(m.gateway)));
   const [form, setForm] = useState({ name: "", email: "", serviceId: "", link: "", quantity: "1000",
     method: manualMethods[0]?.name ?? "", txnId: "", proof: "", proofName: "" });
   const [busy, setBusy] = useState(false);

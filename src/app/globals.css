@@ -1167,3 +1167,14 @@ details.faq{border-radius:20px}
 .manual-preview-head{display:flex;align-items:center;gap:11px;min-width:0}
 .manual-preview-head strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .manual-preview pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.92rem;background:var(--surface2);border-radius:11px;padding:11px 13px}
+
+/* Page/list skeleton loading (no loading text); Processing Request is
+   reserved for busy actions only. */
+.pf-skeleton-page{display:grid;gap:14px;width:100%}
+.pf-skeleton-page .skeleton{display:block}
+.pf-skel-title{height:34px;width:min(340px,70%);border-radius:10px}
+.pf-skel-line{height:16px;width:min(520px,92%)}
+.pf-skel-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+.pf-skel-card{height:104px;border-radius:16px}
+.pf-skel-row{height:52px;border-radius:14px}
+@media(prefers-reduced-motion:reduce){.skeleton{animation:none}}

@@ -441,7 +441,7 @@ export function ProvidersDirectory() {
         <p className="eyebrow">Direct providers</p>
         <h1 style={{ fontSize: "2.3rem", marginTop: 14 }}>Providers you can connect</h1>
         <p className="sub" style={{ maxWidth: "66ch" }}>A panel is only as good as its suppliers. These are direct SMM providers our owners connect by API — pick one, paste its API key in your admin, import services and set your markup. You can also connect any other provider with a standard SMM API.</p>
-        {!data && !error && <p className="muted">Loading providers…</p>}
+        {!data && !error && <Loading />}
         {error && <div className="toast toast-err">{error}</div>}
         {data && list.length === 0 && (
           <div className="card" style={{ marginTop: 24 }}>

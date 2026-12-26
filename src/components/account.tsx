@@ -324,7 +324,7 @@ export function Owner() {
   const [txPage, setTxPage] = useState(0);
   const [tenantPage, setTenantPage] = useState(0);
   if (error) return <main className="wrap section"><div className="toast toast-err">{error}</div><Link className="btn" href="/login">Owner login</Link></main>;
-  if (!data) return <main className="wrap section"><Loading label="Loading owner panel…" /></main>;
+  if (!data) return <main className="wrap section"><Loading /></main>;
   const stats = data.stats ?? {};
   const tenants: R[] = (data.tenants ?? []).filter((t: R) => `${t.name} ${t.slug} ${t.owner_email}`.toLowerCase().includes(search.toLowerCase()));
   const run = async (body: R, message: string) => {

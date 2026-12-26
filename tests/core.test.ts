@@ -1280,6 +1280,153 @@ async function main() {
   check("gateway-test missing credentials honest", sqTest.status === 200 &&
     sqTest.data.ok === false && String(sqTest.data.detail).includes("Missing"));
 
+
+  // ---- Webhook/callback GET status pages (reported JazzCash 404) ----
+  const getRaw = async (path: string[], qs: string) => {
+    const res = await apiGet(new NextRequest(
+      `https://example.com/api/${path.join("/")}?${qs}`),
+      { params: Promise.resolve({ path }) });
+    return { status: res.status, type: res.headers.get("content-type") || "",
+      location: res.headers.get("location") || "", body: await res.text() };
+  };
+  const allGwIds = (adminV15.data.gateways as Record<string, any>[]).map((g) => String(g.id));
+  let gwGetOk = 0;
+  for (const gw of allGwIds) {
+    const r = await getRaw(["webhooks", gw],
+      `panel=${panelA.slug}&method=${encodeURIComponent("Test Method")}`);
+    if (r.status === 200 && r.type.includes("text/html")
+        && !r.body.includes('{"error":"Not found."}')
+        && (r.body.includes("waiting for POST from gateway")
+          || r.body.includes("does not use a webhook")
+          || r.body.includes("not saved on panel")
+          || r.body.includes("keys are not saved")
+          || r.body.includes("endpoint is active"))) gwGetOk++;
+    else console.log(`gateway GET status failed: ${gw} ${r.status} ${r.body.slice(0, 160)}`);
+  }
+  check(`GET webhook status page friendly for all ${allGwIds.length} gateways (incl manual/custom)`,
+    gwGetOk === allGwIds.length && allGwIds.length >= 30);
+  let cbGetOk = 0;
+  for (const gw of allGwIds) {
+    const r = await getRaw(["gateway", "callback", gw],
+      `panel=${panelA.slug}&method=${encodeURIComponent("Test Method")}`);
+    if (r.status === 200 && r.type.includes("text/html")
+        && !r.body.includes('{"error":"Not found."}')) cbGetOk++;
+    else console.log(`callback GET status failed: ${gw} ${r.status}`);
+  }
+  check("GET callback status page friendly for all gateways (no pending redirect)",
+    cbGetOk === allGwIds.length);
+  // Exact reported shape: /api/webhooks/jazzcash?panel=<slug>&method=JazzCash
+  const jcGet = await getRaw(["webhooks", "jazzcash"],
+    `panel=${panelA.slug}&method=JazzCash`);
+  check("reported jazzcash webhook GET is friendly active page, not Not found",
+    jcGet.status === 200 && jcGet.body.includes("JazzCash")
+    && jcGet.body.includes("waiting for POST from gateway")
+    && !jcGet.body.includes('{"error":"Not found."}'));
+  const jcCase = await getRaw(["webhooks", "JazzCash"],
+    `panel=${panelA.slug}&method=jazzcash%20test`);
+  check("gateway slug + method casing variants resolve (JazzCash / jazzcash test)",
+    jcCase.status === 200 && jcCase.body.includes("JazzCash"));
+  const unknownGw = await getRaw(["webhooks", "notagateway"], `panel=${panelA.slug}&method=X`);
+  check("unknown gateway GET friendly HTML explanation (404)",
+    unknownGw.status === 404 && unknownGw.type.includes("text/html")
+    && unknownGw.body.includes("Unknown gateway"));
+  const badPanel = await getRaw(["webhooks", "stripe"], "panel=no-such-panel-xyz&method=Stripe");
+  check("invalid panel GET friendly explanation, not raw Not found",
+    badPanel.status === 200 && badPanel.body.includes("was not found")
+    && !badPanel.body.includes('{"error":"Not found."}'));
+  const manualGet = await getRaw(["webhooks", "manual"], `panel=${panelA.slug}&method=Bank%20Proof`);
+  check("manual webhook GET explains proof approval, no webhook needed",
+    manualGet.status === 200 && manualGet.body.includes("does not use a webhook"));
+  // POST security unchanged: bad JazzCash signature rejected, no credit
+  const balBeforeBadJc = await bal15();
+  const badJc = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/webhooks/jazzcash?panel=${panelA.slug}&method=JazzCash`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ pp_ResponseCode: "000", pp_Amount: "280000",
+          pp_TxnRefNo: "BAD1", ppmpf_1: jcPay, pp_SecureHash: "deadbeef" }).toString() }),
+      { params: Promise.resolve({ path: ["webhooks", "jazzcash"] }) });
+    return res.status;
+  })();
+  check("jazzcash POST bad signature 401, no credit",
+    badJc === 401 && Math.abs((await bal15()) - balBeforeBadJc) < 0.000001);
+  const unknownPost = await postHook("notagateway", "X", "{}", { "content-type": "application/json" });
+  check("unknown gateway POST clear error, no credit",
+    unknownPost.status === 404 && String(unknownPost.data.error).includes("Unknown payment gateway"));
+  const manualPost = await postHook("manual", "Bank Proof", "{}", { "content-type": "application/json" });
+  check("manual webhook POST clear error (proof approval flow)",
+    manualPost.status === 400 && String(manualPost.data.error).includes("no webhook"));
+  // Cryptomus GET signed callback (callback_method:"get") credits once
+  const cmGetPay = await mkPayment("Cryptomus Test", "cryptomus", 5);
+  const cmParams: Record<string, string> = { uuid: "cm-uuid-get", order_id: cmGetPay,
+    amount: "5.00", status: "paid" };
+  cmParams.sign = createHash("md5")
+    .update(Buffer.from(JSON.stringify(cmParams)).toString("base64") + "cm-key").digest("hex");
+  const balBeforeCmGet = await bal15();
+  const cmGet = await getRaw(["gateway", "callback", "cryptomus"],
+    `panel=${panelA.slug}&method=${encodeURIComponent("Cryptomus Test")}&${new URLSearchParams(cmParams).toString()}`);
+  check("cryptomus GET signed callback credits + redirects success",
+    cmGet.status === 303 && cmGet.location.includes("payment=success")
+    && Math.abs((await bal15()) - (balBeforeCmGet + 5)) < 0.000001);
+  // Return-URL re-query gateways: Paystack / Flutterwave / Cashfree / UPI
+  await act({ action: "a.payment-method-save", name: "Flutterwave Test", gateway: "flutterwave",
+    secretKey: "flw-secret", webhookSecret: "flw-hash", currency: "USD", status: "active" });
+  await act({ action: "a.payment-method-save", name: "Cashfree Test", gateway: "cashfree",
+    clientId: "cf-id", secretKey: "cf-secret", currency: "USD", status: "active" });
+  await act({ action: "a.payment-method-save", name: "UPI Test", gateway: "upi_gateway",
+    apiKey: "upi-key", fxRate: "80", status: "active" });
+  const psRetPay = await mkPayment("Paystack Test", "paystack", 4);
+  const flRetPay = await mkPayment("Flutterwave Test", "flutterwave", 4);
+  const cfRetPay = await mkPayment("Cashfree Test", "cashfree", 4);
+  const upiRetPay = await mkPayment("UPI Test", "upi_gateway", 4);
+  const realFetchRet = globalThis.fetch;
+  try {
+    const balRet = await bal15();
+    globalThis.fetch = (async (input: unknown) => {
+      const u = String(input);
+      const payload = u.includes("paystack.co")
+        ? { status: true, data: { id: 777, status: "success", reference: psRetPay, amount: 400 } }
+        : u.includes("flutterwave.com")
+          ? { status: "success", data: { id: 888, status: "successful", tx_ref: flRetPay, amount: 4 } }
+        : u.includes("cashfree.com")
+          ? { order_id: cfRetPay, order_status: "PAID", order_amount: 4 }
+          : { status: true, data: { status: "success" } };
+      return new Response(JSON.stringify(payload),
+        { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const psRet = await getRaw(["gateway", "callback", "paystack"],
+      `panel=${panelA.slug}&method=${encodeURIComponent("Paystack Test")}&reference=${psRetPay}&trxref=${psRetPay}`);
+    check("paystack return re-query credits + redirects success",
+      psRet.status === 303 && psRet.location.includes("payment=success"));
+    const flRet = await getRaw(["gateway", "callback", "flutterwave"],
+      `panel=${panelA.slug}&method=${encodeURIComponent("Flutterwave Test")}&status=successful&tx_ref=${flRetPay}&transaction_id=888`);
+    check("flutterwave return re-query credits + redirects success",
+      flRet.status === 303 && flRet.location.includes("payment=success"));
+    const cfRet = await getRaw(["gateway", "callback", "cashfree"],
+      `panel=${panelA.slug}&method=${encodeURIComponent("Cashfree Test")}&order_id=${cfRetPay}`);
+    check("cashfree return re-query credits + redirects success",
+      cfRet.status === 303 && cfRet.location.includes("payment=success"));
+    const upiRet = await getRaw(["gateway", "callback", "upi_gateway"],
+      `panel=${panelA.slug}&method=${encodeURIComponent("UPI Test")}&client_txn_id=${upiRetPay}`);
+    check("upi gateway return re-query credits + redirects success",
+      upiRet.status === 303 && upiRet.location.includes("payment=success")
+      && Math.abs((await bal15()) - (balRet + 16)) < 0.000001);
+  } finally { globalThis.fetch = realFetchRet; }
+  // Custom method is manual proof flow end-to-end (not instant)
+  const customSave = await act({ action: "a.payment-method-save", name: "Custom Wallet",
+    gateway: "custom", details: "Wallet 0300-1111111", requireTxnId: true, status: "active" });
+  check("custom method save has no webhook/callback URL",
+    customSave.status === 200 && customSave.data.webhookUrl === null
+    && customSave.data.callbackUrl === null);
+  const customPay = await custAct({ action: "c.add-funds", method: "Custom Wallet",
+    amount: 3, txnId: "CUST-1", proof: "data:image/png;base64,iVBORw0KGgo=" });
+  const customPayRow = customPay.data.paymentId
+    ? await one("SELECT status,gateway,txn_id,proof FROM payments WHERE id=$1", [customPay.data.paymentId]) : null;
+  check("custom add-funds pending proof payment with txn + proof stored",
+    customPay.status === 200 && customPayRow?.status === "pending"
+    && customPayRow?.gateway === "custom" && customPayRow?.txn_id === "CUST-1"
+    && String(customPayRow?.proof).startsWith("data:image/png"));
+
   console.log(`\n${passed}/${passed} tests passed`);
 }
 main().then(() => process.exit(0)).catch((e) => { console.error("FAIL", e); process.exit(1); });

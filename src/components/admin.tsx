@@ -28,7 +28,7 @@ export function Admin({ slug }: { slug: string }) {
   };
   if (error) return <main className="wrap section"><div className="toast toast-err">{error}</div>
     <p className="row"><Link className="btn" href="/login">Log in as panel owner</Link><Link className="btn" href={`/panel/${slug}`}>View panel</Link></p></main>;
-  if (!data) return <main className="wrap section"><Loading label="Loading admin…" /></main>;
+  if (!data) return <main className="wrap section"><Loading /></main>;
   const tenant = data.tenant;
   const run = async (body: R, message?: string) => {
     const r = await action({ slug, ...body });
@@ -923,7 +923,7 @@ function Transactions({ data, run, err }: { data: R; run: Run; err: (e: unknown)
       </div>
       {view === "recovery" && (<section aria-label="Recovery / proof payments" style={{ display: "grid", gap: 12, marginBottom: 16 }}>
         <div><h3 style={{ fontSize: "1.15rem", margin: 0 }}>Recovery / proof payments</h3>
-          <p className="muted small" style={{ margin: "4px 0 0" }}>Pending payments where the customer submitted a transaction ID or proof. Check it against your account, then approve or reject. Approval credits exactly once.</p></div>
+          <p className="muted small" style={{ margin: "4px 0 0" }}>Step 1: open your bank / wallet app and match the amount + transaction ID below. Step 2: if the money arrived, Approve — the customer balance credits exactly once. If it did not arrive, Reject — no credit is given and the customer can submit again.</p></div>
         {recovery.length === 0 ? <Empty title="No pending proof payments." body="When a customer submits proof, it appears here for approval." />
         : recovery.slice(recPage * 10, recPage * 10 + 10).map((p: R) => (
           <article key={p.id} className="card card-flat" style={{ padding: 16, display: "grid", gap: 10 }}>
@@ -933,8 +933,8 @@ function Transactions({ data, run, err }: { data: R; run: Run; err: (e: unknown)
             {txnOf(p) && <div className="small">Transaction ID: <code style={{ overflowWrap: "anywhere" }}>{txnOf(p)}</code> <CopyBtn text={txnOf(p)} /></div>}
             <div className="small">{proofNode(p)}</div>
             <div className="row">
-              <button className="btn btn-sm btn-primary" onClick={() => void askConfirm(`Approve ${money(p.amount)} for ${p.customer_email}?`).then(ok => { if (ok) void act({ action: "a.payment-approve", paymentId: p.id }, "Payment approved and credited."); })}>Approve</button>
-              <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Reject ${money(p.amount)} from ${p.customer_email}?`).then(ok => { if (ok) void act({ action: "a.payment-reject", paymentId: p.id }, "Payment rejected."); })}>Reject</button>
+              <button className="btn btn-sm btn-primary" onClick={() => void askConfirm(`Approve ${money(p.amount)} for ${p.customer_email}? First check the transaction ID / proof in your own account. Approval credits the customer exactly once.`).then(ok => { if (ok) void act({ action: "a.payment-approve", paymentId: p.id }, "Payment approved and credited."); })}>Approve</button>
+              <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Reject ${money(p.amount)} from ${p.customer_email}? No balance will be credited. The customer can submit again with correct proof.`).then(ok => { if (ok) void act({ action: "a.payment-reject", paymentId: p.id }, "Payment rejected."); })}>Reject</button>
             </div>
           </article>))}
         <Pager page={recPage} setPage={setRecPage} total={recovery.length} />
@@ -961,7 +961,7 @@ function Transactions({ data, run, err }: { data: R; run: Run; err: (e: unknown)
             <td className="tnum">{money(p.amount)}{Number(p.fee_amount) > 0 && <div className="small muted">fee {money(p.fee_amount)}</div>}</td>
             <td><StatusChip status={p.status} /></td>
             <td>{p.status === "pending" && <div className="row">
-              <button className="btn btn-sm btn-primary" onClick={() => void askConfirm(`Approve ${money(p.amount)} for ${p.customer_email}?`).then(ok => { if (ok) void act({ action: "a.payment-approve", paymentId: p.id }, "Payment approved and credited."); })}>Approve</button>
+              <button className="btn btn-sm btn-primary" onClick={() => void askConfirm(`Approve ${money(p.amount)} for ${p.customer_email}? First check the transaction ID / proof in your own account. Approval credits the customer exactly once.`).then(ok => { if (ok) void act({ action: "a.payment-approve", paymentId: p.id }, "Payment approved and credited."); })}>Approve</button>
               <button className="btn btn-sm btn-danger" onClick={() => act({ action: "a.payment-reject", paymentId: p.id }, "Payment rejected.")}>Reject</button>
             </div>}</td>
           </tr>)}</tbody></table></div>)}
@@ -1003,7 +1003,7 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
         <Field label="Priority (lower = preferred)"><input className="input" name="priority" inputMode="numeric" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} /></Field>
         <Field label="Low-balance alert below"><MoneyInput name="lowBalanceThreshold" value={String(form.lowBalanceThreshold ?? "")} onChange={(v) => setForm({ ...form, lowBalanceThreshold: v })} /></Field>
       </div>
-      <BusyBtn busy={busy === "Saving provider…"} busyLabel="Saving provider…" type="submit">Save provider</BusyBtn>
+      <BusyBtn busy={busy === "Saving provider…"} busyLabel="Processing Request" type="submit">Save provider</BusyBtn>
     </form></AddGate>} />
     <div className="card">
       <div className="spread"><h3 style={{ fontSize: "1.2rem" }}>Connected providers</h3>
@@ -1028,10 +1028,10 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
                 lowBalanceThreshold: Number(settings[p.id]?.low ?? p.low_balance_threshold ?? 5) }, "Provider priority/alert saved.")}>Save priority</button>
             </div></div>
           <div className="row">
-            <BusyBtn className="btn btn-sm" busy={busy === `test:${p.id}`} busyLabel="Testing connection…"
+            <BusyBtn className="btn btn-sm" busy={busy === `test:${p.id}`} busyLabel="Processing Request"
               onClick={async () => { const r = await busyAct(`test:${p.id}`, { action: "a.provider-test", providerId: p.id });
                 if (r) ok(r.provider?.balance != null ? `Connected. Provider balance: ${r.provider.balance} ${r.provider.currency || "USD"}` : "Connected."); }}>Test / balance</BusyBtn>
-            <BusyBtn className="btn btn-sm btn-primary" busy={busy === `import:${p.id}`} busyLabel="Importing services…"
+            <BusyBtn className="btn btn-sm btn-primary" busy={busy === `import:${p.id}`} busyLabel="Processing Request"
               onClick={async () => { const r = await busyAct(`import:${p.id}`, { action: "a.provider-import", providerId: p.id, markup: Number(markup) });
                 if (r) ok(r.message || `Imported ${r.imported} services.`); }}>Import / sync services</BusyBtn>
             {p.status === "active"
@@ -1864,6 +1864,7 @@ function GatewayOps({ data, act }: { data: R; act: (b: R, m: string) => Promise<
   const [page, setPage] = useState(0);
   const [filter, setFilter] = useState("all");
   const [testing, setTesting] = useState("");
+  const [testResults, setTestResults] = useState<Record<string, { ok: boolean; detail: string }>>({});
   const shown = events.filter((e) => filter === "all" || e.status === filter || e.direction === filter);
   const cards: [string, string, string][] = [
     ["API requests", String(stats.api_24h ?? 0), "last 24 hours"],
@@ -1895,14 +1896,21 @@ function GatewayOps({ data, act }: { data: R; act: (b: R, m: string) => Promise<
           <PaymentLogo name={m.name} gateway={m.gateway} logoUrl={m.logo_url || ""} size={40} />
           <div className="gw-conn-main">
             <div className="gw-conn-title"><strong>{m.name}</strong>
-              <span className={`chip ${ok ? "chip-ok" : "chip-warn"}`}>{m.gateway_configured ? (last?.status === "failed" ? "check keys" : "connected") : "keys missing"}</span>
+              <span className={`chip ${ok ? "chip-ok" : "chip-warn"}`}>{m.gateway_configured ? (last?.status === "failed" ? "last event failed — check keys" : "keys saved") : "keys missing"}</span>
               <span className="chip">{m.gateway_mode || "live"}</span></div>
             <span className="small muted">{gatewayInfo(String(m.gateway))?.label || m.gateway}
               {last ? ` · last ${dateStr(last.created_at)} · ${String(last.event_type).replace(/_/g, " ")} · ${last.status}` : " · no events yet"}</span>
           </div>
           <button className="btn btn-sm" disabled={testing === m.id}
-            onClick={async () => { setTesting(m.id); await act({ action: "a.gateway-test", methodId: m.id }, "Connection test finished."); setTesting(""); }}>
-            {testing === m.id ? <Processing /> : "Test"}</button>
+            onClick={async () => { setTesting(m.id);
+              const r = await act({ action: "a.gateway-test", methodId: m.id }, "Connection test finished.");
+              if (r) setTestResults((prev) => ({ ...prev, [m.id]: {
+                ok: Boolean(r.ok), detail: String(r.detail || (r.ok ? "Connection OK." : "Connection test failed.")) } }));
+              setTesting(""); }}>
+            {testing === m.id ? <Processing /> : "Test connection"}</button>
+          {testResults[m.id] && <span className="small" role="status" style={{ flexBasis: "100%",
+            color: testResults[m.id].ok ? "var(--green, #137333)" : "var(--red, #b3261e)" }}>
+            {testResults[m.id].ok ? "✓ " : "✗ "}{testResults[m.id].detail}</span>}
         </div>); })}
       </div>
     </div>)}
@@ -1949,7 +1957,8 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
     websiteName: "", secretWord: "" };
   const [form, setForm] = useState<R>(empty);
   const [step, setStep] = useState<"list" | "form">("list");
-  const [callback, setCallback] = useState<{ url: string; instructions: string }>({ url: "", instructions: "" });
+  const [callback, setCallback] = useState<{ webhookUrl: string; callbackUrl: string; instructions: string }>(
+    { webhookUrl: "", callbackUrl: "", instructions: "" });
   const act = async (b: R, m: string) => { try { const r = await run(b, m); return r; } catch (e) { err(e); } };
   const gateway = form.gateway;
   const [page, setPage] = useState(0);
@@ -2007,9 +2016,13 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         bonusPct: Number(form.bonusPct), feePct: Number(form.feePct) },
         form.methodId ? "Payment method updated." : "Payment method added. Customers see it in Add funds.");
       if (r) {
-        const url = String(r.callbackUrl || r.webhookUrl || "");
-        if (url) { setCallback({ url, instructions: String(r.instructions || gwInfo(gateway)?.instructions || "") });
-          notify(`Callback URL for your gateway dashboard:\n${url}`); }
+        const webhookUrl = String(r.webhookUrl || "");
+        const callbackUrl = String(r.callbackUrl || "");
+        if (webhookUrl || callbackUrl) {
+          setCallback({ webhookUrl, callbackUrl,
+            instructions: String(r.instructions || gwInfo(gateway)?.instructions || "") });
+          notify(`Saved. Paste in your gateway dashboard:\nWebhook URL: ${webhookUrl}\nCallback / return URL: ${callbackUrl}\nOpening either URL in your browser shows a friendly status page — that is correct, it is not an error.`);
+        }
         setForm(empty); setStep("list");
       }
       setSaving(false);
@@ -2039,10 +2052,13 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
             {isGateway && <li>After saving, tap <strong>Test</strong> in Gateway Operations. Test in Sandbox mode first, then switch to Live.</li>}
           </ol>
           {isGateway && <>
-            <div><span className="small muted" style={{ display: "block", marginBottom: 4 }}><strong>Webhook URL</strong> — paste in gateway dashboard</span>
-              <span className="gw-url"><code>{webhookUrl}</code><CopyBtn text={webhookUrl} /></span></div>
-            <div><span className="small muted" style={{ display: "block", marginBottom: 4 }}><strong>Callback / return URL</strong> — only if the dashboard asks for it</span>
-              <span className="gw-url"><code>{callbackUrl}</code><CopyBtn text={callbackUrl} /></span></div>
+            <div><span className="small muted" style={{ display: "block", marginBottom: 4 }}><strong>Webhook URL</strong> — paste in gateway dashboard (Webhooks / IPN / notifications). The gateway sends signed payment confirmations here.</span>
+              <span className="gw-url"><code>{webhookUrl}</code><CopyBtn text={webhookUrl} />
+                <a className="btn btn-sm" href={webhookUrl} target="_blank" rel="noreferrer">Open to test</a></span></div>
+            <div><span className="small muted" style={{ display: "block", marginBottom: 4 }}><strong>Callback / return URL</strong> — only if the dashboard asks for a return URL. Customers land here after checkout.</span>
+              <span className="gw-url"><code>{callbackUrl}</code><CopyBtn text={callbackUrl} />
+                <a className="btn btn-sm" href={callbackUrl} target="_blank" rel="noreferrer">Open to test</a></span></div>
+            <p className="small muted" style={{ margin: 0 }}>Opening either URL in your browser shows a friendly status page (“endpoint active — waiting for POST from gateway”). That is correct, not an error, and it never credits anyone. The final URL uses the saved method name, so if you change the name above, copy the URL again after saving.</p>
           </>}
           {selected.docsUrl && <a className="small" href={selected.docsUrl} target="_blank" rel="noreferrer">Official {selected.label} documentation ↗</a>}
         </div>);
@@ -2064,6 +2080,10 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
           </div>
           <pre>{form.details || "Account number — account title (write it above)"}</pre>
           <span className="small muted">{form.instructions || "Customer sends the money, then submits proof for your approval."}</span>
+          <span className="small muted">Customer steps: 1) Pay to the account above. 2) Enter the amount in Add funds.
+            3) {form.requireTxnId ? "Enter the transaction ID (required). " : "Transaction ID is optional. "}
+            {form.requireProof ? "Upload payment proof (required). " : "Payment proof upload is optional. "}
+            4) Submit — you approve or reject in Transactions, and approval credits exactly once.</span>
         </div>
       </>}
       {gateway !== "manual" && gateway !== "custom" && <>
@@ -2096,8 +2116,17 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         <Field label="Status"><select className="input" name="status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
           <option value="active">Active</option><option value="disabled">Disabled</option></select></Field>
       </div>
-      {callback.url && <div className="toast"><strong>Callback URL</strong> — paste this in your gateway dashboard:
-        <div className="row" style={{ marginTop: 6 }}><code style={{ overflowWrap: "anywhere" }}>{callback.url}</code><CopyBtn text={callback.url} /></div>
+      {(callback.webhookUrl || callback.callbackUrl) && <div className="toast">
+        <strong>Saved — paste these in your gateway dashboard:</strong>
+        {callback.webhookUrl && <div style={{ marginTop: 8 }}><span className="small muted"><strong>Webhook URL</strong> (Webhooks / IPN / notifications)</span>
+          <div className="row" style={{ marginTop: 4 }}><code style={{ overflowWrap: "anywhere" }}>{callback.webhookUrl}</code>
+            <CopyBtn text={callback.webhookUrl} />
+            <a className="btn btn-sm" href={callback.webhookUrl} target="_blank" rel="noreferrer">Open to test</a></div></div>}
+        {callback.callbackUrl && <div style={{ marginTop: 8 }}><span className="small muted"><strong>Callback / return URL</strong> (only if the dashboard asks for it)</span>
+          <div className="row" style={{ marginTop: 4 }}><code style={{ overflowWrap: "anywhere" }}>{callback.callbackUrl}</code>
+            <CopyBtn text={callback.callbackUrl} />
+            <a className="btn btn-sm" href={callback.callbackUrl} target="_blank" rel="noreferrer">Open to test</a></div></div>}
+        <div className="small muted" style={{ marginTop: 8 }}>Opening either URL in your browser shows a friendly status page — that is correct. Then tap Test connection in Gateway Operations above.</div>
         {callback.instructions && <div className="small" style={{ marginTop: 6 }}>{callback.instructions}</div>}</div>}
       <div className="row"><BusyBtn busy={saving} busyLabel="Processing Request" type="submit">{form.methodId ? "Save method" : "Add method"}</BusyBtn>
         {form.methodId && <button type="button" className="btn" onClick={() => { setForm(empty); setStep("list"); }}>Cancel edit</button>}</div>
@@ -2108,8 +2137,11 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
       <p className="muted small" style={{ marginTop: 0 }}>No payment methods are added by default. Customers only see the methods you add and enable here — enable/disable any method manually with its button.</p>
       {(data.paymentMethods ?? []).length === 0 ? <Empty title="No methods yet." body="No payment methods by default — tap + Add payment method and pick a gateway preset or custom manual." /> : (data.paymentMethods as R[]).slice(page * 10, page * 10 + 10).map((m: R) => {
         const gw = String(m.gateway || "manual");
-        const callbackUrl = String(m.callback_url || m.callbackUrl || (gw !== "manual"
-          ? `${typeof location !== "undefined" ? location.origin : ""}/api/webhooks/${gw}?panel=${data.tenant.slug}&method=${encodeURIComponent(String(m.name))}` : ""));
+        const isGw = gw !== "manual" && gw !== "custom";
+        const origin = typeof location !== "undefined" ? location.origin : "";
+        const qs = `?panel=${encodeURIComponent(String(data.tenant.slug))}&method=${encodeURIComponent(String(m.name))}`;
+        const webhookUrl = isGw ? String(m.webhookUrl || `${origin}/api/webhooks/${gw}${qs}`) : "";
+        const callbackUrl = isGw ? String(m.callbackUrl || `${origin}/api/gateway/callback/${gw}${qs}`) : "";
         const requireTxnId = truthy(m.require_txn_id ?? m.requireTxnId);
         const requireProof = truthy(m.require_proof ?? m.requireProof);
         const toggleStatus = () => act({ action: "a.payment-method-save", methodId: m.id, name: m.name,
@@ -2121,7 +2153,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         return (
         <div key={m.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
           <div style={{ minWidth: 0 }}><span className="row" style={{ gap: 10 }}><PaymentLogo name={m.name} gateway={m.gateway} logoUrl={m.logo_url || ""} size={40} /><strong>{m.name}</strong></span> <StatusChip status={m.status} />
-            <span className="chip" style={{ marginLeft: 6 }}>{m.gateway || "manual"}{m.gateway && m.gateway !== "manual" ? (m.gateway_configured ? " · keys saved" : " · keys missing") : ""}</span>
+            <span className="chip" style={{ marginLeft: 6 }}>{m.gateway || "manual"}{m.gateway && !["manual", "custom"].includes(String(m.gateway)) ? (m.gateway_configured ? " · keys saved" : " · keys missing") : ""}</span>
             <div className="small muted" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.details || (m.gateway === "manual" ? "No account details yet — customers cannot pay." : "Gateway checkout.")}</div>
             <div className="small muted tnum">Min {money(m.min_amount)}{Number(m.max_amount) > 0 ? ` · Max ${money(m.max_amount)}` : ""}
               {Number(m.bonus_pct) > 0 ? ` · +${Number(m.bonus_pct)}% bonus` : ""}{Number(m.fee_pct) > 0 ? ` · ${Number(m.fee_pct)}% fee` : ""}
@@ -2129,11 +2161,26 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
             {(requireTxnId || requireProof) && <div className="row" style={{ marginTop: 6 }}>
               {requireTxnId && <span className="chip">Transaction ID required</span>}
               {requireProof && <span className="chip">Proof upload required</span>}</div>}
-            {callbackUrl
-              ? <div className="small" style={{ marginTop: 8 }}><strong>Callback URL:</strong>
-                  <span className="row" style={{ marginTop: 4 }}><code style={{ overflowWrap: "anywhere" }}>{callbackUrl}</code><CopyBtn text={callbackUrl} /></span>
-                  <span className="muted" style={{ display: "block", marginTop: 4 }}>{String(m.setup_instructions || m.setupInstructions || gatewayInfo(gw)?.instructions || "")}</span></div>
-              : <div className="small muted" style={{ marginTop: 8 }}>Manual method — no callback URL. Customers submit proof; approve in Transactions → Recovery / proof payments.</div>}
+            {isGw
+              ? <div className="small" style={{ marginTop: 8, display: "grid", gap: 8 }}>
+                  <span className="muted">{m.status !== "active"
+                    ? "Status: disabled — customers cannot see or use this method. Enable it when ready."
+                    : m.gateway_configured
+                      ? `Status: active, keys saved (${m.gateway_mode || "live"} mode). Paste the webhook URL in the gateway dashboard, then Test connection in Gateway Operations. Verified payments credit exactly once.`
+                      : "Status: active but keys are missing — customers cannot complete checkout until you Edit and paste the merchant keys."}
+                    {gw === "easypaisa" ? " Easypaisa sends no signed callback, so hosted payments stay pending until you approve them." : ""}</span>
+                  <span><strong>Webhook URL</strong> <span className="muted">— paste in gateway dashboard (Webhooks / IPN)</span>
+                    <span className="row" style={{ marginTop: 4 }}><code style={{ overflowWrap: "anywhere" }}>{webhookUrl}</code>
+                      <CopyBtn text={webhookUrl} />
+                      <a className="btn btn-sm" href={webhookUrl} target="_blank" rel="noreferrer">Open to test</a></span></span>
+                  <span><strong>Callback / return URL</strong> <span className="muted">— only if the dashboard asks for a return URL</span>
+                    <span className="row" style={{ marginTop: 4 }}><code style={{ overflowWrap: "anywhere" }}>{callbackUrl}</code>
+                      <CopyBtn text={callbackUrl} />
+                      <a className="btn btn-sm" href={callbackUrl} target="_blank" rel="noreferrer">Open to test</a></span></span>
+                  <span className="muted">Opening either URL in your browser shows a friendly status page (“endpoint active — waiting for POST from gateway”). That is correct, not an error.</span>
+                  <span className="muted">{String(m.instructionsText || m.setup_instructions || m.setupInstructions || gatewayInfo(gw)?.instructions || "")}</span>
+                </div>
+              : <div className="small muted" style={{ marginTop: 8 }}>Manual / custom method — no webhook or callback URL is needed. Customer pays to the account details above, submits {requireTxnId ? "transaction ID" : "transaction ID (optional)"}{requireProof ? " and proof upload" : " and proof (optional)"} in Add funds, and you approve or reject in Transactions → Recovery / proof payments. Approval credits exactly once.</div>}
           </div>
           <div className="row">
             <button className="btn btn-sm" aria-pressed={m.status === "active"} onClick={toggleStatus}>

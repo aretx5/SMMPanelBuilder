@@ -6,7 +6,7 @@ import { Logo, ThemeToggle, useLoad, Loading, Empty, themeStyle, type R } from "
 export default function TenantPage({ params }: { params: Promise<{ slug: string; page: string }> }) {
   const { slug, page } = use(params);
   const pub = useLoad(`/api/panel/${slug}`);
-  if (!pub.data) return <main className="wrap section"><Loading label="Loading page…" /></main>;
+  if (!pub.data) return <main className="wrap section"><Loading /></main>;
   const tenant = pub.data.tenant;
   const found: R | undefined = (pub.data.pages ?? []).find((p: R) => p.slug === page);
   useEffect(() => { if (found) document.title = found.meta_title || `${found.title} · ${tenant.name}`; }, [found, tenant.name]);

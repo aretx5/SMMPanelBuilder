@@ -42,19 +42,34 @@ export function useMsg() {
 }
 export const Spinner = () => <span className="pf-dot-spinner" aria-hidden><i /><i /><i /><i /><i /><i /><i /><i /></span>;
 export const Processing = () => <span className="pf-processing" role="status" aria-live="polite"><Spinner /> Processing Request</span>;
-export function BusyBtn({ busy, busyLabel, children, className = "btn btn-primary", type, onClick }: {
-  busy: boolean; busyLabel: string; children: React.ReactNode; className?: string; type?: "submit" | "button";
+export function BusyBtn({ busy, children, className = "btn btn-primary", type, onClick }: {
+  busy: boolean; busyLabel?: string; children: React.ReactNode; className?: string; type?: "submit" | "button";
   onClick?: () => void | Promise<void>;
 }) {
+  // One processing style everywhere: centered circle-dots + "Processing
+  // Request", only while an action is actually processing.
   return (<>
-    <button type={type ?? (onClick ? "button" : undefined)} className={className} disabled={busy} aria-busy={busy} onClick={onClick}>{busy ? <span className="pf-processing" role="status" aria-live="polite"><Spinner /> {busyLabel}</span> : children}</button>
-    {busy && <span className="pf-processing-overlay" role="status" aria-live="polite" aria-label={busyLabel}>
+    <button type={type ?? (onClick ? "button" : undefined)} className={className} disabled={busy} aria-busy={busy} onClick={onClick}>{busy ? <Processing /> : children}</button>
+    {busy && <span className="pf-processing-overlay" role="status" aria-live="polite" aria-label="Processing Request">
       <span className="pf-processing-card">
         <span className="pf-dot-loader" aria-hidden><i /><i /><i /><i /><i /><i /><i /><i /></span>
-        <span>{busyLabel}</span>
+        <span>Processing Request</span>
       </span>
     </span>}
   </>);
+}
+/** Page / list loading: skeleton placeholders only, no loading text. */
+export function SkeletonPage() {
+  return (<div className="pf-skeleton-page" aria-hidden>
+    <span className="skeleton pf-skel-title" />
+    <span className="skeleton pf-skel-line" />
+    <div className="pf-skel-grid">
+      <span className="skeleton pf-skel-card" /><span className="skeleton pf-skel-card" />
+      <span className="skeleton pf-skel-card" /><span className="skeleton pf-skel-card" />
+    </div>
+    <span className="skeleton pf-skel-row" /><span className="skeleton pf-skel-row" />
+    <span className="skeleton pf-skel-row" /><span className="skeleton pf-skel-row" />
+  </div>);
 }
 
 /** Proper payment-method logo: uploaded image, preset brand badge, or
@@ -313,12 +328,7 @@ export function Empty({ title, body }: { title: string; body?: string }) {
   return <div className="empty"><strong style={{ color: "var(--ink)" }}>{title}</strong>{body && <p style={{ margin: "6px 0 0" }}>{body}</p>}</div>;
 }
 export function Loading(_props: { label?: string } = {}) {
-  return (
-    <div className="pf-loading-only">
-      <span className="pf-dot-loader" aria-hidden><i /><i /><i /><i /><i /><i /><i /><i /></span>
-      <span>Processing Request</span>
-    </div>
-  );
+  return <SkeletonPage />;
 }
 /** Short human ID for display: provider numeric id if present, else first 8 chars.
     Never show raw long hash IDs to users (full id stays in title/copy where needed). */

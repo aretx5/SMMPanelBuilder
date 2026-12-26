@@ -382,3 +382,37 @@ Backend only (core/schema/route/tests); frontend in parallel.
   page, bulk delete services; category select + bulk delete, delete
   category with/without its services — all behind confirm popups.
 - Tests 232/232, build pass.
+
+## Webhook/callback GET status pages + payment UX (2026-12-26)
+- Root cause of reported `GET /api/webhooks/jazzcash?panel=akbm&method=JazzCash`
+  -> `{"error":"Not found."}`: the GET handler routed `gateway/callback/*`
+  only; `webhooks/*` existed in POST only, so every webhook URL opened in a
+  browser fell through to the generic 404. Panel akbm also has no JazzCash
+  method saved yet (only Razorpay active), which the old error never said.
+- GET on every webhook/callback URL (all 28 gateways + manual/custom) now
+  returns a friendly HTML status page: gateway, panel, method, exact URL,
+  "endpoint active — waiting for POST from gateway", setup state (method not
+  saved / disabled / keys missing / panel not found / unknown gateway 404
+  HTML / manual needs no webhook) and next steps. Plain GET never credits.
+- Gateway slug + method name resolution is case-insensitive and
+  gateway-bound (JazzCash/jazz-cash/Binance -> jazzcash/binance_pay;
+  method=JazzCash matches a saved JazzCash method). Admin URLs (setup form,
+  after-save box, saved list) show BOTH webhook and callback URLs with copy
+  + "Open to test", status explanation and inline Test-connection feedback.
+- Real GET returns still process: Razorpay + Cryptomus (callback_method
+  "get") signed GET, bKash execute, and Flutterwave/Paystack/Cashfree/
+  Midtrans/UPI returns are re-queried with owner credentials before credit
+  (new __verify handlers; Verify-payment uses them too). Signed form fields
+  arriving by GET (JazzCash/PayFast/Easypaisa/Paytm/Skrill/PerfectMoney/
+  Payeer) verify exactly like POST. POST signature/idempotency unchanged;
+  unknown/manual webhook POSTs get clear errors, no credit.
+- Custom/manual: customer panel no longer treats `custom` as instant;
+  transaction ID + proof always offered (required only if owner enabled),
+  step-by-step manual instructions, proof images stored whole (were
+  truncated at 4000 chars), guest order accepts custom methods, admin
+  preview shows customer steps + require flags, approve/reject confirms
+  explain credit-exactly-once / no-credit.
+- Loading: page/list loading is skeleton only (app + panel loading, panel
+  boot, Loading component, providers list); centered circle-dots +
+  "Processing Request" only for busy actions (BusyBtn forces that label).
+- No schema change. Tests 264/264 (17 new).
