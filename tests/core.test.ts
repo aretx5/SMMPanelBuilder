@@ -8,6 +8,7 @@ import {
   splitDrip, createDripOrder, processDripRun, isPopupActive, ensurePaymentMethods,
   platformWalletState, createChildPanel, activePopup, sanitizePopupHtml, normalizePopupInput, login,
   normalizeServiceSettings, normalizeRegistrationFields, validateCustomFields, ensureSystemPages,
+  paymentQuote, parseVerificationMeta,
   discountTierPct, effectiveRate,
   normalizeProviderUrl, importProviderServices,
   isPremium, FREE_SERVICE_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, isBlacklisted, parseIpBlacklist,
@@ -704,7 +705,7 @@ async function main() {
   const v12cols = await one(`SELECT count(*)::int AS c FROM information_schema.columns
     WHERE table_name='popups' AND column_name IN
       ('icon','kind','service_ids','discount_pct','promo_code','only_customers')`);
-  check("v12 popup columns exist + schema version 14", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 14);
+  check("v12 popup columns exist + schema version 15", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 15);
   check("plan seed text: free own logo/favicon + watermark, premium no watermark",
     String(freePlan?.features).includes("own logo/favicon") && String(freePlan?.features).includes("watermark") &&
     !String(freePlan?.features).includes("no watermark") && String(premiumPlan?.features).includes("no watermark"));
@@ -1427,6 +1428,88 @@ async function main() {
     && customPayRow?.gateway === "custom" && customPayRow?.txn_id === "CUST-1"
     && String(customPayRow?.proof).startsWith("data:image/png"));
 
+
+
+  // ---- v15 SocPanel payment options: bonus / extra fee / limits ----
+  const quote15 = paymentQuote({ fee_pct: 10, fee_fixed: 0.5, bonus_pct: 20 } as never, 10);
+  check("paymentQuote fee added to payable, bonus on credit",
+    Math.abs(quote15.fee - 1.5) < 1e-9 && Math.abs(quote15.payable - 11.5) < 1e-9 &&
+    Math.abs(quote15.credit - 12) < 1e-9);
+  check("parseVerificationMeta parses tag and rejects junk",
+    parseVerificationMeta('<meta name="verification" content="abc123">')?.content === "abc123" &&
+    parseVerificationMeta("not a tag") === null);
+  const optSave = await act({ action: "a.payment-method-save", name: "Options Wallet",
+    gateway: "manual", details: "0300-2222222", description: "Fast manual top-up",
+    bonusPct: 10, feePct: 10, feeFixed: 0.5, minTotalAmount: 5,
+    minAmount: 1, maxAmount: 100, dailyLimit: 15, logoUrl: "none", status: "active" });
+  check("options method saved with description + no-icon",
+    optSave.status === 200 && optSave.data.method?.description === "Fast manual top-up" &&
+    optSave.data.method?.logo_url === "none" && Number(optSave.data.method?.daily_limit) === 15);
+  const tooSmallTotal = await custAct({ action: "c.add-funds", method: "Options Wallet", amount: 4 });
+  check("minimum total payment enforced incl. extra fee",
+    tooSmallTotal.status === 400 && String((tooSmallTotal.data as any).error).includes("Minimum total payment"));
+  const overMax = await custAct({ action: "c.add-funds", method: "Options Wallet", amount: 101 });
+  check("payment limit maximum enforced", overMax.status === 400 &&
+    String((overMax.data as any).error).includes("Maximum deposit"));
+  const balOptBefore = Number(await walletBalance(s(cust9.user.id)));
+  const optPay = await custAct({ action: "c.add-funds", method: "Options Wallet", amount: 10, txnId: "OPT-1" });
+  const optRow = (optPay.data as any).paymentId
+    ? await one("SELECT amount,payable_amount,bonus_pct,fee_amount FROM payments WHERE id=$1", [(optPay.data as any).paymentId])
+    : null;
+  check("add-funds snapshots payable (fee on top) + bonus",
+    optPay.status === 200 && Math.abs(Number((optPay.data as any).payableAmount) - 11.5) < 1e-9 &&
+    Math.abs(Number(optRow?.payable_amount) - 11.5) < 1e-9 && Number(optRow?.bonus_pct) === 10 &&
+    Math.abs(Number(optRow?.fee_amount) - 1.5) < 1e-9);
+  await approvePayment(s(tenantA.id), String((optPay.data as any).paymentId));
+  await approvePayment(s(tenantA.id), String((optPay.data as any).paymentId));
+  check("approve credits amount + bonus exactly once (fee not deducted)",
+    Math.abs(Number(await walletBalance(s(cust9.user.id))) - (balOptBefore + 11)) < 0.000001);
+  const overDaily = await custAct({ action: "c.add-funds", method: "Options Wallet", amount: 10 });
+  check("daily limit enforced server-side", overDaily.status === 400 &&
+    String((overDaily.data as any).error).includes("Daily limit"));
+  // Verification file + meta saved on a gateway method, file served publicly
+  const verSave = await act({ action: "a.payment-method-save", name: "Stripe Verify", gateway: "stripe",
+    verificationFileName: "verify-abc.txt", verificationFileContent: "stripe-verification-token",
+    verificationMeta: '<meta name="stripe-verification" content="tok123">', status: "disabled" });
+  check("verification file/meta saved (admin view returns them)",
+    verSave.status === 200 && verSave.data.method?.verification_file_name === "verify-abc.txt" &&
+    String(verSave.data.method?.verification_meta).includes("tok123"));
+  const verFileRes = await apiGet(new NextRequest(
+    `https://example.com/api/verification-file?panel=${panelA.slug}&file=verify-abc.txt`),
+    { params: Promise.resolve({ path: ["verification-file"] }) });
+  check("verification file served with exact content",
+    verFileRes.status === 200 && (await verFileRes.text()) === "stripe-verification-token");
+  const verBad = await act({ action: "a.payment-method-save", name: "Stripe Verify", gateway: "stripe",
+    methodId: verSave.data.method?.id, verificationMeta: "junk", status: "disabled" });
+  check("invalid verification meta rejected", verBad.status === 400);
+  // Paid webhook for an unknown order: invalid order id, no credit
+  const rzUnknownBody = JSON.stringify({ event: "payment_link.paid", payload: {
+    payment_link: { entity: { id: "plink_x", reference_id: "no-such-order" } },
+    payment: { entity: { id: "pay_x", amount: 500, notes: { payment_id: "no-such-order" } } } } });
+  const rzUnknownSig = createHmac("sha256", "rzp-hook").update(rzUnknownBody).digest("hex");
+  const balBeforeUnknown = Number(await walletBalance(s(custA.user.id)));
+  const rzUnknown = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/webhooks/razorpay?panel=${panelA.slug}&method=${encodeURIComponent("Razorpay Test")}`, {
+        method: "POST", headers: { "content-type": "application/json", "x-razorpay-signature": rzUnknownSig },
+        body: rzUnknownBody }),
+      { params: Promise.resolve({ path: ["webhooks", "razorpay"] }) });
+    return { status: res.status, data: await res.json() as Record<string, any> };
+  })();
+  check("webhook paid event with unknown order -> invalid order id, no credit",
+    rzUnknown.status === 400 && rzUnknown.data.error === "invalid order id" &&
+    Math.abs(Number(await walletBalance(s(custA.user.id))) - balBeforeUnknown) < 0.000001);
+  // Local uploaded gateway logos + single-line URL pill are in the build
+  const { existsSync, readFileSync } = await import("node:fs");
+  check("uploaded gateway logos exist as local public assets",
+    ["bkash", "flutterwave", "cashfree", "stripe", "paypal", "easypaisa", "jazzcash"]
+      .every((g) => existsSync(`public/gateways/${g}.png`) && existsSync(`public/gateways/${g}.svg`)));
+  const adminSrc = readFileSync("src/components/admin.tsx", "utf8");
+  const cssSrc = readFileSync("src/app/globals.css", "utf8");
+  check("webhook/callback URLs use single-line copy pill (no word-per-line wrap)",
+    adminSrc.includes('<CopyField label="Webhook URL"') &&
+    adminSrc.includes('<CopyField label="Callback / return URL"') &&
+    cssSrc.includes(".url-pill .input{white-space:nowrap"));
 
   // ---- Owner env seeding: promote existing platform user + reset pw ----
   const promoteEmail = `promote-${suffix}@test.local`;

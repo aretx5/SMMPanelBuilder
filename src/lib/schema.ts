@@ -1,5 +1,5 @@
 /** Bump whenever SCHEMA_SQL gains tables/columns; db.ts migrates below this. */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 1, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 1, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
@@ -231,6 +231,20 @@ ALTER TABLE webhook_events ADD COLUMN IF NOT EXISTS signature_valid boolean;
 ALTER TABLE webhook_events ADD COLUMN IF NOT EXISTS payment_id text;
 CREATE INDEX IF NOT EXISTS idx_payments_gateway_status ON payments(tenant_id, gateway, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_payments_external_unique ON payments(tenant_id, gateway, external_id) WHERE external_id IS NOT NULL AND external_id <> '';
+
+-- v15 SocPanel-style payment options (additive only): description, extra fee
+-- fixed amount, minimum total payment, daily limit, domain verification
+-- file/meta per method; payments snapshot payable total + bonus percent so
+-- later method edits never change an in-flight payment.
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS fee_fixed numeric(18,6) NOT NULL DEFAULT 0;
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS min_total_amount numeric(18,6) NOT NULL DEFAULT 0;
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS daily_limit numeric(18,6) NOT NULL DEFAULT 0;
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS verification_file_name text NOT NULL DEFAULT '';
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS verification_file_content text NOT NULL DEFAULT '';
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS verification_meta text NOT NULL DEFAULT '';
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS payable_amount numeric(18,6);
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS bonus_pct numeric(8,4);
 `;
 export const RLS_SQL = `
 -- Row-level security policies for a least-privilege (non-owner) app role.
@@ -252,5 +266,5 @@ DROP POLICY IF EXISTS tenant_isolation ON tickets;
 CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
 
 CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,14) ON CONFLICT(id) DO UPDATE SET version=14;
+INSERT INTO pf_schema_meta(id,version) VALUES(1,15) ON CONFLICT(id) DO UPDATE SET version=15;
 `;

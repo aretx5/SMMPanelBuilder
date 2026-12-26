@@ -250,9 +250,23 @@ CREATE INDEX IF NOT EXISTS idx_payments_gateway_status ON payments(tenant_id, ga
 CREATE INDEX IF NOT EXISTS idx_payments_external_unique ON payments(tenant_id, gateway, external_id) WHERE external_id IS NOT NULL AND external_id <> '';
 
 CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,14) ON CONFLICT(id) DO UPDATE SET version=14;
+INSERT INTO pf_schema_meta(id,version) VALUES(1,15) ON CONFLICT(id) DO UPDATE SET version=15;
 
 -- v14 extra payment gateways (Binance Pay, MoonPay, CoinGate, Cashfree,
 -- Flutterwave, Paystack, Mercado Pago, PhonePe, Paytm, UPI Gateway,
 -- Skrill, Perfect Money, Payeer): no new tables; encrypted credentials
 -- live in payment_methods.gateway_config_enc, events in gateway_events.
+
+-- v15 SocPanel-style payment options (additive only): description, extra fee
+-- fixed amount, minimum total payment, daily limit, domain verification
+-- file/meta per method; payments snapshot payable total + bonus percent so
+-- later method edits never change an in-flight payment.
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS fee_fixed numeric(18,6) NOT NULL DEFAULT 0;
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS min_total_amount numeric(18,6) NOT NULL DEFAULT 0;
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS daily_limit numeric(18,6) NOT NULL DEFAULT 0;
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS verification_file_name text NOT NULL DEFAULT '';
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS verification_file_content text NOT NULL DEFAULT '';
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS verification_meta text NOT NULL DEFAULT '';
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS payable_amount numeric(18,6);
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS bonus_pct numeric(8,4);

@@ -8,6 +8,18 @@ export function proxy(req: NextRequest) {
   const host = req.headers.get("host") || "";
   const parsed = parseTenantHost(host, process.env.NEXT_PUBLIC_BASE_DOMAIN || "");
   const url = req.nextUrl.clone();
+  // Domain verification file (saved on a payment method): a gateway checks
+  // https://<panel-domain>/<file>.txt — serve the saved content there.
+  if ((parsed.kind === "subdomain" || parsed.kind === "custom")
+      && /^\/[A-Za-z0-9][A-Za-z0-9._-]*\.(txt|html)$/.test(url.pathname)
+      && !["/robots.txt", "/sitemap.xml"].includes(url.pathname)) {
+    const file = decodeURIComponent(url.pathname.slice(1));
+    url.pathname = "/api/verification-file";
+    url.search = parsed.kind === "subdomain"
+      ? `?panel=${encodeURIComponent(parsed.slug)}&file=${encodeURIComponent(file)}`
+      : `?host=${encodeURIComponent(parsed.host)}&file=${encodeURIComponent(file)}`;
+    return NextResponse.rewrite(url);
+  }
   if (parsed.kind === "subdomain" && !url.pathname.startsWith("/api/")) {
     if (url.pathname === "/" || url.pathname === "/login" || url.pathname === "/signup") {
       url.pathname = `/panel/${parsed.slug}`;

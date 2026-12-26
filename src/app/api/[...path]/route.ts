@@ -11,7 +11,7 @@ import {
   normalizeServiceSettings, normalizeRegistrationFields, ensureSystemPages, SYSTEM_PAGES,
   parseServiceSettings, discountTierPct, effectiveDiscountPct,
   isPremium, FREE_SERVICE_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, sendAnnouncement, buyPremium,
-  assertServiceCapacity, assertNotBlacklisted, parseIpBlacklist, GATEWAYS, GATEWAY_IDS,
+  assertServiceCapacity, assertNotBlacklisted, parseIpBlacklist, GATEWAYS, GATEWAY_IDS, paymentQuote, parseVerificationMeta,
 } from "@/lib/core";
 import { id, token, sha256, hashPassword, verifyPassword, newTotpSecret, verifyTotp, decryptSecret } from "@/lib/crypto";
 import { createHmac, createHash, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
@@ -196,11 +196,16 @@ const assertNotBlacklistedReq = (req: NextRequest, tenant: Row) =>
   assertNotBlacklisted(tenant, clientCountry(req), clientIp(req));
 /** Payment method + the callback/webhook URLs the owner pastes into the
  *  gateway dashboard, plus plain setup instructions for that gateway. */
-const methodView = (req: NextRequest, tenant: Row, m: Row) => {
+const methodView = (req: NextRequest, tenant: Row, m: Row, admin = false) => {
   const gw = s(m.gateway || "manual");
   const base = `${originFromReq(req)}/api`;
   const qs = `?panel=${encodeURIComponent(s(tenant.slug))}&method=${encodeURIComponent(s(m.name))}`;
   return { ...publicPaymentMethod(m),
+    // Verification file/meta contents are owner-only in API payloads (the
+    // file itself is public at the panel domain, the meta in the page head).
+    ...(admin ? { verification_file_name: m.verification_file_name || "",
+      verification_file_content: m.verification_file_content || "",
+      verification_meta: m.verification_meta || "" } : {}),
     callbackUrl: gw === "manual" || gw === "custom" ? null : `${base}/gateway/callback/${gw}${qs}`,
     webhookUrl: gw === "manual" || gw === "custom" ? null : `${base}/webhooks/${gw}${qs}`,
     instructionsText: GATEWAYS[gw]?.instructions || GATEWAYS.custom.instructions };
@@ -440,6 +445,22 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
       if (secret && req.headers.get("authorization") !== `Bearer ${secret}`) throw new HttpError(401, "Bad cron secret.");
       return json(await runCron());
     }
+    if (path === "verification-file") {
+      // Domain verification file saved on a payment method. On a panel
+      // subdomain/custom domain the proxy rewrites /<file>.txt here, so the
+      // gateway finds it at the domain root exactly as it expects.
+      const panelSlug = (url.searchParams.get("panel") || "").trim();
+      const file = (url.searchParams.get("file") || "").trim();
+      const hostParam = (url.searchParams.get("host") || "").trim();
+      const tenant = panelSlug ? await tenantBySlug(panelSlug).catch(() => null)
+        : hostParam ? await tenantByHost(hostParam).catch(() => null) : null;
+      const row = tenant && file ? await one(
+        "SELECT verification_file_content FROM payment_methods WHERE tenant_id=$1 AND verification_file_name=$2 AND verification_file_content<>'' ORDER BY sort LIMIT 1",
+        [tenant.id, file]).catch(() => null) : null;
+      if (!row) return new NextResponse("Not found", { status: 404, headers: { "content-type": "text/plain" } });
+      return new NextResponse(String(row.verification_file_content),
+        { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+    }
     if (path.startsWith("webhooks/")) return gatewayWebhookGet(req, path.slice("webhooks/".length));
     if (path.startsWith("gateway/callback/")) return gatewayCallback(req, path.slice("gateway/callback/".length));
     if (path === "health") { await one("SELECT 1 AS ok"); return json({ ok: true, mode: isDemo() ? "demo" : "neon", storage: storageConfigured() }); }
@@ -630,7 +651,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         providers: strip(providers), services: strip(services),
         categories: strip(categories), orders: strip(orders), payments: strip(payments), coupons: strip(coupons),
         tickets: strip(tickets), ticketMessages: strip(msgs), stats, daily: strip(daily),
-        paymentMethods: methods.map((m) => methodView(req, tenant, m)), dripOrders: strip(dripOrders),
+        paymentMethods: methods.map((m) => methodView(req, tenant, m, true)), dripOrders: strip(dripOrders),
         ticketStats: await ticketStatsFor(s(tenant.id)),
         announcements: strip(await query("SELECT * FROM announcements WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50", [tenant.id]).catch(() => [])),
         gateways: Object.entries(GATEWAYS).map(([gwId, g]) => ({ id: gwId, ...g })),
@@ -726,11 +747,21 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
       if (!method) throw new HttpError(400, "Pick a manual payment method for guest order proof.");
       if (s(body.proof).trim().length < 4) throw new HttpError(400, "Paste your transaction ID / proof.");
       const charge = svc.kind === "custom" ? Number(svc.rate_per_1000) : Number(svc.rate_per_1000) * qty / 1000;
+      if (Number(method.min_amount ?? 0) > 0 && charge < Number(method.min_amount))
+        throw new HttpError(400, `Minimum payment for ${s(method.name)} is $${Number(method.min_amount).toFixed(2)}.`);
+      if (Number(method.max_amount ?? 0) > 0 && charge > Number(method.max_amount))
+        throw new HttpError(400, `Maximum payment for ${s(method.name)} is $${Number(method.max_amount).toFixed(2)}.`);
+      if (Number(method.min_total_amount ?? 0) > 0
+          && paymentQuote(method, charge).payable < Number(method.min_total_amount))
+        throw new HttpError(400, `Minimum total payment for ${s(method.name)} is $${Number(method.min_total_amount).toFixed(2)} including any extra fee.`);
       const tempPassword = "Guest-" + token().slice(0, 10) + "!";
       const signup = await signupCustomer(s(tenant.slug), s(body.email), s(body.name), tempPassword, undefined, { customFields: body.customFields ?? body.custom_fields, skipCustomFieldValidation: true });
       const paymentId = id(); const guestId = id();
-      await query("INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference) VALUES($1,$2,$3,$4,$5,$6,$7)",
-        [paymentId, tenant.id, signup.user.id, s(method.name), charge.toFixed(6), s(body.proof).trim(), `pay:${paymentId}`]);
+      const guestQuote = await assertPaymentOptions(tenant, signup.user as Row, method, charge);
+      await query(`INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,payable_amount,bonus_pct,fee_amount)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,0,$9)`,
+        [paymentId, tenant.id, signup.user.id, s(method.name), charge.toFixed(6), s(body.proof).trim(), `pay:${paymentId}`,
+         guestQuote.payable.toFixed(6), guestQuote.fee.toFixed(6)]);
       await query(`INSERT INTO guest_orders(id,tenant_id,user_id,service_id,service_name,link,quantity,charge,payment_id)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [guestId, tenant.id, signup.user.id, svc.id, svc.name, s(body.link).trim(), qty, charge.toFixed(6), paymentId]);
@@ -774,6 +805,25 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
     }
     throw new HttpError(404, "Not found.");
   } catch (e) { return errorJson(e); }
+}
+
+/** Enforce a method's SocPanel options server-side: minimum total payment
+ *  (payable incl. extra fee), per-payment min/max and the customer's daily
+ *  limit for this method. Returns the quote (fee/payable/bonus/credit). */
+async function assertPaymentOptions(tenant: Row, user: Row, method: Row, amount: number) {
+  const quote = paymentQuote(method, amount);
+  const cur = user.currency || tenant.currency;
+  if (Number(method.min_total_amount ?? 0) > 0 && quote.payable < Number(method.min_total_amount))
+    throw new HttpError(400, `Minimum total payment for ${s(method.name)} is ${await moneyFor(cur, Number(method.min_total_amount))} including any extra fee. Increase the amount.`);
+  if (Number(method.daily_limit ?? 0) > 0) {
+    const used = await one(`SELECT coalesce(sum(amount),0) AS total FROM payments
+      WHERE tenant_id=$1 AND user_id=$2 AND method=$3 AND status IN ('pending','approved')
+        AND created_at >= date_trunc('day', now())`, [tenant.id, user.id, s(method.name)]);
+    const usedToday = Number(used?.total ?? 0);
+    if (usedToday + amount > Number(method.daily_limit))
+      throw new HttpError(400, `Daily limit for ${s(method.name)} is ${await moneyFor(cur, Number(method.daily_limit))}. You already used ${await moneyFor(cur, usedToday)} today, so you can add at most ${await moneyFor(cur, Math.max(0, Number(method.daily_limit) - usedToday))} more today.`);
+  }
+  return quote;
 }
 
 async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -836,6 +886,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         if (amount < minDeposit) throw new HttpError(400, `Minimum deposit for ${s(method.name)} is ${await moneyFor(user.currency || tenant.currency, minDeposit)}.`);
         if (Number(method.max_amount ?? 0) > 0 && amount > Number(method.max_amount))
           throw new HttpError(400, `Maximum deposit for ${s(method.name)} is ${await moneyFor(user.currency || tenant.currency, Number(method.max_amount))}.`);
+        const quote = await assertPaymentOptions(tenant, user, method, amount);
         const gateway = s(method.gateway || "manual");
         const rawProof = s(b.proof).trim();
         const txnId = (s(b.txnId ?? b.transactionId ?? b.txn_id).trim()
@@ -862,17 +913,19 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         }
         const pid = id();
         const gwCfg = gatewayConfig(method);
-        await query(`INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,promo_code,gateway,txn_id,idempotency_key,gateway_mode)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-          [pid, tid, uid, s(method.name), amount.toFixed(6), proof, `pay:${pid}`, promoCode, gateway, txnId, idemKey, gwCfg.mode || "live"]);
+        await query(`INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,promo_code,gateway,txn_id,idempotency_key,gateway_mode,payable_amount,bonus_pct,fee_amount)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+          [pid, tid, uid, s(method.name), amount.toFixed(6), proof, `pay:${pid}`, promoCode, gateway, txnId, idemKey, gwCfg.mode || "live",
+           quote.payable.toFixed(6), quote.bonusPct, quote.fee.toFixed(6)]);
         let manualNote = "";
         // Instant / signed-form gateways: customer has not paid yet, so
         // txn-id/proof requirements apply to the manual proof flow only.
         if (gateway !== "manual" && gateway !== "custom") {
           try {
-            const checkout = await createGatewayCheckout(req, tenant, user, method, pid, amount);
+            const checkout = await createGatewayCheckout(req, tenant, user, method, pid, quote.payable);
             if (!checkout.manual) {
-              return { ok: true, paymentId: pid, gateway,
+              return { ok: true, paymentId: pid, gateway, amount, payableAmount: quote.payable,
+                feeAmount: quote.fee, bonusPct: quote.bonusPct, creditAmount: quote.credit,
                 checkoutUrl: checkout.url ?? null, redirectUrl: checkout.url ?? null,
                 form: checkout.form ?? null, sdk: checkout.sdk ?? null, instructions: checkout.instructions ?? null,
                 message: checkout.message };
@@ -894,9 +947,12 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         }
         const owner = await one("SELECT owner_user_id FROM tenants WHERE id=$1", [tid]);
         if (owner) await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'New payment to review',$4)", [id(), tid, owner.owner_user_id, `$${amount} via ${s(method.name)}${txnId ? ` (txn ${txnId})` : ""}`]);
-        return { ok: true, paymentId: pid, gateway,
+        return { ok: true, paymentId: pid, gateway, amount, payableAmount: quote.payable,
+          feeAmount: quote.fee, bonusPct: quote.bonusPct, creditAmount: quote.credit,
           instructions: manualNote || s(method.instructions) || null,
-          message: "Payment submitted. Balance is credited after admin verifies it." };
+          message: quote.fee > 0
+            ? `Payment submitted. You pay ${await moneyFor(user.currency || tenant.currency, quote.payable)} in total (includes ${await moneyFor(user.currency || tenant.currency, quote.fee)} extra fee); ${await moneyFor(user.currency || tenant.currency, quote.credit)} credits after admin verifies it.`
+            : "Payment submitted. Balance is credited after admin verifies it." };
       }
       case "c.ticket": {
         if (s(b.subject).trim().length < 3 || s(b.message).trim().length < 3) throw new HttpError(400, "Write a subject and message.");
@@ -1576,6 +1632,28 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           v === undefined ? fallback : (v === true || v === "true" || v === 1 || v === "1");
         const requireTxnId = boolFlag(b.requireTxnId ?? b.require_txn_id, Boolean(existingMethod?.require_txn_id));
         const requireProof = boolFlag(b.requireProof ?? b.require_proof, Boolean(existingMethod?.require_proof));
+        // SocPanel options. When a toggle is off the client sends 0/empty,
+        // which clears the option; omitted fields keep the saved values
+        // (enable/disable button and other partial saves stay safe).
+        const optNum = (v: unknown, saved: unknown) =>
+          v === undefined ? Math.max(0, Number(saved ?? 0) || 0) : Math.max(0, Number(v) || 0);
+        const optText = (v: unknown, saved: unknown, max: number) =>
+          v === undefined ? s(saved).slice(0, max) : s(v).trim().slice(0, max);
+        const description = optText(b.description, existingMethod?.description, 500);
+        const feeFixed = optNum(b.feeFixed, existingMethod?.fee_fixed);
+        const minTotalAmount = optNum(b.minTotalAmount, existingMethod?.min_total_amount);
+        const dailyLimit = optNum(b.dailyLimit, existingMethod?.daily_limit);
+        const verFileName = optText(b.verificationFileName, existingMethod?.verification_file_name, 120);
+        const verFileContent = optText(b.verificationFileContent, existingMethod?.verification_file_content, 4000);
+        const verMeta = optText(b.verificationMeta, existingMethod?.verification_meta, 600);
+        if (verFileName && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(verFileName))
+          throw new HttpError(400, "Verification file name must be a plain file name like verify123.txt (letters, numbers, dot, dash, underscore).");
+        if (verFileName && !verFileContent)
+          throw new HttpError(400, "Paste the verification file content, or clear the file name.");
+        if (verMeta && !parseVerificationMeta(verMeta))
+          throw new HttpError(400, 'Verification meta tag must look like <meta name="verification" content="abc123">.');
+        const optionFields = [description, feeFixed, minTotalAmount, dailyLimit,
+          verFileName, verFileContent, verMeta];
         const fields = [tid, name, s(b.details), s(b.instructions), Math.max(0, Number(b.minAmount) || 0),
           Math.min(100, Math.max(0, Number(b.bonusPct) || 0)), s(b.status) === "disabled" ? "disabled" : "active",
           gateway, Math.min(100, Math.max(0, Number(b.feePct) || 0)), Math.max(0, Number(b.maxAmount) || 0),
@@ -1584,19 +1662,22 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         if (b.methodId) {
           try {
             await query(`UPDATE payment_methods SET name=$2,details=$3,instructions=$4,min_amount=$5,bonus_pct=$6,status=$7,
-                gateway=$8,fee_pct=$9,max_amount=$10,countries=$11,config_enc=$12,require_txn_id=$13,require_proof=$14,logo_url=$16
-              WHERE id=$15 AND tenant_id=$1`, [...fields, s(b.methodId), s(b.logoUrl).slice(0, 500)]);
+                gateway=$8,fee_pct=$9,max_amount=$10,countries=$11,config_enc=$12,require_txn_id=$13,require_proof=$14,logo_url=$16,
+                description=$17,fee_fixed=$18,min_total_amount=$19,daily_limit=$20,
+                verification_file_name=$21,verification_file_content=$22,verification_meta=$23
+              WHERE id=$15 AND tenant_id=$1`, [...fields, s(b.methodId), s(b.logoUrl).slice(0, 500), ...optionFields]);
           } catch { throw new HttpError(409, "A method with that name already exists."); }
         } else {
           try {
-            await query(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,min_amount,bonus_pct,status,sort,gateway,fee_pct,max_amount,countries,config_enc,require_txn_id,require_proof,logo_url)
-              VALUES($15,$1,$2,$3,$4,$5,$6,$7,(SELECT coalesce(max(sort),0)+1 FROM payment_methods WHERE tenant_id=$1),$8,$9,$10,$11,$12,$13,$14,$16)`,
-              [...fields, id(), s(b.logoUrl).slice(0, 500)]);
+            await query(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,min_amount,bonus_pct,status,sort,gateway,fee_pct,max_amount,countries,config_enc,require_txn_id,require_proof,logo_url,
+                description,fee_fixed,min_total_amount,daily_limit,verification_file_name,verification_file_content,verification_meta)
+              VALUES($15,$1,$2,$3,$4,$5,$6,$7,(SELECT coalesce(max(sort),0)+1 FROM payment_methods WHERE tenant_id=$1),$8,$9,$10,$11,$12,$13,$14,$16,$17,$18,$19,$20,$21,$22,$23)`,
+              [...fields, id(), s(b.logoUrl).slice(0, 500), ...optionFields]);
           } catch { throw new HttpError(409, "A method with that name already exists."); }
         }
         await audit(s(user.id), tid, "payment_method.save", `${name} (${gateway})`);
         const savedMethod = await one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tid, name]);
-        const view = savedMethod ? methodView(req, tenant, savedMethod) : null;
+        const view = savedMethod ? methodView(req, tenant, savedMethod, true) : null;
         return { ok: true, method: view,
           callbackUrl: view?.callbackUrl ?? null, webhookUrl: view?.webhookUrl ?? null,
           instructions: view?.instructionsText ?? null };
@@ -2878,8 +2959,10 @@ async function processExtraGatewayEvent(gateway: string, tenant: Row, method: Ro
   if (!isForm && raw.trim()) { try { event = JSON.parse(raw); } catch { throw new HttpError(400, "Invalid JSON."); } }
   const amountOk = async (paymentId: string, usd: number | null) => {
     if (usd == null || !paymentId) return true;
-    const p = await one("SELECT amount FROM payments WHERE id=$1 AND tenant_id=$2", [paymentId, tenant.id]);
-    return Boolean(p) && Math.abs(Number(p!.amount) - usd) <= Math.max(0.02, Number(p!.amount) * 0.02);
+    const p = await one("SELECT amount,payable_amount FROM payments WHERE id=$1 AND tenant_id=$2", [paymentId, tenant.id]);
+    if (!p) return false;
+    const expected = Number(p.payable_amount ?? p.amount);
+    return Math.abs(expected - usd) <= Math.max(0.02, expected * 0.02);
   };
   if (gateway === "binance_pay") {
     // No trust in the webhook body alone: re-query Binance order status.
@@ -3816,9 +3899,10 @@ async function processGatewayEvent(
   }
   const amountMatches = async (paymentId: string, gatewayAmountUsd: number | null): Promise<boolean> => {
     if (gatewayAmountUsd == null || !paymentId) return true;
-    const p = await one("SELECT amount FROM payments WHERE id=$1 AND tenant_id=$2", [paymentId, tenant.id]);
+    const p = await one("SELECT amount,payable_amount FROM payments WHERE id=$1 AND tenant_id=$2", [paymentId, tenant.id]);
     if (!p) return false;
-    return Math.abs(Number(p.amount) - gatewayAmountUsd) <= Math.max(0.02, Number(p.amount) * 0.02);
+    const expected = Number(p.payable_amount ?? p.amount);
+    return Math.abs(expected - gatewayAmountUsd) <= Math.max(0.02, expected * 0.02);
   };
   if (gateway === "stripe") {
     if (!cfg.webhookSecret) throw new HttpError(400, "Stripe webhook secret not saved.");
@@ -3994,6 +4078,21 @@ async function gatewayWebhook(req: NextRequest, rawGateway: string) {
       return json({ error: `No ${GATEWAYS[gateway].label} payment method is saved on panel “${s(tenant.slug)}” yet. Save it in Admin → Payment Methods with your merchant keys first. No balance was changed.` }, 404);
     const raw = await req.text();
     const result = await processGatewayEvent(gateway, tenant, method, raw, headersWithHost(req));
+    if (result.paymentId) {
+      // A verified event naming an order that does not exist on this panel
+      // (or belongs to another gateway) is an invalid order — clear JSON
+      // error, never a credit. Events with no order id (health checks,
+      // non-payment notifications) keep the received response below.
+      const order = await one("SELECT id,gateway FROM payments WHERE id=$1 AND tenant_id=$2",
+        [result.paymentId, tenant.id]);
+      if (!order || s(order.gateway) !== gateway) {
+        await logGatewayEvent(s(tenant.id), gateway, s(method.name), result.paymentId || null, "inbound",
+          "webhook.invalid_order", `/api/webhooks/${gateway}`, 400, "failed",
+          "Event carried an order id that does not exist on this panel. No balance was changed.",
+          Date.now() - started);
+        return json({ error: "invalid order id" }, 400);
+      }
+    }
     const credited = await applyGatewayEvent(tenant, gateway, result, raw);
     await logGatewayEvent(s(tenant.id), gateway, s(method.name), result.paymentId || null, "inbound",
       `webhook.${result.note || "event"}`, `/api/webhooks/${gateway}`, 200,

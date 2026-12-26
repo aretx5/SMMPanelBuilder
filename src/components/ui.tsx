@@ -133,11 +133,11 @@ export function paymentLogoPreset(name = "", gateway = "", logoUrl = "") {
  *  white tile so dark wordmarks stay readable in dark mode; if an image
  *  fails to load, the coloured brand badge below is the fallback. */
 export const GATEWAY_LOGO_URLS: Record<string, string> = {
-  easypaisa: "https://commons.wikimedia.org/wiki/Special:FilePath/Easypaisa_Digital_Bank_logo.png?width=320",
-  jazzcash: "https://www.jazzcash.com.pk/assets/svgs/JazzCash-logo-hd-80.svg",
+  easypaisa: "/gateways/easypaisa.svg",
+  jazzcash: "/gateways/jazzcash.svg",
   razorpay: "https://cdn.simpleicons.org/razorpay",
-  paypal: "https://cdn.simpleicons.org/paypal",
-  stripe: "https://cdn.simpleicons.org/stripe",
+  paypal: "/gateways/paypal.svg",
+  stripe: "/gateways/stripe.svg",
   crypto_gateway: "https://nowpayments.io/images/logo/logo.svg",
   nowpayments: "https://nowpayments.io/images/logo/logo.svg",
   cryptomus: "https://www.google.com/s2/favicons?domain=cryptomus.com&sz=128",
@@ -146,8 +146,8 @@ export const GATEWAY_LOGO_URLS: Record<string, string> = {
   binance: "https://cdn.simpleicons.org/binance",
   moonpay: "https://www.google.com/s2/favicons?domain=moonpay.com&sz=128",
   coingate: "https://www.google.com/s2/favicons?domain=coingate.com&sz=128",
-  cashfree: "https://www.google.com/s2/favicons?domain=cashfree.com&sz=128",
-  flutterwave: "https://cdn.simpleicons.org/flutterwave",
+  cashfree: "/gateways/cashfree.svg",
+  flutterwave: "/gateways/flutterwave.svg",
   paystack: "https://cdn.simpleicons.org/paystack",
   mercadopago: "https://cdn.simpleicons.org/mercadopago",
   phonepe: "https://cdn.simpleicons.org/phonepe",
@@ -167,12 +167,15 @@ export const GATEWAY_LOGO_URLS: Record<string, string> = {
   xendit: "https://www.google.com/s2/favicons?domain=xendit.co&sz=128",
   midtrans: "https://www.google.com/s2/favicons?domain=midtrans.com&sz=128",
   sslcommerz: "https://www.google.com/s2/favicons?domain=sslcommerz.com&sz=128",
-  bkash: "https://www.google.com/s2/favicons?domain=bkash.com&sz=128",
+  bkash: "/gateways/bkash.svg",
 };
 export function PaymentLogo({ name = "", gateway = "", logoUrl = "", size = 44 }: {
   name?: string; gateway?: string; logoUrl?: string; size?: number;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
+  if (logoUrl === "none")
+    return <span className="pay-logo pay-logo-none" style={{ width: size, height: size }} aria-hidden>
+      {(name || gateway || "P").trim().slice(0, 1).toUpperCase()}</span>;
   if (logoUrl && !logoUrl.startsWith("preset:"))
     return <img src={logoUrl} alt="" className="pay-logo" style={{ width: size, height: size }} />;
   const preset = paymentLogoPreset(name, gateway, logoUrl);
@@ -733,7 +736,7 @@ export function PopupHost() {
 }
 /** Add/Edit popup: bottom-sheet on phone, centred modal on PC. */
 export function Modal({ title, onClose, children, footer }: {
-  title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode;
+  title?: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
@@ -752,9 +755,9 @@ export function Modal({ title, onClose, children, footer }: {
   }, []);
   return (
     <div className="sheet-back" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={title} ref={ref} onClick={(e) => e.stopPropagation()}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={title || "Dialog"} ref={ref} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head spread">
-          <h3 style={{ fontSize: "1.2rem", margin: 0 }}>{title}</h3>
+          {title ? <h3 style={{ fontSize: "1.2rem", margin: 0 }}>{title}</h3> : <span />}
           <button type="button" className="btn btn-sm" aria-label="Close" onClick={onClose}><X size={16} aria-hidden /></button>
         </div>
         <div className="sheet-body">{children}</div>
@@ -843,12 +846,16 @@ export function PasswordField({ label, name, value, onChange, autoComplete, requ
 export function CopyField({ label, value, hint }: { label: string; value: string; hint?: string }) {
   const [done, setDone] = useState(false);
   return <label className="field"><span>{label}</span>
-    <span className="pill-field">
-      <input className="input" value={value} readOnly aria-label={label}
+    <span className="pill-field url-pill">
+      <input className="input" value={value} readOnly aria-label={label} spellCheck={false}
         onFocus={(e) => e.target.select()} />
       <button type="button" className="pill-field-icon" aria-label={`Copy ${label.toLowerCase()}`}
         onClick={async () => {
-          try { await navigator.clipboard.writeText(value); setDone(true); setTimeout(() => setDone(false), 1600); } catch { /* clipboard unavailable */ }
+          try {
+            await navigator.clipboard.writeText(value);
+            setDone(true); setTimeout(() => setDone(false), 1600);
+            notify(`${label} copied.`);
+          } catch { notify("Copy failed — long-press the URL to copy it manually."); }
         }}>
         {done ? <Check size={19} aria-hidden /> : <Copy size={19} aria-hidden />}
       </button>

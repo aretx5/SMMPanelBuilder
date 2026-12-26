@@ -594,7 +594,7 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
           <div className="card" style={{ marginTop: 20 }}>
             <div className="spread"><div><h3 style={{ fontSize: "1.25rem" }}>Pay the way you already pay</h3>
               <p className="muted" style={{ margin: "5px 0 0" }}>Minimum deposit {money(tenant.min_deposit)}. Bonuses apply automatically on approval.</p></div>
-              <div className="row">{paymentMethods.map((m) => <span key={m.id} className="chip">{m.logo_url ? <img src={m.logo_url} alt="" style={{ width: 20, height: 20, borderRadius: 5, objectFit: "cover" }} /> : null}{m.name}{Number(m.bonus_pct) > 0 ? ` +${Number(m.bonus_pct)}% bonus` : ""}</span>)}</div>
+              <div className="row">{paymentMethods.map((m) => <span key={m.id} className="chip"><PaymentLogo name={m.name} gateway={m.gateway} logoUrl={m.logo_url || ""} size={20} />{m.name}{Number(m.bonus_pct) > 0 ? ` +${Number(m.bonus_pct)}% bonus` : ""}</span>)}</div>
             </div>
           </div>
         )}
@@ -1135,6 +1135,12 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
   // required only when the owner enabled them.
   const requireTxnId = !isGateway && methodFlag(method, "require_txn_id");
   const requireProof = !isGateway && methodFlag(method, "require_proof");
+  // SocPanel options quote: extra fee is added to what the customer pays,
+  // bonus credits on top. Server enforces the same numbers.
+  const entered = Number(form.amount) || 0;
+  const feeAmount = entered * Number(method?.fee_pct ?? 0) / 100 + Number(method?.fee_fixed ?? 0);
+  const payableAmount = entered + feeAmount;
+  const bonusAmount = entered * Number(method?.bonus_pct ?? 0) / 100;
   const [coupon, setCoupon] = useState("");
   const [busy, setBusy] = useState(false); const [redeemBusy, setRedeemBusy] = useState(false);
   const [page, setPage] = useState(0);
@@ -1212,13 +1218,24 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
           <div className="small muted" style={{ marginTop: 6 }}>Step 2 — enter the amount below. Step 3 — add your transaction ID
             {requireTxnId ? " (required)" : " (optional, helps faster approval)"} and payment proof
             {requireProof ? " (required)" : " (optional)"}, then submit. The owner checks and approves; your balance credits exactly once after approval.</div></>}
+        {method?.description && <div className="small" style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{method.description}</div>}
         <div className="small muted" style={{ marginTop: 6 }}>
           Minimum {money(Math.max(Number(data.tenant.min_deposit ?? 0), Number(method?.min_amount ?? 0)))}
           {Number(method?.max_amount ?? 0) > 0 && <> · Maximum {money(method.max_amount)}</>}
-          {Number(method?.fee_pct ?? 0) > 0 && <> · {Number(method.fee_pct)}% fee deducted</>}
+          {Number(method?.min_total_amount ?? 0) > 0 && <> · Minimum total payment {money(method.min_total_amount)}</>}
+          {Number(method?.daily_limit ?? 0) > 0 && <> · Daily limit {money(method.daily_limit)}</>}
+          {(Number(method?.fee_pct ?? 0) > 0 || Number(method?.fee_fixed ?? 0) > 0) &&
+            <> · Extra fee {Number(method.fee_pct) > 0 ? `${Number(method.fee_pct)}%` : ""}{Number(method.fee_pct) > 0 && Number(method.fee_fixed) > 0 ? " + " : ""}{Number(method.fee_fixed) > 0 ? money(method.fee_fixed) : ""} added to payment</>}
           {Number(method?.bonus_pct ?? 0) > 0 && <> · <strong>{Number(method.bonus_pct)}% bonus</strong> on approval</>}
           {method?.countries && <> · Countries: {method.countries}</>}
         </div>
+        {entered > 0 && (feeAmount > 0 || bonusAmount > 0) && (
+          <div className="small" style={{ marginTop: 6 }}>
+            You pay <strong>{money(payableAmount)}</strong>
+            {feeAmount > 0 && <> (includes {money(feeAmount)} extra fee)</>}
+            {" "}· Wallet credits <strong>{money(entered + bonusAmount)}</strong>
+            {bonusAmount > 0 && <> (includes {money(bonusAmount)} bonus)</>}
+          </div>)}
       </div>
       <Field label={`Amount (${dc.currency})`}
         hint={dc.currency === "USD" ? "This amount credits your wallet."

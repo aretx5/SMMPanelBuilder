@@ -1178,3 +1178,49 @@ details.faq{border-radius:20px}
 .pf-skel-card{height:104px;border-radius:16px}
 .pf-skel-row{height:52px;border-radius:14px}
 @media(prefers-reduced-motion:reduce){.skeleton{animation:none}}
+
+/* ===== v15 SocPanel-style Add payment method form ===== */
+/* Webhook/callback URL: single-line pill, copy icon inside right end.
+   The URL truncates/scrolls horizontally — never wraps word-per-line. */
+.url-pill .input{white-space:nowrap;overflow-x:auto;text-overflow:ellipsis;
+  font-size:.86rem;color:var(--muted);scrollbar-width:none}
+.url-pill .input::-webkit-scrollbar{display:none}
+.pay-logo-none{display:inline-grid;place-items:center;background:var(--surface2);
+  color:var(--muted);font-weight:800;border:1px solid var(--line)}
+/* back arrow + centered title, logo in circle, gateway name centered */
+.pm-head{position:relative;display:flex;align-items:center;justify-content:center;min-height:44px}
+.pm-head h3{margin:0;font-size:1.08rem;font-weight:750;text-align:center;padding-inline:52px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pm-back{position:absolute;inset-inline-start:0;width:42px;height:42px;border-radius:50%;
+  border:1px solid var(--line);background:var(--surface);color:var(--ink);
+  display:grid;place-items:center;cursor:pointer;flex:none}
+.pm-back:hover{background:var(--surface2)}
+.pm-hero{display:grid;justify-items:center;gap:10px;padding:6px 0 2px;text-align:center}
+.pm-hero .pay-logo{border-radius:50%;width:72px;height:72px}
+.pm-hero strong{font-size:1.3rem;font-weight:800;letter-spacing:-.01em}
+.pm-section{border-top:1px solid var(--line);padding-top:16px;margin-top:6px;display:grid;gap:12px}
+.pm-section>h4{margin:0;font-size:1.12rem;font-weight:800}
+.pm-section>.pm-sub{margin:-8px 0 0;color:var(--muted);font-size:.9rem}
+.pm-sub-warn{color:var(--amber,#d97706)!important;font-weight:650}
+.pm-verify-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pm-verify-btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;
+  border-radius:999px;border:1.5px solid var(--line);background:transparent;color:var(--primary);
+  font:inherit;font-weight:700;cursor:pointer;padding:8px 10px;min-width:0}
+.pm-verify-btn.on{border-color:var(--primary);background:var(--primary-soft)}
+.pm-verify-btn span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Options: toggle rows closed by default, fields open under the row */
+.pm-opt{border-bottom:1px solid var(--line)}
+.pm-opt:last-child{border-bottom:0}
+.pm-opt .soc-switch-row{border-bottom:0}
+.pm-opt-fields{display:grid;gap:12px;padding:2px 2px 16px}
+.pm-opt-fields .grid{gap:12px}
+/* Save/Add pinned above the bottom nav / sheet foot */
+.pm-savebar{position:sticky;bottom:0;z-index:3;background:var(--surface);
+  padding:12px 0 calc(10px + env(safe-area-inset-bottom));margin-top:4px;
+  border-top:1px solid var(--line);display:flex;gap:10px}
+.pm-savebar .btn-primary{flex:1;min-height:54px;font-size:1rem}
+@media(max-width:560px){
+  .sheet-body{padding:14px 16px}
+  .pm-verify-row{grid-template-columns:1fr 1fr;gap:8px}
+  .pm-hero .pay-logo{width:64px;height:64px}
+}

@@ -833,6 +833,19 @@ export async function completeOrder(tenantId: string, orderId: string): Promise<
   return o;
 }
 // ---- Payments (manual proof + approve; credit exactly once) ----
+/** SocPanel-style payment options quote. The customer enters the amount to
+ *  credit; Extra Fee (% + fixed) is ADDED to what they pay (payable), and
+ *  Payment bonus % credits extra on top of the entered amount. Pure. */
+export function paymentQuote(method: Row | null | undefined, amount: number) {
+  const feePct = Math.min(100, Math.max(0, Number(method?.fee_pct ?? 0) || 0));
+  const feeFixed = Math.max(0, Number(method?.fee_fixed ?? 0) || 0);
+  const bonusPct = Math.min(100, Math.max(0, Number(method?.bonus_pct ?? 0) || 0));
+  const fee = amount * feePct / 100 + feeFixed;
+  const payable = amount + fee;
+  const bonus = amount * bonusPct / 100;
+  return { feePct, feeFixed, bonusPct, fee, payable, bonus, credit: amount + bonus };
+}
+
 export async function approvePayment(tenantId: string, paymentId: string): Promise<Row> {
   return tx(async (q) => {
     const rows = await q("SELECT * FROM payments WHERE id=$1 AND tenant_id=$2 FOR UPDATE", [paymentId, tenantId]);
@@ -842,13 +855,20 @@ export async function approvePayment(tenantId: string, paymentId: string): Promi
     if (p.status === "rejected") throw new HttpError(400, "This payment was already rejected.");
     const method = (await q("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tenantId, p.method]))[0];
     const grossMicro = toMicro(s(p.amount));
+    // v15 payments snapshot payable_amount at checkout: the extra fee was
+    // already added to what the customer paid, so the full entered amount
+    // credits. Legacy pending payments (no snapshot) keep the old
+    // fee-deducted-from-credit behaviour they were created under.
+    const hasSnapshot = p.payable_amount != null;
     const feePct = Number(method?.fee_pct ?? 0);
-    const feeMicro = feePct > 0 ? (grossMicro * BigInt(Math.round(feePct * 100))) / 10000n : 0n;
-    const netMicro = grossMicro - feeMicro;
+    const feeMicro = hasSnapshot
+      ? toMicro(s(p.payable_amount)) - grossMicro
+      : feePct > 0 ? (grossMicro * BigInt(Math.round(feePct * 100))) / 10000n : 0n;
+    const netMicro = hasSnapshot ? grossMicro : grossMicro - feeMicro;
     if (netMicro <= 0n) throw new HttpError(400, "Payment fee leaves nothing to credit. Check the method fee.");
     await moveMoney(q, tenantId, s(p.user_id), netMicro, "deposit", `payment:${paymentId}`,
-      `Add funds via ${s(p.method)}${feeMicro > 0n ? ` (fee $${fromMicro(feeMicro)})` : ""}`);
-    const bonusPct = Number(method?.bonus_pct ?? 0);
+      `Add funds via ${s(p.method)}${feeMicro > 0n ? (hasSnapshot ? ` (extra fee $${fromMicro(feeMicro)} paid on top)` : ` (fee $${fromMicro(feeMicro)})`) : ""}`);
+    const bonusPct = p.bonus_pct != null ? Number(p.bonus_pct) : Number(method?.bonus_pct ?? 0);
     let bonusNote = "";
     if (bonusPct > 0) {
       const bonusMicro = (netMicro * BigInt(Math.round(bonusPct * 100))) / 10000n;
@@ -1574,7 +1594,7 @@ export const GATEWAY_IDS = [...Object.keys(GATEWAYS),
   "coinbase", "neteller", "cashapp", "venmo", "zelle", "wise", "upi", "nagad"];
 export const publicPaymentMethod = (m: Row) => {
   const cfg = gatewayConfig(m);
-  const { config_enc: _drop, ...rest } = m;
+  const { config_enc: _drop, verification_file_content: _vf, verification_meta: _vm, ...rest } = m;
   const gw = GATEWAYS[s(m.gateway || "manual")];
   return { ...rest,
     require_txn_id: Boolean(m.require_txn_id), requireTxnId: Boolean(m.require_txn_id),
@@ -1583,8 +1603,31 @@ export const publicPaymentMethod = (m: Row) => {
     gateway_instructions: gw?.instructions || GATEWAYS.custom.instructions,
     gateway_config_keys: gw?.configKeys || [],
     gateway_configured: Object.keys(cfg).length > 0,
-    gateway_mode: cfg.mode || "live", has_webhook_secret: Boolean(cfg.webhookSecret || cfg.ipnSecret) };
+    gateway_mode: cfg.mode || "live", has_webhook_secret: Boolean(cfg.webhookSecret || cfg.ipnSecret),
+    has_verification_file: Boolean(s(m.verification_file_name) && s(m.verification_file_content)),
+    has_verification_meta: Boolean(s(m.verification_meta)) };
 };
+
+
+/** Parse a saved verification meta tag ("<meta name=\"x\" content=\"y\">" or
+ *  just "name=content") into {name, content}; null when unusable. Pure. */
+export function parseVerificationMeta(raw: string): { name: string; content: string } | null {
+  const text = s(raw).trim();
+  if (!text) return null;
+  const name = text.match(/name\s*=\s*["']([^"']+)["']/i)?.[1]
+    || text.match(/^([A-Za-z0-9_.:-]+)\s*=/)?.[1] || "";
+  const content = text.match(/content\s*=\s*["']([^"']*)["']/i)?.[1]
+    ?? (name && text.includes("=") ? text.slice(text.indexOf("=") + 1).trim().replace(/^["']|["']$/g, "") : "");
+  if (!/^[A-Za-z0-9_.:-]{1,80}$/.test(name) || !content || content.length > 500) return null;
+  return { name, content };
+}
+/** Verification meta tags saved on a panel's payment methods (public head). */
+export async function panelVerificationMetas(tenantId: string): Promise<{ name: string; content: string }[]> {
+  const rows = await query(
+    "SELECT verification_meta FROM payment_methods WHERE tenant_id=$1 AND verification_meta<>''", [tenantId])
+    .catch(() => [] as Row[]);
+  return rows.map((r) => parseVerificationMeta(s(r.verification_meta))).filter(Boolean) as { name: string; content: string }[];
+}
 
 // ---- Child panels (customer buys a working sub-panel on parent catalogue) ----
 export async function createChildPanel(opts: {
@@ -1649,9 +1692,10 @@ export async function createChildPanel(opts: {
     }
     const methods = await q("SELECT * FROM payment_methods WHERE tenant_id=$1 AND gateway='manual'", [parent.id]);
     for (const m of methods) {
-      await q(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,min_amount,bonus_pct,status,sort,gateway,fee_pct,max_amount,countries)
-        VALUES($1,$2,$3,$4,$5,$6,$7,'disabled',$8,'manual',$9,$10,$11) ON CONFLICT(tenant_id,name) DO NOTHING`,
-        [id(), childId, m.name, "", m.instructions, m.min_amount, m.bonus_pct, m.sort ?? 0, m.fee_pct ?? 0, m.max_amount ?? 0, m.countries ?? ""]);
+      await q(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,min_amount,bonus_pct,status,sort,gateway,fee_pct,max_amount,countries,description,fee_fixed,min_total_amount,daily_limit)
+        VALUES($1,$2,$3,$4,$5,$6,$7,'disabled',$8,'manual',$9,$10,$11,$12,$13,$14,$15) ON CONFLICT(tenant_id,name) DO NOTHING`,
+        [id(), childId, m.name, "", m.instructions, m.min_amount, m.bonus_pct, m.sort ?? 0, m.fee_pct ?? 0, m.max_amount ?? 0, m.countries ?? "",
+         m.description ?? "", m.fee_fixed ?? 0, m.min_total_amount ?? 0, m.daily_limit ?? 0]);
     }
   });
   await ensureSystemPages({ id: childId, name } as Row).catch(() => {});

@@ -425,3 +425,32 @@ Backend only (core/schema/route/tests); frontend in parallel.
   password = update OWNER_PASSWORD in Vercel env + redeploy.
 - Webhook status page now names missing credential keys (e.g. Razorpay
   webhookSecret) instead of a generic "keys saved".
+
+## v15 — SocPanel-style payment method form + options (26 Dec 2026)
+- Add/Edit payment method is now SocPanel-style: back arrow + "Add payment
+  method" title, gateway logo centered in a circle, gateway name centered,
+  Name, Payment system icon dropdown (No icon / gateway icon / custom upload
+  / presets), Connection ("Take this info from payment system cabinet") with
+  the exact credential fields (encrypted, blank keeps saved), Verification
+  method ("Only if required": verification file + meta tag, both functional —
+  file served at panel domain root via proxy rewrite + /api/verification-file,
+  meta injected into panel page head), Webhooks ("Add this to payment system
+  cabinet") with single-line URL pills (copy icon inside right end, toast on
+  copy — fixes word-per-line wrapping), Options toggles closed by default.
+- Options are functional and enforced server-side: Description (shown in
+  Add funds), Payment bonus % (credits extra), Extra Fee % + fixed (added to
+  payable; checkout charges payable, entered amount credits in full),
+  Minimum total payment (payable incl. fee), Payment limits (min/max per
+  payment + daily limit per customer). Payments snapshot payable_amount +
+  bonus_pct at creation; legacy pending payments keep old fee-deducted
+  behaviour. Customer Add funds shows description, limits and a live
+  pay/credit quote. Manual/custom use the same form style.
+- Uploaded real logos (optimized, local public/gateways/*.png + .svg
+  wrappers): bKash (pink origami bird), Flutterwave (colourful rings),
+  Cashfree (blue arrows), Stripe (purple S), PayPal, Easypaisa (green e),
+  JazzCash. Other gateways keep their existing official logos.
+- Webhook POST naming an unknown order returns {"error":"invalid order id"}
+  (400, no credit); bad signatures keep clear JSON errors; GET status pages
+  unchanged. Schema v15 additive only (description, fee_fixed,
+  min_total_amount, daily_limit, verification_* on payment_methods;
+  payable_amount, bonus_pct on payments). Tests 284/284, build pass.
