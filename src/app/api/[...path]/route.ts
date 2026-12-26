@@ -3,7 +3,7 @@ import { query, one, isDemo, type Row } from "@/lib/db";
 import {
   HttpError, s, signupPlatform, signupCustomer, login, logout, userFromSession, publicUser,
   tenantBySlug, tenantByHost, publicTenant as publicTenantBase, slugAvailable, createPanel, placeOrder, refundOrder,
-  completeOrder, approvePayment, adjustBalance, providerCall, importProviderServices, syncOrderFromProvider,
+  completeOrder, approvePayment, adjustBalance, providerCall, importProviderServices, syncOrderFromProvider, normalizeProviderUrl,
   getRates, verifyDomain, audit, walletBalance, encryptSecret, ensurePaymentMethods,
   isPopupActive, createDripOrder, processDueDrips, platformSetting, baseDomain,
   activePopup, gatewayConfig, publicPaymentMethod, createChildPanel, platformWalletState,
@@ -340,9 +340,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         query("SELECT d.*,u.email AS customer_email FROM drip_orders d JOIN users u ON u.id=d.user_id WHERE d.tenant_id=$1 ORDER BY d.created_at DESC LIMIT 200", [tenant.id]),
       ]);
       const msgs = tickets.length ? await query("SELECT * FROM ticket_messages WHERE ticket_id = ANY($1) ORDER BY created_at", [tickets.map((t) => t.id)]) : [];
-      const [orderEvents, providerLogs, popups, pages, managers, topProviders, childPanels, platformTx, topups, wallet] = await Promise.all([
-        query("SELECT * FROM order_events WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 500", [tenant.id]),
-        query("SELECT * FROM provider_logs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100", [tenant.id]),
+      const [orderEvents, providerLogs, popups, pages, managers, topProviders, childPanels, platformTx, topups, wallet, activationFee, impersonation] = await Promise.all([
+        query("SELECT * FROM order_events WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 200", [tenant.id]),
+        query("SELECT * FROM provider_logs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50", [tenant.id]),
         query("SELECT * FROM popups WHERE tenant_id=$1 ORDER BY created_at DESC", [tenant.id]),
         query("SELECT * FROM tenant_pages WHERE tenant_id=$1 ORDER BY sort,title", [tenant.id]),
         query("SELECT * FROM tenant_managers WHERE tenant_id=$1 ORDER BY created_at", [tenant.id]),
@@ -352,6 +352,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         query("SELECT * FROM platform_transactions WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 200", [tenant.id]),
         query("SELECT * FROM platform_topups WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50", [tenant.id]),
         platformWalletState(tenant),
+        platformSetting("activation_fee", "10"),
+        sessionInfo(req),
       ]);
       let cannedReplies: string[] = [];
       try { cannedReplies = JSON.parse(s(tenant.canned_replies) || "[]"); } catch { cannedReplies = []; }
@@ -361,13 +363,13 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         categories: strip(categories), orders: strip(orders), payments: strip(payments), coupons: strip(coupons),
         tickets: strip(tickets), ticketMessages: strip(msgs), stats, daily: strip(daily),
         paymentMethods: methods.map(publicPaymentMethod), dripOrders: strip(dripOrders),
-        activationFee: await platformSetting("activation_fee", "10"), wallet,
+        activationFee, wallet,
         orderEvents: strip(orderEvents), providerLogs: strip(providerLogs), popups: strip(popups),
         pages: strip(pages), managers: strip(managers), managerPermissions: MANAGER_PERMISSIONS,
         topProviders: strip(topProviders), childPanels: childPanels.map((c) => ({ ...publicTenant(c), buyer_email: c.buyer_email })),
         platformTx: strip(platformTx), topups: strip(topups), cannedReplies, notificationMatrix,
         integrationsConfigured: integrationsConfiguredFor(tenant),
-        impersonation: await sessionInfo(req) });
+        impersonation });
     }
     if (path === "owner/data") {
       const user = await requireUser(req);
@@ -409,7 +411,12 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
 function errorJson(e: unknown) {
   if (e instanceof HttpError) return json({ error: e.message }, e.status);
   console.error(e);
-  return json({ error: e instanceof Error ? e.message : "Something went wrong." }, 500);
+  const raw = e instanceof Error ? e.message : "";
+  const friendly = /failed to fetch|fetch failed|network/i.test(raw)
+    ? "Could not reach the other server. Check the URL is correct and try again in a minute."
+    : /abort/i.test(raw) ? "That took too long and timed out. Try again in a minute."
+    : "Something went wrong on our side. Try again; if it keeps happening, note the time and contact support.";
+  return json({ error: friendly }, 500);
 }
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
@@ -933,7 +940,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         if (!s(b.name).trim() || !s(b.url).trim() || !s(b.key).trim()) throw new HttpError(400, "Provider name, API URL and key are required.");
         const pid = id();
         await query("INSERT INTO providers(id,tenant_id,name,url,key_enc,priority,low_balance_threshold) VALUES($1,$2,$3,$4,$5,$6,$7)",
-          [pid, tid, s(b.name).trim(), s(b.url).trim(), encryptSecret(s(b.key).trim()),
+          [pid, tid, s(b.name).trim(), normalizeProviderUrl(s(b.url)), encryptSecret(s(b.key).trim()),
            Math.floor(Number(b.priority) || 100), Math.max(0, Number(b.lowBalanceThreshold) || 5)]);
         await audit(s(user.id), tid, "provider.add", s(b.name));
         return { ok: true, providerId: pid };
@@ -1134,7 +1141,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "a.domain-remove": await query("UPDATE tenants SET custom_domain=NULL,domain_status='none',domain_token=NULL WHERE id=$1", [tid]); return { ok: true };
       case "a.payment-method-save": {
         const name = s(b.name).trim();
-        if (!name) throw new HttpError(400, "Payment method name required (example: Easypaisa).");
+        if (!name) throw new HttpError(400, "Payment method name required (example: Bank transfer).");
         const gateway = ["manual","stripe","paypal","crypto_gateway","razorpay","paystack","flutterwave","mercadopago","coinbase","binance_pay","perfectmoney","payeer","skrill","neteller","cashapp","venmo","zelle","wise","upi","bkash","nagad"].includes(s(b.gateway)) ? s(b.gateway) : "manual";
         const existingMethod = b.methodId
           ? await one("SELECT * FROM payment_methods WHERE id=$1 AND tenant_id=$2", [s(b.methodId), tid]) : null;

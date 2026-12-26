@@ -184,12 +184,13 @@ export async function ensureSystemPages(tenant: Row | string, q: QueryFn = query
   const tenantId = typeof tenant === "string" ? tenant : s(tenant.id);
   const name = typeof tenant === "string" ? "this panel" : s(tenant.name) || "this panel";
   if (!tenantId) return;
-  for (const pg of SYSTEM_PAGES) {
-    await q(`INSERT INTO tenant_pages(id,tenant_id,slug,title,body,status,sort,kind,show_in_footer)
-      VALUES($1,$2,$3,$4,$5,'published',$6,'page',true)
-      ON CONFLICT(tenant_id,slug) DO NOTHING`,
-      [id(), tenantId, pg.slug, pg.title, pg.body(name), pg.sort]).catch(() => []);
-  }
+  const values = SYSTEM_PAGES.map((_, j) => {
+    const b = j * 6;
+    return `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},'published',$${b + 6},'page',true)`;
+  }).join(",");
+  await q(`INSERT INTO tenant_pages(id,tenant_id,slug,title,body,status,sort,kind,show_in_footer)
+    VALUES ${values} ON CONFLICT(tenant_id,slug) DO NOTHING`,
+    SYSTEM_PAGES.flatMap((pg) => [id(), tenantId, pg.slug, pg.title, pg.body(name), pg.sort])).catch(() => []);
 }
 
 
@@ -365,26 +366,10 @@ async function assertCanAcceptOrder(tenant: Row, estimatedChargeMicro: bigint, q
   // wallet balance. Commission (if any) is recorded on completion only.
   return platformWalletState(tenant, q);
 }
+/** Payment methods are NEVER seeded: a new panel starts with none and the
+ *  tenant adds their own manually (Admin -> Payment Methods). Existing
+ *  tenants' methods are returned untouched. */
 export async function ensurePaymentMethods(tenant: Row): Promise<Row[]> {
-  const existing = await query("SELECT * FROM payment_methods WHERE tenant_id=$1 ORDER BY sort,name", [tenant.id]);
-  if (existing.length) return existing;
-  const defaults: [string, string][] = [
-    ["Easypaisa", "Send to the Easypaisa number below, then submit your transaction ID."],
-    ["JazzCash", "Send to the JazzCash number below, then submit your transaction ID."],
-    ["Bank transfer", "Transfer to the bank account below, then submit your reference."],
-    ["Crypto (manual)", "Send USDT to the wallet below, then submit the transaction hash."],
-    ["Raast", "Send to the Raast ID below, then submit your transaction ID."],
-    ["Bank transfer (IBAN)", "Transfer to the IBAN below, then submit your reference."],
-    ["UPI", "Pay to the UPI ID below, then submit your transaction ID."],
-    ["bKash", "Send to the bKash number below, then submit your transaction ID."],
-    ["Binance Pay", "Send to the Binance Pay ID below, then submit your transaction ID."],
-    ["PayPal (manual)", "Send to the PayPal email below, then submit your transaction ID."],
-    ["Wise", "Send to the Wise details below, then submit your reference."],
-  ];
-  for (let i = 0; i < defaults.length; i++) {
-    await query("INSERT INTO payment_methods(id,tenant_id,name,details,instructions,sort) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(tenant_id,name) DO NOTHING",
-      [id(), tenant.id, defaults[i][0], s(tenant.payment_details), defaults[i][1], i]);
-  }
   return query("SELECT * FROM payment_methods WHERE tenant_id=$1 ORDER BY sort,name", [tenant.id]);
 }
 export async function tenantBySlug(slug: string): Promise<Row> {
@@ -427,7 +412,7 @@ export async function createPanel(user: Row, input: Record<string, unknown>): Pr
   const accent = /^#[0-9a-fA-F]{6}$/.test(s(input.accent)) ? s(input.accent) : theme.accent;
   const landing = ["classic", "centered", "shop", "bold", "minimal", "split"].includes(s(input.landingLayout)) ? s(input.landingLayout) : theme.landing;
   const faq = JSON.stringify([
-    { q: "How do I add funds?", a: "Register, open Add funds, pay with Easypaisa, JazzCash or bank transfer, then submit your transaction ID. Your balance is credited after admin verification." },
+    { q: "How do I add funds?", a: "Register, open Add funds, pay using any method shown on Add funds, then submit your transaction ID. Your balance is credited after admin verification." },
     { q: "How fast do orders start?", a: "Most services start within minutes to a few hours. Each service shows its average start time before you order." },
     { q: "What if my order does not complete?", a: "Canceled or partially delivered orders are refunded to your wallet automatically for the undelivered part." },
   ]);
@@ -435,7 +420,7 @@ export async function createPanel(user: Row, input: Record<string, unknown>): Pr
     await query(`INSERT INTO tenants(id,owner_user_id,name,slug,theme,accent,language,currency,payment_details,landing_layout,logo_text,hero_title,hero_subtitle,faq_json,announcement)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
       [tenantId, user.id, name, slug, theme.slug, accent, s(input.language) || "en", s(input.currency) || "USD",
-       "Add your Easypaisa / JazzCash / bank details in Admin → Payments so customers know where to pay.",
+       "",
        landing, name, `Grow your accounts with ${name}`,
        "Followers, likes and views at honest prices. Register, add funds, and order in minutes — delivery starts automatically.",
        faq, `Welcome to ${name}. New here? Register, add funds, and place your first order in minutes.`]);
@@ -754,76 +739,160 @@ export async function processDueDrips(limit = 50): Promise<number> {
 }
 
 // ---- Provider SMM API v2 ----
-export async function providerCall(provider: Row, params: Record<string, string>): Promise<Record<string, unknown>> {
-  const url = s(provider.url);
+/** Accept what admins actually paste: bare domain, trailing slash, or full /api/v2. */
+export function normalizeProviderUrl(raw: string): string {
+  let u = s(raw).trim();
+  if (!u) throw new HttpError(400, "Provider API URL is required.");
+  if (!/^https?:\/\//i.test(u)) u = "https://" + u;
   let parsed: URL;
-  try { parsed = new URL(url); } catch { throw new HttpError(400, "Provider URL is not valid."); }
+  try { parsed = new URL(u); } catch { throw new HttpError(400, "Provider URL is not valid. Paste the full API URL, e.g. https://provider.com/api/v2"); }
   if (!["https:", "http:"].includes(parsed.protocol)) throw new HttpError(400, "Provider URL must start with https://");
   const host = parsed.hostname;
-  if (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1)/.test(host)) throw new HttpError(400, "Provider URL points to a private address and was blocked.");
-  const body = new URLSearchParams({ key: decryptSecret(s(provider.key_enc)), ...params });
-  const logProvider = async (status: string, detail: string) => {
-    await query("INSERT INTO provider_logs(id,tenant_id,provider_id,action,status,detail) VALUES($1,$2,$3,$4,$5,$6)",
-      [id(), provider.tenant_id ?? null, provider.id ?? null, params.action || "", status, detail.slice(0, 400)]).catch(() => {});
-    if (provider.id) await query("UPDATE providers SET last_error=$1 WHERE id=$2", [status === "ok" ? "" : detail.slice(0, 300), provider.id]).catch(() => {});
-  };
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
-  try {
-    const res = await fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body, signal: ctrl.signal });
-    const text = await res.text();
-    let parsedRes: Record<string, unknown>;
-    try { parsedRes = JSON.parse(text) as Record<string, unknown>; }
-    catch {
-      await logProvider("error", `Non-JSON reply (HTTP ${res.status})`);
-      throw new HttpError(502, `Provider returned a non-JSON reply (HTTP ${res.status}).`);
-    }
-    const errText = s((parsedRes as Record<string, unknown>).error);
-    await logProvider(errText ? "error" : "ok", errText || `HTTP ${res.status}`);
-    return parsedRes;
-  } catch (e) {
-    if (!(e instanceof HttpError)) await logProvider("error", e instanceof Error ? e.message : "Provider request failed");
-    throw e;
-  } finally { clearTimeout(timer); }
+  if (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1)/.test(host))
+    throw new HttpError(400, "Provider URL points to a private address and was blocked.");
+  parsed.hash = ""; parsed.search = "";
+  let path = parsed.pathname.replace(/\/+$/, "");
+  if (!path) path = "/api/v2"; // bare domain pasted
+  parsed.pathname = path;
+  return parsed.toString().replace(/\/$/, path === "/" ? "/" : "");
+}
+const IDEMPOTENT_PROVIDER_ACTIONS = new Set(["balance", "services", "status", "refill_status"]);
+export async function providerCall(
+  provider: Row, params: Record<string, string>,
+  opts: { fetchFn?: typeof fetch; timeoutMs?: number } = {},
+): Promise<Record<string, unknown>> {
+  const url = normalizeProviderUrl(s(provider.url));
+  const host = new URL(url).hostname;
+  const key = decryptSecret(s(provider.key_enc));
+  if (!key) throw new HttpError(400, "Provider API key is missing. Delete this provider and add it again with the key from their API Docs page.");
+  const body = new URLSearchParams({ key, ...params }).toString();
+  const timeoutMs = opts.timeoutMs ?? 30000;
+  const doFetch = opts.fetchFn ?? fetch;
+  const attempts = IDEMPOTENT_PROVIDER_ACTIONS.has(params.action || "") ? 2 : 1;
+  let lastError: HttpError | null = null;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await doFetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json", "user-agent": "PanelForge/1.0" },
+        body, signal: ctrl.signal,
+      });
+      const text = await res.text();
+      let parsedRes: Record<string, unknown>;
+      try { parsedRes = JSON.parse(text) as Record<string, unknown>; }
+      catch {
+        throw new HttpError(502, res.status === 404
+          ? `Provider page not found (HTTP 404) at ${url}. Check the API URL — it usually ends with /api/v2.`
+          : `Provider ${host} sent a reply we could not read (HTTP ${res.status}). Check the API URL ends with /api/v2, then try again.`);
+      }
+      const errText = Array.isArray(parsedRes) ? "" : s((parsedRes as Record<string, unknown>).error);
+      if (errText) {
+        const friendly = /invalid.*key|incorrect.*key|api key/i.test(errText)
+          ? `Provider rejected the API key: "${errText}". Copy the key again from the provider's API Docs page.`
+          : `Provider said: ${errText}`;
+        await logProviderCall(provider, params, "error", errText);
+        throw new HttpError(502, friendly);
+      }
+      await logProviderCall(provider, params, "ok", `HTTP ${res.status}`);
+      return parsedRes;
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      const aborted = e instanceof Error && (e.name === "AbortError" || /abort/i.test(e.message));
+      lastError = new HttpError(502, aborted
+        ? `Provider ${host} took too long to reply (over ${Math.round(timeoutMs / 1000)}s). Their site may be slow — wait a minute and press Test again.`
+        : `Could not reach provider ${host}. Check the API URL (${url}) is correct and their site is online, then try again.`);
+      if (attempt < attempts) await new Promise((r) => setTimeout(r, 1200));
+    } finally { clearTimeout(timer); }
+  }
+  await logProviderCall(provider, params, "error", lastError?.message || "Provider request failed");
+  throw lastError ?? new HttpError(502, "Provider request failed. Try again.");
+}
+async function logProviderCall(provider: Row, params: Record<string, string>, status: string, detail: string) {
+  await query("INSERT INTO provider_logs(id,tenant_id,provider_id,action,status,detail) VALUES($1,$2,$3,$4,$5,$6)",
+    [id(), provider.tenant_id ?? null, provider.id ?? null, params.action || "", status, detail.slice(0, 400)]).catch(() => {});
+  if (provider.id) await query("UPDATE providers SET last_error=$1 WHERE id=$2",
+    [status === "ok" ? "" : detail.slice(0, 300), provider.id]).catch(() => {});
 }
 export async function importProviderServices(tenant: Row, providerId: string, markupPct: number): Promise<{ count: number; priceRises: { name: string; oldCost: string; newCost: string }[] }> {
   const provider = await one("SELECT * FROM providers WHERE id=$1 AND tenant_id=$2", [providerId, tenant.id]);
   if (!provider) throw new HttpError(404, "Provider not found.");
   const res = await providerCall(provider, { action: "services" });
   const list = Array.isArray(res) ? res : (res as { services?: unknown[] }).services;
-  if (!Array.isArray(list)) throw new HttpError(502, `Provider did not return a service list: ${JSON.stringify(res).slice(0, 200)}`);
-  let count = 0;
+  if (!Array.isArray(list)) throw new HttpError(502, "Provider did not return a service list. Check the API URL and key, then import again.");
+  // Bulk import: a few chunked queries total, not 3 queries per service
+  // (thousands of services over Neon used to time out -> "failed to fetch").
+  const valid = (list as Record<string, unknown>[]).filter((raw) =>
+    raw.service && raw.name && Number.isFinite(Number(raw.rate)));
+  const [existingCats, existingSvcs] = await Promise.all([
+    query("SELECT id,name FROM categories WHERE tenant_id=$1", [tenant.id]),
+    query("SELECT id,provider_service_id,rate_per_1000,cost_per_1000 FROM services WHERE tenant_id=$1 AND provider_id=$2", [tenant.id, providerId]),
+  ]);
+  const catByName = new Map(existingCats.map((c) => [s(c.name), s(c.id)]));
+  const newCatNames = [...new Set(valid.map((raw) => s(raw.category) || "Imported"))]
+    .filter((name) => !catByName.has(name));
+  for (let i = 0; i < newCatNames.length; i += 200) {
+    const chunk = newCatNames.slice(i, i + 200);
+    const values = chunk.map((_, j) => `($${j * 3 + 1},$${j * 3 + 2},$${j * 3 + 3})`).join(",");
+    const params: unknown[] = [];
+    for (const name of chunk) { const cid = id(); catByName.set(name, cid); params.push(cid, tenant.id, name); }
+    await query(`INSERT INTO categories(id,tenant_id,name) VALUES ${values} ON CONFLICT DO NOTHING`, params);
+  }
+  const existingByPid = new Map(existingSvcs.map((x) => [s(x.provider_service_id), x]));
   const priceRises: { name: string; oldCost: string; newCost: string }[] = [];
-  for (const raw of list as Record<string, unknown>[]) {
+  type InsertRow = [string, string, string, string, string, string, number, number, boolean, boolean, string];
+  type UpdateRow = [string, string, string, string, string, number, number, boolean, boolean, string];
+  const inserts: InsertRow[] = []; const updates: UpdateRow[] = [];
+  for (const raw of valid) {
     const cost = Number(raw.rate);
-    if (!raw.service || !raw.name || !Number.isFinite(cost)) continue;
-    const catName = s(raw.category) || "Imported";
-    let cat = await one("SELECT id FROM categories WHERE tenant_id=$1 AND name=$2", [tenant.id, catName]);
-    if (!cat) { const cid = id(); await query("INSERT INTO categories(id,tenant_id,name) VALUES($1,$2,$3)", [cid, tenant.id, catName]); cat = { id: cid }; }
+    const catId = catByName.get(s(raw.category) || "Imported")!;
     const rate = (cost * (1 + markupPct / 100)).toFixed(6);
     const refill = raw.refill === true || s(raw.refill).toLowerCase() === "true";
     const cancel = raw.cancel === true || s(raw.cancel).toLowerCase() === "true";
-    const existing = await one("SELECT * FROM services WHERE tenant_id=$1 AND provider_id=$2 AND provider_service_id=$3", [tenant.id, providerId, s(raw.service)]);
+    const existing = existingByPid.get(s(raw.service));
     if (existing) {
       const oldCost = Number(existing.cost_per_1000);
       const rose = cost > oldCost + 0.0000005;
       if (rose) priceRises.push({ name: s(raw.name), oldCost: oldCost.toFixed(6), newCost: cost.toFixed(6) });
-      // Price-rise protection: update cost, keep the old selling price, warn admin.
-      // Cost drops/same: re-price at the chosen markup.
-      await query(`UPDATE services SET name=$1,category_id=$2,rate_per_1000=$3,cost_per_1000=$4,min_qty=$5,max_qty=$6,
-        refill_enabled=$7,cancel_enabled=$8,service_type=$9 WHERE id=$10`,
-        [s(raw.name), cat.id, rose ? s(existing.rate_per_1000) : rate, cost.toFixed(6),
-         Number(raw.min) || 10, Number(raw.max) || 100000, refill, cancel, s(raw.type) || "default", existing.id]);
+      // Price-rise protection: update cost, keep old selling price, warn admin.
+      updates.push([s(existing.id), catId, s(raw.name), rose ? s(existing.rate_per_1000) : rate,
+        cost.toFixed(6), Number(raw.min) || 10, Number(raw.max) || 100000, refill, cancel,
+        s(raw.type) || "default"]);
     } else {
-      await query(`INSERT INTO services(id,tenant_id,category_id,provider_id,provider_service_id,name,rate_per_1000,cost_per_1000,min_qty,max_qty,refill_enabled,cancel_enabled,service_type)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-        [id(), tenant.id, cat.id, providerId, s(raw.service), s(raw.name), rate, cost.toFixed(6),
-         Number(raw.min) || 10, Number(raw.max) || 100000, refill, cancel, s(raw.type) || "default"]);
+      inserts.push([id(), catId, s(raw.name), rate, cost.toFixed(6), s(raw.service),
+        Number(raw.min) || 10, Number(raw.max) || 100000, refill, cancel, s(raw.type) || "default"]);
     }
-    count++;
+  }
+  for (let i = 0; i < inserts.length; i += 100) {
+    const chunk = inserts.slice(i, i + 100);
+    const values = chunk.map((_, j) => {
+      const b = j * 13;
+      return `(${Array.from({ length: 13 }, (_, k) => `$${b + k + 1}`).join(",")})`;
+    }).join(",");
+    const params: unknown[] = [];
+    for (const [sid, catId, name, rate, cost, pid, min, max, refill, cancel, type] of chunk)
+      params.push(sid, tenant.id, catId, providerId, pid, name, rate, cost, min, max, refill, cancel, type);
+    await query(`INSERT INTO services(id,tenant_id,category_id,provider_id,provider_service_id,name,rate_per_1000,cost_per_1000,min_qty,max_qty,refill_enabled,cancel_enabled,service_type)
+      VALUES ${values}`, params);
+  }
+  for (let i = 0; i < updates.length; i += 100) {
+    const chunk = updates.slice(i, i + 100);
+    const values = chunk.map((_, j) => {
+      const b = j * 10;
+      return `($${b + 1}::text,$${b + 2}::text,$${b + 3}::text,$${b + 4}::numeric,$${b + 5}::numeric,$${b + 6}::int,$${b + 7}::int,$${b + 8}::boolean,$${b + 9}::boolean,$${b + 10}::text)`;
+    }).join(",");
+    const params: unknown[] = [];
+    for (const [sid, catId, name, rate, cost, min, max, refill, cancel, type] of chunk)
+      params.push(sid, catId, name, rate, cost, min, max, refill, cancel, type);
+    await query(`UPDATE services sv SET category_id=v.cat, name=v.name, rate_per_1000=v.rate,
+        cost_per_1000=v.cost, min_qty=v.min, max_qty=v.max, refill_enabled=v.refill,
+        cancel_enabled=v.cancel, service_type=v.type
+      FROM (VALUES ${values}) AS v(id,cat,name,rate,cost,min,max,refill,cancel,type)
+      WHERE sv.id=v.id`, params);
   }
   await query("UPDATE providers SET last_checked_at=now() WHERE id=$1", [providerId]).catch(() => {});
-  return { count, priceRises };
+  return { count: valid.length, priceRises };
 }
 export const PROVIDER_STATUS: Record<string, string> = {
   Pending: "pending", "In progress": "in_progress", Processing: "processing",
@@ -859,8 +928,13 @@ export async function getRates(): Promise<{ rates: Record<string, number>; fetch
       const res = await fetch("https://open.er-api.com/v6/latest/USD", { signal: AbortSignal.timeout(8000) });
       const data = (await res.json()) as { result?: string; rates?: Record<string, number> };
       if (data.result === "success" && data.rates) {
-        for (const [code, rate] of Object.entries(data.rates)) {
-          await query("INSERT INTO currency_rates(code,rate,fetched_at) VALUES($1,$2,now()) ON CONFLICT(code) DO UPDATE SET rate=$2,fetched_at=now()", [code, rate]);
+        const entries = Object.entries(data.rates);
+        for (let i = 0; i < entries.length; i += 100) {
+          const chunk = entries.slice(i, i + 100);
+          const values = chunk.map((_, j) => `($${j * 2 + 1},$${j * 2 + 2},now())`).join(",");
+          await query(`INSERT INTO currency_rates(code,rate,fetched_at) VALUES ${values}
+            ON CONFLICT(code) DO UPDATE SET rate=EXCLUDED.rate,fetched_at=now()`,
+            chunk.flatMap(([code, rate]) => [code, rate]));
         }
         return { rates: data.rates, fetched_at: new Date().toISOString(), stale: false };
       }
@@ -955,7 +1029,7 @@ export async function createChildPanel(opts: {
         commission_pct_override,activated_at,platform_balance,markup_pct)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now(),0,$18)`,
       [childId, buyer.id, name, slug, parent.theme, parent.accent, parent.language, parent.currency,
-       "Add your Easypaisa / JazzCash / bank details in Admin → Payment Methods so customers know where to pay.",
+       "Add your own payment methods in Admin → Payment Methods so customers know where to pay.",
        parent.landing_layout || "", name, `Grow your accounts with ${name}`,
        "Followers, likes and views at honest prices. Register, add funds, and order in minutes.",
        parent.faq_json || "[]", `Welcome to ${name}.`, parent.id,

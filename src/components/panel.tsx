@@ -7,7 +7,7 @@ import {
   Bell, Copy, Repeat, Code2, Search, ShieldCheck, Zap, BadgePercent, MessageCircle, Send,
   Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, Store, AtSign, MessagesSquare,
 } from "lucide-react";
-import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, themeStyle, PopupModal, BusyBtn, Processing, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, type R } from "./ui";
+import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, themeStyle, PopupModal, BusyBtn, Processing, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, PaymentLogo, type R } from "./ui";
 import { CURRENCIES, themeBySlug } from "@/lib/themes";
 
 export function Panel({ slug, initialName }: { slug: string; initialName?: string }) {
@@ -349,7 +349,7 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
   const footerPages = pages.filter((pg) => pg.show_in_footer !== false);
   const layout = tenant.landing_layout || theme.landing;
   const title = tenant.hero_title || `Grow your accounts with ${tenant.name}`;
-  const subtitle = tenant.hero_subtitle || "Followers, likes and views at honest prices. Register, add funds with Easypaisa, JazzCash or bank transfer, and order in minutes.";
+  const subtitle = tenant.hero_subtitle || "Followers, likes and views at honest prices. Register, add funds, and order in minutes.";
   let faq: { q: string; a: string }[] = [];
   try { faq = JSON.parse(tenant.faq_json || "[]"); } catch { faq = []; }
   if (!faq.length) faq = [
@@ -400,7 +400,7 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
         <a className="btn btn-lg" href="#services">See prices</a>
       </div>
       <div className="row small muted" style={{ marginTop: 16, gap: 16, justifyContent: centered ? "center" : undefined }}>
-        <span className="tick"><Check size={15} aria-hidden /> Easypaisa &amp; JazzCash</span>
+        <span className="tick"><Check size={15} aria-hidden /> Secure payments</span>
         {cfg.dripFeedEnabled && <span className="tick"><Check size={15} aria-hidden /> Drip-feed available</span>}
         <span className="tick"><Check size={15} aria-hidden /> Support tickets</span>
       </div>
@@ -881,7 +881,7 @@ function Services({ data, go, run, err }: { data: R; go: (t: string) => void; ru
 
 function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void }) {
   const methods: R[] = data.paymentMethods ?? [];
-  const [form, setForm] = useState({ method: methods[0]?.name ?? "Easypaisa", amount: "10", proof: "", promoCode: "" });
+  const [form, setForm] = useState({ method: methods[0]?.name ?? "", amount: "10", proof: "", promoCode: "" });
   const method = methods.find((m) => m.name === form.method) ?? methods[0];
   const isGateway = method && method.gateway && method.gateway !== "manual";
   const [coupon, setCoupon] = useState("");
@@ -898,8 +898,19 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
       } catch (ex) { err(ex); } finally { setBusy(false); }
     }}>
       <h2 style={{ fontSize: "1.35rem", marginBottom: 10 }}>Add funds</h2>
-      <Field label="Method"><select className="input" name="method" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>
-        {methods.map((m) => <option key={m.id} value={m.name}>{m.name}{Number(m.bonus_pct) > 0 ? ` (+${Number(m.bonus_pct)}% bonus)` : ""}{m.gateway && m.gateway !== "manual" ? " · instant gateway" : ""}</option>)}</select></Field>
+      {methods.length === 0
+        ? <Empty title="No payment methods yet." body="The panel owner has not added a payment method yet. Please check back soon or contact support." />
+        : <Field label="Method">
+          <span style={{ display: "grid", gap: 8 }}>
+            {methods.map((m) => (
+              <button key={m.id} type="button" className="btn" aria-pressed={form.method === m.name}
+                style={{ justifyContent: "flex-start", gap: 10, ...(form.method === m.name ? { outline: "2px solid var(--accent)" } : {}) }}
+                onClick={() => setForm({ ...form, method: m.name })}>
+                <PaymentLogo name={m.name} gateway={m.gateway} logoUrl={m.logo_url || ""} size={34} />
+                <span>{m.name}{Number(m.bonus_pct) > 0 ? ` (+${Number(m.bonus_pct)}% bonus)` : ""}{m.gateway && m.gateway !== "manual" ? " · instant" : ""}</span>
+              </button>))}
+          </span>
+        </Field>}
       <div className="toast">
         {isGateway ? <><strong>Secure gateway checkout</strong>
           <div className="small muted">You pay on {method.gateway === "crypto_gateway" ? "NOWPayments" : method.gateway} and balance credits automatically after verified payment.</div></>
@@ -914,11 +925,11 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
           {method?.countries && <> · Countries: {method.countries}</>}
         </div>
       </div>
-      <Field label="Amount (USD)" hint="Balance is kept in USD. For manual PKR payments, pay the equivalent and write it in the proof.">
+      <Field label="Amount (USD)" hint="Balance is kept in USD. Pay the equivalent in your local currency and write it in the proof.">
         <input className="input" name="amount" inputMode="decimal" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></Field>
       <Field label="Deposit promocode (optional)"><input className="input" name="promoCode" spellCheck={false} value={form.promoCode} onChange={(e) => setForm({ ...form, promoCode: e.target.value.toUpperCase() })} placeholder="BONUS20…" /></Field>
-      {!isGateway && <Field label="Transaction ID / proof"><input className="input" name="proof" required value={form.proof} onChange={(e) => setForm({ ...form, proof: e.target.value })} placeholder="Example: TID 123456789, sent Rs 2,800 from 0300…" /></Field>}
-      <button className="btn btn-primary" disabled={busy}>{busy ? <Processing /> : isGateway ? "Pay securely" : "Submit payment proof"}</button>
+      {!isGateway && <Field label="Transaction ID / proof"><input className="input" name="proof" required value={form.proof} onChange={(e) => setForm({ ...form, proof: e.target.value })} placeholder="Example: transaction ID 123456789, amount sent…" /></Field>}
+      <button className="btn btn-primary" disabled={busy || methods.length === 0}>{busy ? <Processing /> : isGateway ? "Pay securely" : "Submit payment proof"}</button>
       <p className="small muted">Credit happens exactly once — submitting twice does not double your balance.</p>
     </form>
     <div style={{ display: "grid", gap: 16 }}>
@@ -1259,7 +1270,7 @@ function GuestOrder({ slug, tenant, services, paymentMethods }: { slug: string; 
         <div className="small" style={{ whiteSpace: "pre-wrap" }}>{method?.details || "Ask the panel owner for payment details."}</div>
         {method?.instructions && <div className="small muted" style={{ marginTop: 6 }}>{method.instructions}</div>}
       </div>
-      <Field label="Transaction ID / proof"><input className="input" name="proof" required value={form.proof} onChange={(e) => setForm({ ...form, proof: e.target.value })} placeholder="TID, sender number, PKR amount…" /></Field>
+      <Field label="Transaction ID / proof"><input className="input" name="proof" required value={form.proof} onChange={(e) => setForm({ ...form, proof: e.target.value })} placeholder="Transaction ID, sender, amount…" /></Field>
       <BusyBtn busy={busy} busyLabel="Processing Request">Submit fast order · {money(charge)}</BusyBtn>
     </>}
   </form>);

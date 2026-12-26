@@ -225,3 +225,26 @@ no copied text/assets.
   auto-fallback (deliberately manual: auto-resend risks double orders).
 - 200+ gateways, 10 landing layouts, free subdomain, scale proof.
 - Real-phone visual check is Anas's; no live browser here.
+
+## v11 — provider fetch fix, loading, speed, payment defaults (26 Dec 2026)
+- Provider root cause: slow provider (>15s) + raw fetch/abort errors shown as
+  "failed to fetch"; service import did 3 DB queries per service (thousands of
+  services over Neon timed out). Fix: server-side form-encoded calls, 30s
+  timeout, one retry for balance/services/status, URL normalization (bare
+  domain -> /api/v2), human error messages, bulk import (chunked multi-row
+  insert/update; 600-service mock import in tests), bulk currency upsert,
+  one-query system pages, trimmed admin payload, parallel admin tail queries.
+- Loading: provider Test/Import/Save buttons show "Testing connection…" /
+  "Importing services…" with progress note, buttons disabled while busy;
+  BusyBtn shows its label; client api() maps network failure to a human
+  message instead of "Failed to fetch".
+- Payment methods: NO default/seeded methods on new panels (tenant adds
+  manually; existing tenants untouched; demo panel has clearly-labelled demo
+  samples). Logo picker with proper preset brand badges (Visa, Mastercard,
+  PayPal, Stripe, bank, BTC, USDT, Wise, Skrill, Payeer, Binance, Cash App…)
+  + custom upload; customer Add funds shows logo method cards + empty state.
+- No JazzCash/Easypaisa focus/labels/defaults anywhere in src (global site);
+  tenant may still add any method manually. Currency default USD everywhere
+  (create-panel form was PKR, demo customer was PKR — both now USD).
+- Tests 121/121 (mock SMM API: retry, human invalid-key/timeout errors,
+  bulk import + re-import no duplicates, no-default-methods, USD default).

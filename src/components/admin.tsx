@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal } from "lucide-react";
-import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, Modal, Collapsible, PageHead, ActionMenu, askConfirm, notify, type R } from "./ui";
+import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, ActionMenu, askConfirm, notify, type R } from "./ui";
 import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, TIMEZONES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 export function Admin({ slug }: { slug: string }) {
@@ -142,7 +142,7 @@ const SEARCH_INDEX: [string, string, string][] = [
   ["slack webhook", "integrations", "Slack Webhook"], ["google analytics ga4", "integrations", "Google Analytics"],
   ["meta pixel facebook", "integrations", "Meta Pixel"], ["tiktok pixel", "integrations", "TikTok Pixel"],
   ["smtp email", "integrations", "SMTP email"], ["whatsapp number", "integrations", "WhatsApp"],
-  ["easypaisa jazzcash payment method", "payments", "Payment Methods"], ["transactions approve payment", "transactions", "Transactions"],
+  ["payment method gateway logo", "payments", "Payment Methods"], ["transactions approve payment", "transactions", "Transactions"],
   ["logo branding theme design", "appearance", "Design & logo"], ["seo google title", "appearance", "SEO"],
   ["add user customer balance", "customers", "Users"], ["add service price", "services", "Services"],
   ["provider api key import", "providers", "Providers"], ["promocode coupon", "coupons", "Promocodes"],
@@ -499,8 +499,8 @@ function Transactions({ data, run, err }: { data: R; run: Run; err: (e: unknown)
   const payments = all.filter((p: R) =>
     (filter === "all" || p.status === filter) && `${p.customer_email} ${p.method} ${p.proof}`.toLowerCase().includes(search.toLowerCase()));
   return (<div className="card">
-      <PageHead title="Transactions" desc="Customer payments. Manual: check proof in your Easypaisa/JazzCash/bank app, then approve. Gateway payments credit automatically." />
-      <p className="muted small">Manual: check proof against your Easypaisa/JazzCash/bank app, then approve. Gateway payments credit automatically by verified webhook. Approval credits exactly once.</p>
+      <PageHead title="Transactions" desc="Customer payments. Manual: check the proof, then approve. Gateway payments credit automatically." />
+      <p className="muted small">Manual: check the proof, then approve. Gateway payments credit automatically by verified webhook. Approval credits exactly once.</p>
       <div className="grid grid-3">
         <Field label="Search transactions"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Customer, method, proof…" /></Field>
         <Field label="Status"><select className="input" name="filter" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(0); }}>
@@ -541,13 +541,19 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
   const [markup, setMarkup] = useState(String(Number(data.tenant.markup_pct ?? 30)));
   const act = async (b: R, m?: string) => { try { return await run(b, m); } catch (e) { err(e); } };
   const [page, setPage] = useState(0); const [logPage, setLogPage] = useState(0);
+  const [busy, setBusy] = useState("");
+  const busyAct = async (label: string, b: R, m?: string) => {
+    if (busy) return undefined;
+    setBusy(label);
+    try { return await act(b, m); } finally { setBusy(""); }
+  };
   const providers: R[] = data.providers ?? [];
   return (<div style={{ display: "grid", gap: 16 }}>
     <PageHead title="Providers" desc="Connect SMM API v2 providers, import their services, watch balances."
       action={<AddGate label="+ Add provider" title="Add a provider">
     <form onSubmit={async (e) => {
       e.preventDefault();
-      const r = await act({ action: "a.provider-add", ...form, priority: Number(form.priority), lowBalanceThreshold: Number(form.lowBalanceThreshold) }, "Provider saved. Key is encrypted. Now press Test, then Import.");
+      const r = await busyAct("Saving provider…", { action: "a.provider-add", ...form, priority: Number(form.priority), lowBalanceThreshold: Number(form.lowBalanceThreshold) }, "Provider saved. Now press Test / balance, then Import / sync services.");
       if (r) setForm({ name: "", url: "", key: "", priority: "100", lowBalanceThreshold: "5" });
     }}>
       <p className="muted small">Standard SMM API v2: your provider&apos;s API URL (usually ends in <code>/api/v2</code>) and API key from their panel. The key is encrypted with AES-256-GCM and never shown again.</p>
@@ -558,7 +564,7 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
         <Field label="Priority (lower = preferred)"><input className="input" name="priority" inputMode="numeric" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} /></Field>
         <Field label="Low-balance alert below (USD)"><input className="input" name="lowBalanceThreshold" inputMode="decimal" value={form.lowBalanceThreshold} onChange={(e) => setForm({ ...form, lowBalanceThreshold: e.target.value })} /></Field>
       </div>
-      <button className="btn btn-primary">Save provider</button>
+      <BusyBtn busy={busy === "Saving provider…"} busyLabel="Saving provider…" type="submit">Save provider</BusyBtn>
     </form></AddGate>} />
     <div className="card">
       <div className="spread"><h3 style={{ fontSize: "1.2rem" }}>Connected providers</h3>
@@ -578,19 +584,25 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
               <input className="input" style={{ width: 90, minHeight: 36 }} aria-label="Low balance threshold" inputMode="decimal"
                 value={settings[p.id]?.low ?? String(p.low_balance_threshold ?? 5)}
                 onChange={(e) => setSettings({ ...settings, [p.id]: { priority: settings[p.id]?.priority ?? String(p.priority ?? 100), low: e.target.value } })} />
-              <button className="btn btn-sm" onClick={() => act({ action: "a.provider-settings", providerId: p.id,
+              <button className="btn btn-sm" disabled={Boolean(busy)} onClick={() => act({ action: "a.provider-settings", providerId: p.id,
                 priority: Number(settings[p.id]?.priority ?? p.priority ?? 100),
                 lowBalanceThreshold: Number(settings[p.id]?.low ?? p.low_balance_threshold ?? 5) }, "Provider priority/alert saved.")}>Save priority</button>
             </div></div>
           <div className="row">
-            <button className="btn btn-sm" onClick={async () => { const r = await act({ action: "a.provider-test", providerId: p.id }); if (r) ok(`Provider balance: ${JSON.stringify(r.provider)}`); }}>Test / balance</button>
-            <button className="btn btn-sm btn-primary" onClick={async () => { const r = await act({ action: "a.provider-import", providerId: p.id, markup: Number(markup) }); if (r) ok(r.message || `Imported ${r.imported} services.`); }}>Import / sync services</button>
+            <BusyBtn className="btn btn-sm" busy={busy === `test:${p.id}`} busyLabel="Testing connection…"
+              onClick={async () => { const r = await busyAct(`test:${p.id}`, { action: "a.provider-test", providerId: p.id });
+                if (r) ok(r.provider?.balance != null ? `Connected. Provider balance: ${r.provider.balance} ${r.provider.currency || "USD"}` : "Connected."); }}>Test / balance</BusyBtn>
+            <BusyBtn className="btn btn-sm btn-primary" busy={busy === `import:${p.id}`} busyLabel="Importing services…"
+              onClick={async () => { const r = await busyAct(`import:${p.id}`, { action: "a.provider-import", providerId: p.id, markup: Number(markup) });
+                if (r) ok(r.message || `Imported ${r.imported} services.`); }}>Import / sync services</BusyBtn>
             {p.status === "active"
-              ? <button className="btn btn-sm" onClick={() => act({ action: "a.provider-toggle", providerId: p.id, status: "disabled" }, "Provider disabled. New orders will stay pending for manual handling.")}>Disable</button>
-              : <button className="btn btn-sm" onClick={() => act({ action: "a.provider-toggle", providerId: p.id, status: "active" }, "Provider enabled.")}>Enable</button>}
-            <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete provider ${p.name}? Imported services stay, but stop auto-submitting.`).then(ok => { if (ok) void act({ action: "a.provider-delete", providerId: p.id }, "Provider deleted."); })}>Delete</button>
+              ? <button className="btn btn-sm" disabled={Boolean(busy)} onClick={() => act({ action: "a.provider-toggle", providerId: p.id, status: "disabled" }, "Provider disabled. New orders will stay pending for manual handling.")}>Disable</button>
+              : <button className="btn btn-sm" disabled={Boolean(busy)} onClick={() => act({ action: "a.provider-toggle", providerId: p.id, status: "active" }, "Provider enabled.")}>Enable</button>}
+            <button className="btn btn-sm btn-danger" disabled={Boolean(busy)} onClick={() => void askConfirm(`Delete provider ${p.name}? Imported services stay, but stop auto-submitting.`).then(ok => { if (ok) void act({ action: "a.provider-delete", providerId: p.id }, "Provider deleted."); })}>Delete</button>
           </div>
         </div>))}
+      {busy.startsWith("import:") && <p className="small muted" role="status">Fetching the provider service list and importing… large providers can take up to a minute. Keep this page open.</p>}
+      {busy.startsWith("test:") && <p className="small muted" role="status">Contacting provider… slow providers can take up to 30 seconds.</p>}
       <Pager page={page} setPage={setPage} total={providers.length} />
     </div>
     <Collapsible title="Provider API log" summary={`${(data.providerLogs ?? []).length} recent calls`}>
@@ -931,7 +943,7 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
       </div>
       {check("Fast / guest order", "guestOrderEnabled", "Customers can pay first on the landing page; their account is created automatically.")}
       <Field label="Announcement banner (shown to customers)"><textarea className="input" name="announcement" value={form.announcement} onChange={(e) => set("announcement", e.target.value)} /></Field>
-      <Field label="Payment details (shown on Add funds)" hint="Your Easypaisa / JazzCash / bank details. Customers pay you directly, then submit proof.">
+      <Field label="Payment details (shown on Add funds)" hint="Your payment details. Customers pay you directly, then submit proof.">
         <textarea className="input" name="paymentDetails" value={form.paymentDetails} onChange={(e) => set("paymentDetails", e.target.value)} /></Field>
     </section>}
     {section === "registration" && <section className="card" style={{display:"grid",gap:14}}><h3 style={{fontSize:"1.2rem"}}>Registration & maintenance</h3>
@@ -979,11 +991,11 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         form.methodId ? "Payment method updated." : "Payment method added. Customers see it in Add funds.");
       if (r) { if (r.webhookUrl) { setWebhookUrl(r.webhookUrl); notify(`Webhook URL for your gateway dashboard:\n${r.webhookUrl}`); } setForm(empty); }
     }}>
-      <p className="muted small">Manual: Easypaisa/JazzCash/bank/crypto proof + your approval.
+      <p className="muted small">Manual: customer pays you directly, submits proof, you approve.
         Gateway: customer pays on Stripe/PayPal/NOWPayments, verified webhook credits exactly once. Paste your own keys here — encrypted, never shown again.</p>
       <div className="grid grid-2">
         <Field label="Gateway"><select className="input" name="gateway" value={gateway} onChange={(e) => setForm({ ...form, gateway: e.target.value })}>
-          <option value="manual">Manual (Easypaisa/JazzCash/bank/Raast/UPI/bKash/crypto)</option>
+          <option value="manual">Manual (bank, wallet, crypto, local method…)</option>
           <option value="stripe">Stripe (instant)</option><option value="paypal">PayPal (instant)</option>
           <option value="crypto_gateway">Crypto gateway (NOWPayments, instant)</option>
           <option value="razorpay">Razorpay</option><option value="paystack">Paystack</option>
@@ -995,9 +1007,23 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
           <option value="zelle">Zelle</option><option value="wise">Wise</option>
           <option value="upi">UPI</option><option value="bkash">bKash</option><option value="nagad">Nagad</option>
           </select></Field>
-        <Field label="Method name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Easypaisa…" /></Field>
+        <Field label="Method name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Bank transfer, PayPal, USDT…" /></Field>
       </div>
-      <Field label="Payment logo (optional)"><ImageUpload slug={data.tenant.slug} value={form.logoUrl} onChange={(url) => setForm({ ...form, logoUrl: url })} label="Upload logo" /></Field>
+      <Field label="Payment logo" hint="Pick a proper logo, or upload your own. Customers see it in Add funds.">
+        <span className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+          {PAYMENT_LOGO_PRESETS.map((preset) => (
+            <button key={preset.key} type="button" className="btn btn-sm" aria-pressed={form.logoUrl === `preset:${preset.key}`}
+              style={form.logoUrl === `preset:${preset.key}` ? { outline: "2px solid var(--accent)" } : undefined}
+              onClick={() => setForm({ ...form, logoUrl: `preset:${preset.key}`,
+                name: form.name || preset.label, gateway: form.gateway === "manual" ? preset.gateway : form.gateway })}>
+              <PaymentLogo logoUrl={`preset:${preset.key}`} size={26} /> {preset.label}
+            </button>))}
+        </span>
+        <span style={{ display: "block", marginTop: 8 }}>
+          <ImageUpload slug={data.tenant.slug} value={form.logoUrl?.startsWith("preset:") ? "" : form.logoUrl}
+            onChange={(url) => setForm({ ...form, logoUrl: url })} label="Upload custom logo" />
+        </span>
+      </Field>
       {!["manual","stripe","paypal","crypto_gateway"].includes(gateway) && <div className="grid grid-2">
         <Field label="Account / merchant ID (your credential)"><input className="input" name="accountId" autoComplete="off" value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })} placeholder="Your account ID / email / number…" /></Field>
         <Field label="API key / secret (paste here, encrypted)" hint="Blank keeps the saved key. Customers pay to your account; submit proof, you approve."><input className="input" name="apiKey" type="password" autoComplete="off" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} /></Field>
@@ -1038,9 +1064,9 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         {form.methodId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
     </form></AddGate>} />
     <div className="card">
-      {(data.paymentMethods ?? []).length === 0 ? <Empty title="No methods yet." body="Tap + Add payment method — Easypaisa, JazzCash, bank or a gateway." /> : (data.paymentMethods as R[]).slice(page * 10, page * 10 + 10).map((m: R) => (
+      {(data.paymentMethods ?? []).length === 0 ? <Empty title="No methods yet." body="No payment methods by default — tap + Add payment method and add your own (bank, card, PayPal, crypto or a gateway)." /> : (data.paymentMethods as R[]).slice(page * 10, page * 10 + 10).map((m: R) => (
         <div key={m.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
-          <div style={{ minWidth: 0 }}><span className="row" style={{ gap: 10 }}>{m.logo_url ? <img src={m.logo_url} alt="" className="pay-logo" /> : <SocialBadge name={m.name} size={40} />}<strong>{m.name}</strong></span> <StatusChip status={m.status} />
+          <div style={{ minWidth: 0 }}><span className="row" style={{ gap: 10 }}><PaymentLogo name={m.name} gateway={m.gateway} logoUrl={m.logo_url || ""} size={40} /><strong>{m.name}</strong></span> <StatusChip status={m.status} />
             <span className="chip" style={{ marginLeft: 6 }}>{m.gateway || "manual"}{m.gateway && m.gateway !== "manual" ? (m.gateway_configured ? " · keys saved" : " · keys missing") : ""}</span>
             <div className="small muted" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.details || (m.gateway === "manual" ? "No account details yet — customers cannot pay." : "Gateway checkout.")}</div>
             <div className="small muted tnum">Min {money(m.min_amount)}{Number(m.max_amount) > 0 ? ` · Max ${money(m.max_amount)}` : ""}
@@ -1125,7 +1151,7 @@ function Announcements({ data, run, err, ok }: { data: R; run: Run; err: (e: unk
         Pop-up enabled
       </label>
       <Field label="Pop-up title"><input className="input" name="title" value={popup.title} onChange={(e) => setPopup({ ...popup, title: e.target.value })} placeholder="20% deposit bonus this week…" /></Field>
-      <Field label="Pop-up message"><textarea className="input" name="body" value={popup.body} onChange={(e) => setPopup({ ...popup, body: e.target.value })} placeholder="Add funds with Easypaisa and get…" /></Field>
+      <Field label="Pop-up message"><textarea className="input" name="body" value={popup.body} onChange={(e) => setPopup({ ...popup, body: e.target.value })} placeholder="Add funds today and get…" /></Field>
       <div className="grid grid-2">
         <Field label="Starts (optional)"><input className="input" type="datetime-local" name="startsAt" value={popup.startsAt} onChange={(e) => setPopup({ ...popup, startsAt: e.target.value })} /></Field>
         <Field label="Ends (optional)"><input className="input" type="datetime-local" name="endsAt" value={popup.endsAt} onChange={(e) => setPopup({ ...popup, endsAt: e.target.value })} /></Field>
@@ -1252,7 +1278,7 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
       <div>
       <p className="muted small">Custom title/description for your panel on Google, WhatsApp and Facebook. Blank = smart defaults from your panel name.</p>
       <Field label="SEO title"><input className="input" name="seoTitle" value={form.seoTitle} onChange={(e) => setForm({ ...form, seoTitle: e.target.value })} placeholder={`${t.name} — Cheap SMM Panel | Followers, Likes, Views`} /></Field>
-      <Field label="SEO description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => setForm({ ...form, seoDescription: e.target.value })} placeholder="Buy Instagram followers, TikTok views, YouTube subscribers at honest prices. Fast delivery, Easypaisa/JazzCash accepted." /></Field>
+      <Field label="SEO description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => setForm({ ...form, seoDescription: e.target.value })} placeholder="Buy Instagram followers, TikTok views, YouTube subscribers at honest prices. Fast delivery, secure payments accepted." /></Field>
       <div className="grid grid-2">
         <Field label="SEO keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => setForm({ ...form, seoKeywords: e.target.value })} placeholder="smm panel, instagram followers, tiktok views" /></Field>
         <Field label="Share image (OG image)"><ImageUpload slug={slug} value={form.ogImageUrl} onChange={(url) => setForm({ ...form, ogImageUrl: url })} label="Upload share image" /></Field>
@@ -2199,7 +2225,7 @@ function PagesAdmin({ data, run, err, slug, mode, go }: {
 
 function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e: unknown) => void; slug: string }) {
   const w = data.wallet ?? {};
-  const [form, setForm] = useState({ amount: String(data.activationFee ?? "10"), method: "Easypaisa", proof: "" });
+  const [form, setForm] = useState({ amount: String(data.activationFee ?? "10"), method: "Bank transfer", proof: "" });
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0); const [topPage, setTopPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
@@ -2219,14 +2245,14 @@ function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e
           notify(r.message); setForm({ ...form, proof: "" });
         } catch (ex) { err(ex); } finally { setBusy(false); }
       }}>
-        <p className="muted small">Pay the platform owner by Easypaisa/JazzCash/bank (ask support for details if not shown on the main site), then submit proof.
+        <p className="muted small">Pay the platform owner using the details shown on the main site (ask support if not shown), then submit proof.
           Owner approval credits this wallet exactly once and auto-activates at ${data.activationFee}. Commission only deducts on completed orders.</p>
         <div className="grid grid-2">
           <Field label="Amount (USD)"><input className="input" name="amount" inputMode="decimal" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></Field>
           <Field label="Method"><select className="input" name="method" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>
-            {["Easypaisa", "JazzCash", "Bank transfer", "Crypto (manual)"].map((m) => <option key={m}>{m}</option>)}</select></Field>
+            {["Bank transfer", "Card / PayPal", "Crypto (manual)", "Other"].map((m) => <option key={m}>{m}</option>)}</select></Field>
         </div>
-        <Field label="Transaction ID / proof"><input className="input" name="proof" required value={form.proof} onChange={(e) => setForm({ ...form, proof: e.target.value })} placeholder="TID, sender number, PKR amount…" /></Field>
+        <Field label="Transaction ID / proof"><input className="input" name="proof" required value={form.proof} onChange={(e) => setForm({ ...form, proof: e.target.value })} placeholder="Transaction ID, sender, amount…" /></Field>
         <BusyBtn busy={busy} busyLabel="Processing Request">Submit top-up proof</BusyBtn>
         {(data.topups ?? []).length > 0 && <div style={{ marginTop: 16 }}>
           <strong className="small">Your top-ups</strong>

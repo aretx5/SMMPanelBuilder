@@ -8,6 +8,7 @@ import {
   splitDrip, createDripOrder, processDripRun, isPopupActive, ensurePaymentMethods,
   platformWalletState, createChildPanel, activePopup, login,
   normalizeServiceSettings, normalizeRegistrationFields, validateCustomFields, ensureSystemPages,
+  normalizeProviderUrl, importProviderServices,
 } from "../src/lib/core";
 import { parseTenantHost, panelAddress } from "../src/lib/host";
 import { THEMES, LANDING_LAYOUTS } from "../src/lib/themes";
@@ -116,6 +117,59 @@ async function main() {
     /private address/);
   check("provider private-address URL blocked", true);
 
+  // ---- Provider fetch fixes: URL normalize, mock SMM API, human errors, bulk import ----
+  check("provider URL bare domain normalized", normalizeProviderUrl("www.socialranksmmpannel.com") === "https://www.socialranksmmpannel.com/api/v2");
+  check("provider URL trailing slash normalized", normalizeProviderUrl("https://www.socialranksmmpannel.com/api/v2/") === "https://www.socialranksmmpannel.com/api/v2");
+  const mockServices = Array.from({ length: 600 }, (_, i) => ({
+    service: String(1000 + i), name: `Mock Service ${i}`, type: "Default",
+    category: `Cat ${i % 12}`, rate: "1.50", min: "10", max: "100000", refill: true, cancel: false,
+  }));
+  let mockCalls = 0;
+  const mockFetch = (async (_url: string, init: { body: string }) => {
+    mockCalls++;
+    const params = new URLSearchParams(init.body);
+    assert(params.get("key") === "mock-key", "provider key sent form-encoded");
+    const actionName = params.get("action");
+    if (actionName === "balance" && mockCalls === 1) throw new TypeError("fetch failed");
+    const payload = actionName === "balance" ? { balance: "42.50", currency: "USD" }
+      : actionName === "services" ? mockServices
+      : actionName === "status" ? { status: "Completed", start_count: "0", remains: "0" }
+      : { error: "Invalid API key" };
+    return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+  }) as never;
+  const mockProvider = { id: null, tenant_id: tenantA.id, url: "https://provider.example/api/v2", key_enc: encryptSecret("mock-key") };
+  const bal = await providerCall(mockProvider, { action: "balance" }, { fetchFn: mockFetch });
+  check("provider balance retries once after network failure", bal.balance === "42.50" && mockCalls === 2);
+  await assert.rejects(
+    () => providerCall(mockProvider, { action: "add", service: "1", link: "https://x.com", quantity: "10" }, { fetchFn: mockFetch }),
+    /Provider rejected the API key/);
+  check("provider invalid-key error is human, not raw fetch error", true);
+  const slowFetch = ((_u: string, init: { signal: AbortSignal }) => new Promise((_res, rej) => {
+    init.signal.addEventListener("abort", () => rej(Object.assign(new Error("aborted"), { name: "AbortError" })));
+  })) as never;
+  await assert.rejects(
+    () => providerCall(mockProvider, { action: "add", service: "1", link: "https://x.com", quantity: "10" },
+      { fetchFn: slowFetch, timeoutMs: 50 }),
+    /took too long to reply/);
+  check("provider timeout error is human", true);
+  // Bulk import against mock via a real provider row (fetchFn not injectable here,
+  // so stub global fetch for this block only).
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = mockFetch as never;
+  try {
+    const pid = id();
+    await query("INSERT INTO providers(id,tenant_id,name,url,key_enc) VALUES($1,$2,'Mock','https://provider.example/api/v2',$3)",
+      [pid, tenantA.id, encryptSecret("mock-key")]);
+    const t0 = Date.now();
+    const imported = await importProviderServices(tenantA, pid, 30);
+    const importMs = Date.now() - t0;
+    const svcCount = await one("SELECT count(*)::int AS c FROM services WHERE tenant_id=$1 AND provider_id=$2", [tenantA.id, pid]);
+    check(`bulk import 600 services (${importMs}ms)`, imported.count === 600 && Number(svcCount?.c) === 600);
+    const again = await importProviderServices(tenantA, pid, 30);
+    const svcCount2 = await one("SELECT count(*)::int AS c FROM services WHERE tenant_id=$1 AND provider_id=$2", [tenantA.id, pid]);
+    check("re-import updates in bulk, no duplicates", again.count === 600 && Number(svcCount2?.c) === 600);
+  } finally { globalThis.fetch = realFetch; }
+
 
   // ---- V2: subdomain hostname parsing ----
   check("subdomain host resolves to slug", JSON.stringify(parseTenantHost("demo.panelforge.com", "panelforge.com")) === JSON.stringify({ kind: "subdomain", slug: "demo" }));
@@ -164,13 +218,15 @@ async function main() {
   await query("UPDATE drip_orders SET status='paused' WHERE id=$1", [drip.id]);
   check("paused drip does not process", !(await processDripRun(s(drip.id))));
 
-  // ---- V2: payment methods seeded + bonus credited exactly once ----
+  // ---- Payment methods: none by default; tenant adds manually; bonus once ----
   const methods = await ensurePaymentMethods(tenantA);
-  check("default payment methods seeded", methods.length >= 4 && methods.some((m) => m.name === "Easypaisa"));
-  await query("UPDATE payment_methods SET bonus_pct=10 WHERE tenant_id=$1 AND name='Easypaisa'", [tenantA.id]);
+  check("no payment methods by default on a new panel", methods.length === 0);
+  check("new panel currency defaults to USD", s(tenantA.currency) === "USD");
+  await query("INSERT INTO payment_methods(id,tenant_id,name,details,bonus_pct,logo_url) VALUES($1,$2,'Bank transfer','Demo account',10,'preset:bank')",
+    [id(), tenantA.id]);
   const balBeforeBonus = Number(await walletBalance(s(custA.user.id)));
   const bonusPayId = id();
-  await query("INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference) VALUES($1,$2,$3,'Easypaisa',10,'TIDBONUS',$4)",
+  await query("INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference) VALUES($1,$2,$3,'Bank transfer',10,'TIDBONUS',$4)",
     [bonusPayId, tenantA.id, custA.user.id, `pay:${bonusPayId}`]);
   await approvePayment(s(tenantA.id), bonusPayId);
   await approvePayment(s(tenantA.id), bonusPayId);
@@ -204,19 +260,19 @@ async function main() {
   await query("UPDATE tenants SET referral_bonus_pct=10 WHERE id=$1", [tenantA.id]);
   await query(`INSERT INTO coupons(id,tenant_id,code,amount,kind,percent,min_amount,max_uses,max_per_user)
     VALUES($1,$2,$3,0,'deposit_bonus',20,5,100,1)`, [id(), tenantA.id, `BONUS-${suffix}`.toUpperCase()]);
-  await query("UPDATE payment_methods SET fee_pct=10, bonus_pct=0 WHERE tenant_id=$1 AND name='Easypaisa'", [tenantA.id]);
+  await query("UPDATE payment_methods SET fee_pct=10, bonus_pct=0 WHERE tenant_id=$1 AND name='Bank transfer'", [tenantA.id]);
   const refCode = s((await one("SELECT referral_code FROM users WHERE id=$1", [custA.user.id]))?.referral_code);
   const referred = await signupCustomer(s(panelA.slug), `referred-${suffix}@test.local`, "Referred", "Password123!", refCode);
   const referrerBefore = Number(await walletBalance(s(custA.user.id)));
   const promoPayId = id();
-  await query("INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,promo_code) VALUES($1,$2,$3,'Easypaisa',10,'TIDPROMO',$4,$5)",
+  await query("INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,promo_code) VALUES($1,$2,$3,'Bank transfer',10,'TIDPROMO',$4,$5)",
     [promoPayId, tenantA.id, referred.user.id, `pay:${promoPayId}`, `BONUS-${suffix}`.toUpperCase()]);
   await approvePayment(s(tenantA.id), promoPayId);
   await approvePayment(s(tenantA.id), promoPayId);
   // $10 - 10% fee = $9 net + 20% promo on net ($1.80) = $10.80; referrer +10% of net ($0.90), once.
   check("fee + deposit promo credited exactly once", Math.abs(Number(await walletBalance(s(referred.user.id))) - 10.8) < 0.000001);
   check("referral bonus credited exactly once", Math.abs(Number(await walletBalance(s(custA.user.id))) - (referrerBefore + 0.9)) < 0.000001);
-  await query("UPDATE payment_methods SET fee_pct=0 WHERE tenant_id=$1 AND name='Easypaisa'", [tenantA.id]);
+  await query("UPDATE payment_methods SET fee_pct=0 WHERE tenant_id=$1 AND name='Bank transfer'", [tenantA.id]);
   await query("UPDATE tenants SET referral_bonus_pct=0 WHERE id=$1", [tenantA.id]);
 
   // ---- Checklist: child panel purchase ----

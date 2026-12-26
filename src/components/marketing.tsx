@@ -15,7 +15,7 @@ const FEATURES = [
   [Repeat, "Drip-feed & subscriptions", "Split any order into runs over minutes, hours or days. Each run is charged when it starts — pause or cancel any time."],
   [BadgePercent, "Promocodes", "Balance coupons and deposit-bonus codes with min, expiry, per-user and first-deposit rules."],
   [Megaphone, "Pop-up messages", "Target guests or customers with scheduled pop-ups and view/dismiss stats, plus announcements to everyone."],
-  [CreditCard, "Payments your customers use", "Easypaisa, JazzCash, bank and manual crypto with proof review — or Stripe, PayPal and NOWPayments with your own keys and verified webhooks."],
+  [CreditCard, "Payments your customers use", "Bank transfer, card, PayPal and manual crypto with proof review — or Stripe and NOWPayments with your own keys and verified webhooks."],
   [Palette, "Real layout themes", "Six themes that change layout, navigation and landing page — not just colour. Light and dark in every theme."],
   [Code2, "Reseller API", "SMM API v2 with multi-status/cancel/refill, plus a separate Tenant Admin API key for stats, wallet, orders and users."],
   [Blocks, "Integrations", "WhatsApp/Telegram, socials, GA, Meta Pixel, SMTP email, signed webhooks and Telegram bot alerts — with test buttons."],
@@ -25,7 +25,7 @@ const FEATURES = [
 ] as const;
 
 const PF6_SOCIALS = ["Instagram", "TikTok", "YouTube", "Telegram", "Facebook", "WhatsApp", "X / Twitter", "Spotify", "Discord", "Twitch", "Snapchat", "LinkedIn"];
-const PF6_PAYMENTS = ["Easypaisa", "JazzCash", "Raast", "Bank / IBAN", "UPI", "Paytm", "bKash", "Nagad", "USDT", "Binance Pay", "Stripe", "PayPal", "Perfect Money", "Payeer", "Skrill", "Neteller", "Razorpay", "Paystack", "Flutterwave", "Mercado Pago", "Coinbase Commerce", "NOWPayments", "Cash App", "Venmo", "Zelle", "Wise"];
+const PF6_PAYMENTS = ["Visa", "Mastercard", "PayPal", "Stripe", "Bank transfer", "USDT", "Bitcoin", "Binance Pay", "Wise", "Skrill", "Neteller", "Payeer", "Perfect Money", "Razorpay", "Paystack", "Flutterwave", "Mercado Pago", "Coinbase Commerce", "NOWPayments", "Cash App", "Venmo", "Zelle", "UPI", "bKash"];
 
 function DashboardMock() {
   return (
@@ -175,7 +175,7 @@ export function Home() {
           <p className="sub">Money goes to you directly — never through us. Enable the methods your market trusts, set fee, bonus and min/max per method, and balance credits exactly once.</p>
           <div className="pf6-pay-notes">
             <span className="tick"><Check size={17} aria-hidden /> Instant gateways with your own keys: Stripe, PayPal and NOWPayments, credited by verified webhook.</span>
-            <span className="tick"><Check size={17} aria-hidden /> Local methods like Easypaisa, JazzCash, UPI, bKash and USDT run on proof submission with your one-tap approval.</span>
+            <span className="tick"><Check size={17} aria-hidden /> Your own local or global methods run on proof submission with your one-tap approval.</span>
             <span className="tick"><Check size={17} aria-hidden /> Promocodes and deposit bonuses apply automatically at checkout.</span>
           </div>
           <div className="pf6-cta-row" style={{ marginTop: 22 }}>
@@ -198,7 +198,7 @@ export function Home() {
         <h2 style={{ marginTop: 14 }}>Live the same evening, in three steps</h2>
         <div className="grid grid-3" style={{ marginTop: 26 }}>
           {([["1", "Name your panel", "Choose your panel name, layout theme and landing style in the wizard. Your landing page, customer panel and admin publish instantly."],
-            ["2", "Add services & payments", "Connect a provider and import services with your markup, or add custom services you deliver yourself. Add Easypaisa, JazzCash or bank details."],
+            ["2", "Add services & payments", "Connect a provider and import services with your markup, or add custom services you deliver yourself. Add your own payment methods — none are pre-added."],
             ["3", "Share your link & earn", "Customers register on your panel link, add funds and order. You approve payments, watch profit and answer tickets from one admin."]] as const).map(([n, t, b]) => (
             <article key={n} className="card pf6-card">
               <span className="step-num">{n}</span>
@@ -284,7 +284,7 @@ export function Home() {
 export function Features() {
   const groups: [string, string[]][] = [
     ["Selling", ["New order with live server-priced total and per-user discounts", "Mass order (service|link|quantity per line)", "Drip-feed & subscriptions with runs and intervals", "Fast/guest order on the landing page when enabled", "Favourites, affiliate referrals and child-panel purchase", "Refill/cancel toggles per service, order log timeline"]],
-    ["Money", ["Free to sell from day one — no trial, no activation fee", "Commission only on completed orders, full wallet history", "Easypaisa, JazzCash, bank, crypto + Stripe/PayPal/NOWPayments settings", "Per-method fee, bonus, min/max and countries", "Promocodes: balance or deposit bonus with full rules", "Wallet ledger, statistics and CSV exports"]],
+    ["Money", ["Free to sell from day one — no trial, no activation fee", "Commission only on completed orders, full wallet history", "Bank, card, PayPal, crypto + Stripe/NOWPayments settings", "Per-method fee, bonus, min/max and countries", "Promocodes: balance or deposit bonus with full rules", "Wallet ledger, statistics and CSV exports"]],
     ["Management", ["Users, Orders, Services, Support, Statistics, Top Providers", "Setup: General, Providers, Payment Methods, Design, Managers, Language", "Support & FAQ, Integrations, Notifications, Pop-ups, Pages", "Orders: resend, change provider, partial/cancel refund with reason", "Services: profit calculator, category reorder, bulk edit, price-rise warning", "Providers: priority, low-balance alerts, API error log"]],
     ["Growth & trust", ["Child panels you sell to your customers", "Managers with server-enforced permissions and audit log", "Login-as-user / login-as-tenant with banner and audit", "2FA authenticator for customers", "PWA installable panel with offline shell", "Tenant isolation: same email can join different panels"]],
   ];
@@ -319,7 +319,7 @@ export function Features() {
       <div className="card" style={{ marginTop: 22 }}>
         <div className="spread">
           <div><h2 style={{ fontSize: "1.35rem" }}>Languages, currencies, devices</h2>
-            <p className="muted" style={{ margin: "6px 0 0", maxWidth: "62ch" }}>Language switcher with RTL for Urdu/Arabic, display in PKR, INR, BDT, AED, SAR, EUR, GBP and more at live rates, and a full mobile admin with bottom navigation and drawer. Full translation of every string is still being expanded.</p></div>
+            <p className="muted" style={{ margin: "6px 0 0", maxWidth: "62ch" }}>Language switcher with RTL for Urdu/Arabic, USD by default, with display in EUR, GBP, AED, SAR, INR and more at live rates, and a full mobile admin with bottom navigation and drawer. Full translation of every string is still being expanded.</p></div>
           <span className="row"><span className="chip"><Languages size={14} aria-hidden /> EN / اردو / العربية + more</span><span className="chip">47 currencies · 33 languages</span><span className="chip">Light + dark</span></span>
         </div>
       </div>
@@ -424,8 +424,8 @@ export function Pakistan() {
   return (<><Header /><main>
     <section className="section"><div className="wrap-wide">
       <p className="eyebrow">SMM panel in Pakistan</p>
-      <h1 style={{ fontSize: "2.4rem", marginTop: 14, maxWidth: "22ch" }}>Start your own SMM panel in Pakistan — Easypaisa &amp; JazzCash ready</h1>
-      <p className="sub" style={{ maxWidth: "66ch" }}>Create a branded panel free, connect a provider, and sell Instagram, TikTok and YouTube services to Pakistani customers. No activation fee — 5% commission only on completed orders, nothing in a month with no sales.</p>
+      <h1 style={{ fontSize: "2.4rem", marginTop: 14, maxWidth: "22ch" }}>Start your own SMM panel in Pakistan — Secure payments ready</h1>
+      <p className="sub" style={{ maxWidth: "66ch" }}>Create a branded panel free, connect a provider, and sell Instagram, TikTok and YouTube services to customers worldwide. No activation fee — 5% commission only on completed orders, nothing in a month with no sales.</p>
       <div className="row" style={{ marginTop: 20 }}>
         <Link className="btn btn-primary btn-lg" href="/signup">Create free panel</Link>
         <Link className="btn btn-lg" href="/panel/demo">View demo panel</Link>
@@ -433,7 +433,7 @@ export function Pakistan() {
       <div className="grid grid-3" style={{ marginTop: 34 }}>
         {([["1 · Create your panel", "Pick a name and theme. Your panel link, landing page and customer login/signup pages are ready in minutes — no coding, no hosting to buy."],
           ["2 · Add services", "Connect a direct provider by API or start from the demo catalogue. Import services and set your own markup per service or per user."],
-          ["3 · Take payments", "Switch on Easypaisa, JazzCash, bank transfer or crypto. Customers pay you directly; add promo codes and pop-ups to grow."]] as const).map(([t, b]) => (
+          ["3 · Take payments", "Add your own payment methods — bank, card, PayPal, crypto or a gateway. None are pre-added. Customers pay you directly; add promo codes and pop-ups to grow."]] as const).map(([t, b]) => (
           <article key={t} className="card"><h2 style={{ fontSize: "1.2rem" }}>{t}</h2><p className="muted" style={{ margin: 0 }}>{b}</p></article>
         ))}
       </div>
@@ -442,15 +442,15 @@ export function Pakistan() {
         <p className="muted">You buy at provider cost and sell at your price. Example only — real prices depend on your provider:</p>
         <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Service (1,000)</th><th>Provider cost</th><th>Your price</th><th>Your profit</th></tr></thead>
           <tbody>
-            <tr><td>Instagram followers</td><td className="tnum">Rs. 180</td><td className="tnum">Rs. 450</td><td className="tnum"><strong>Rs. 270</strong></td></tr>
-            <tr><td>TikTok views</td><td className="tnum">Rs. 60</td><td className="tnum">Rs. 200</td><td className="tnum"><strong>Rs. 140</strong></td></tr>
-            <tr><td>YouTube subscribers</td><td className="tnum">Rs. 900</td><td className="tnum">Rs. 2,200</td><td className="tnum"><strong>Rs. 1,300</strong></td></tr>
+            <tr><td>Instagram followers</td><td className="tnum">$0.60</td><td className="tnum">$1.50</td><td className="tnum"><strong>$0.90</strong></td></tr>
+            <tr><td>TikTok views</td><td className="tnum">$0.20</td><td className="tnum">$0.70</td><td className="tnum"><strong>$0.50</strong></td></tr>
+            <tr><td>YouTube subscribers</td><td className="tnum">$3.00</td><td className="tnum">$7.50</td><td className="tnum"><strong>$4.50</strong></td></tr>
           </tbody></table></div>
-        <p className="small muted" style={{ marginTop: 10 }}>PanelForge takes 5% of the completed order total. Prices can be shown to customers in PKR.</p>
+        <p className="small muted" style={{ marginTop: 10 }}>PanelForge takes 5% of the completed order total. Prices are in USD by default; you can show customers another currency at live rates.</p>
       </div>
       <div className="grid grid-2" style={{ marginTop: 26, alignItems: "start" }}>
         <div className="card"><h2 style={{ fontSize: "1.25rem" }}>Built for phone owners</h2>
-          <p className="muted" style={{ margin: 0 }}>Run everything from your phone: approve Easypaisa/JazzCash deposits, check orders, answer tickets and edit prices. Your customers get their own login and signup pages, drip-feed, mass orders and an API for resellers.</p></div>
+          <p className="muted" style={{ margin: 0 }}>Run everything from your phone: approve customer deposits, check orders, answer tickets and edit prices. Your customers get their own login and signup pages, drip-feed, mass orders and an API for resellers.</p></div>
         <div className="card"><h2 style={{ fontSize: "1.25rem" }}>Questions</h2>
           <p className="muted"><strong>Do I need a domain?</strong> No — start on your panel link, attach your own domain any time.</p>
           <p className="muted"><strong>Is there an activation fee?</strong> No. Creating and selling is free; 5% only when an order completes.</p>
@@ -503,7 +503,7 @@ export function Pricing() {
 const FAQS: [string, string][] = [
   ["Do I need coding or hosting?", "No. You create the panel here, it opens on your panel link with its own landing page, and we run the servers, database and updates."],
   ["Where do services come from?", "You connect your own SMM provider with its API URL and key, then import its services with your markup. You can also sell custom services you deliver yourself, like logo design or editing."],
-  ["How do my customers pay me?", "Money goes to you directly. Configure Easypaisa, JazzCash, bank or manual crypto in Admin → Payment Methods and approve proof, or paste your own Stripe, PayPal or NOWPayments keys for gateway checkout with verified-webhook credit. Balance credits exactly once, with fee/bonus/promo rules you set."],
+  ["How do my customers pay me?", "Money goes to you directly. Add your own methods in Admin → Payment Methods (none are pre-added) and approve proof, or paste your own Stripe, PayPal or NOWPayments keys for gateway checkout with verified-webhook credit. Balance credits exactly once, with fee/bonus/promo rules you set."],
   ["What does the free plan cost?", "Nothing to start. Create free, sell immediately, 5% commission only on completed orders recorded in your platform wallet history. Orders are never blocked by trial or activation. Canceled/refunded orders take no commission."],
   ["Is my panel on a subdomain or a link?", "Today your panel opens on a link: smm-panel-builder.vercel.app/panel/yourname. When the platform owner attaches a domain, the same panel also opens on yourname subdomain with no change from you. You can also connect your own custom domain."],
   ["Can I use my own domain?", "Yes. Add the domain in Admin → Domain, paste the exact DNS records we show, and press Verify. We check the real DNS records before marking it verified."],
@@ -535,7 +535,7 @@ export function Docs() {
       <ol className="muted" style={{ display: "grid", gap: 9, paddingInlineStart: 20 }}>
         <li>Create your account and publish your panel from the wizard — pick theme and landing layout.</li>
         <li>Admin → Design: theme, landing layout, logo text, hero, FAQ. Admin → Integrations: WhatsApp, Telegram, socials, GA/Pixel, SMTP, webhook, bot.</li>
-        <li>Admin → Payment Methods: Easypaisa/JazzCash/bank details or Stripe/PayPal/NOWPayments keys, fee/bonus/min/max.</li>
+        <li>Admin → Payment Methods: add your own bank/card/PayPal/crypto methods or Stripe/NOWPayments keys, fee/bonus/min/max.</li>
         <li>Admin → Providers: add provider API URL + key, press Test, then Import services with your markup.</li>
         <li>Admin → Pop-ups + Promocodes + Announcements: welcome offer with targeting, schedule and stats.</li>
         <li>Share your panel link (smm-panel-builder.vercel.app/panel/yourname) and approve payments in Payment Methods → Transactions.</li>

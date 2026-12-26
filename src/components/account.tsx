@@ -102,7 +102,7 @@ export function CreatePanel() {
   const [form, setForm] = useState(() => {
     const t = typeof location !== "undefined" ? new URLSearchParams(location.search).get("theme") : null;
     const theme = THEMES.find((x) => x.slug === t);
-    return { name: "", slug: "", theme: theme?.slug ?? "harbour", accent: theme?.accent ?? "#0f766e", landingLayout: theme?.landing ?? "classic", language: "en", currency: "PKR" };
+    return { name: "", slug: "", theme: theme?.slug ?? "harbour", accent: theme?.accent ?? "#0f766e", landingLayout: theme?.landing ?? "classic", language: "en", currency: "USD" };
   });
   const [slugState, setSlugState] = useState<{ available: boolean; reason?: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -194,7 +194,7 @@ export function CreatePanel() {
             <div style={{ padding: "16px 4px 4px", color: darkPrev ? "#e9efe9" : theme.ink, fontFamily: theme.font }}>
               <strong style={{ fontFamily: theme.headingFont, fontSize: "1.3rem" }}>Grow your accounts with {form.name || "your panel"}</strong>
               <p className="small" style={{ opacity: .75, margin: "6px 0 0" }}>
-                {LANDING_LAYOUTS.find((l) => l.slug === form.landingLayout)?.name} landing · real services &amp; prices · Easypaisa/JazzCash deposits · drip-feed · support tickets.
+                {LANDING_LAYOUTS.find((l) => l.slug === form.landingLayout)?.name} landing · real services &amp; prices · customer deposits · drip-feed · support tickets.
               </p>
             </div>
           </div>
@@ -204,7 +204,7 @@ export function CreatePanel() {
           <ul className="muted small" style={{ paddingInlineStart: 18, display: "grid", gap: 5, margin: 0 }}>
             <li>Your own subdomain + landing page customers register on</li>
             <li>Provider import with markup, or custom services</li>
-            <li>Easypaisa/JazzCash/bank/crypto payment methods with bonuses</li>
+            <li>your own payment methods with bonuses</li>
             <li>Drip-feed, promocodes, pop-ups, announcements, reseller API</li>
             <li>Free to sell from day one — no trial, no activation fee, 5% only on completed orders</li>
           </ul>
@@ -450,7 +450,7 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
       <div style={{ marginTop: 14 }}><Collapsible title="Manage money & limits" summary={`Wallet ${money(t.platform_balance)} · commission ${t.wallet?.commissionPct ?? 5}%`}>
       <div className="grid grid-3">
         <Field label="Adjust platform balance (USD)"><input className="input" name="amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Example: 10 or -5…" /></Field>
-        <Field label="Reason (required)"><input className="input" name="reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Example: Easypaisa top-up verified…" /></Field>
+        <Field label="Reason (required)"><input className="input" name="reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Example: bank top-up verified…" /></Field>
         <div style={{ alignSelf: "end", marginBottom: 14 }}><button className="btn" onClick={() => run({ action: "o.tenant-balance", tenantId: t.id, amount, reason }, "Platform balance adjusted.")}>Apply adjustment</button></div>
       </div>
       <div className="row">
@@ -540,7 +540,7 @@ function OwnerTopups({ data, run }: { data: R; run: OwnerRun }) {
       <span className="row">{["pending", "approved", "rejected", "all"].map((f) => (
         <button key={f} className={`btn btn-sm${filter === f ? " btn-primary" : ""}`} onClick={() => { setFilter(f); setPage(0); }}>{f}</button>
       ))}</span></div>
-    <p className="muted small">Verify proof against your Easypaisa/JazzCash/bank, then approve. Approval credits the tenant wallet exactly once and auto-activates at the fee.</p>
+    <p className="muted small">Verify the proof against your account, then approve. Approval credits the tenant wallet exactly once and auto-activates at the fee.</p>
     {topups.length === 0 ? <Empty title="No top-ups here." /> : (
       <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Panel</th><th>Method / proof</th><th>Amount</th><th>Status</th><th></th></tr></thead>
         <tbody>{topups.slice(page * 10, page * 10 + 10).map((x) => <tr key={x.id}>

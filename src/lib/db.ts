@@ -96,11 +96,11 @@ async function seed(q: QueryFn): Promise<void> {
   await q(`INSERT INTO tenants(id,owner_user_id,name,slug,theme,accent,announcement,payment_details,markup_pct,
       landing_layout,logo_text,hero_title,hero_subtitle,faq_json,activated_at,platform_balance,
       guest_order_enabled,child_panel_enabled,child_panel_price,referral_bonus_pct)
-    VALUES($1,$2,'DemoBoost','demo','harbour','#0f766e','Welcome to DemoBoost. Orders usually start within a few minutes.','Easypaisa: 0300-0000000 (Demo) | JazzCash: 0300-0000000 (Demo) | Bank: Demo Bank IBAN PK00DEMO0000000000000000',40,
-      'classic','DemoBoost','Grow your accounts with DemoBoost','Followers, likes and views at honest prices. Register, add funds with Easypaisa or JazzCash, and order in minutes.',
+    VALUES($1,$2,'DemoBoost','demo','harbour','#0f766e','Welcome to DemoBoost. Orders usually start within a few minutes.','',40,
+      'classic','DemoBoost','Grow your accounts with DemoBoost','Followers, likes and views at honest prices. Register, add funds, and order in minutes.',
       '[{"q":"How do I add funds?","a":"Register, open Add funds, pay and submit your transaction ID."},{"q":"What if my order does not complete?","a":"Canceled or partial orders refund to your wallet."}]',
       now(),25,true,true,25,5)`, [tenantId, tenantUserId]);
-  await q("INSERT INTO users(id,email,scope_key,tenant_id,name,password_hash,role,referral_code,currency) VALUES($1,'customer@demo.local',$2,$2,'Demo Customer',$3,'customer','CUST0001','PKR')", [customerId, tenantId, hashPassword("Customer123!")]);
+  await q("INSERT INTO users(id,email,scope_key,tenant_id,name,password_hash,role,referral_code,currency) VALUES($1,'customer@demo.local',$2,$2,'Demo Customer',$3,'customer','CUST0001','USD')", [customerId, tenantId, hashPassword("Customer123!")]);
   await q("INSERT INTO wallets(user_id,tenant_id,balance) VALUES($1,$2,25)", [customerId, tenantId]);
   await q("INSERT INTO ledger(id,tenant_id,user_id,amount,balance_before,balance_after,type,reference,reason) VALUES($1,$2,$3,25,0,25,'seed',$4,'Demo starting balance')", [id(), tenantId, customerId, "seed:" + customerId]);
   const cats: Record<string, string> = {};
@@ -123,4 +123,9 @@ async function seed(q: QueryFn): Promise<void> {
       [id(), tenantId, cats[cat], name, kind === "custom" ? "Tell us your brand name and style in the order link field. Delivered by our designer with one revision." : "Demo catalogue entry. Connect a provider in admin to import live services.", rate, (Number(rate) / 1.4).toFixed(6), min, max, avg, kind, kind === "custom" ? "Basic: 1 concept | Standard: 3 concepts | Premium: 3 concepts + source files" : ""]);
   }
   await q("INSERT INTO coupons(id,tenant_id,code,amount) VALUES($1,$2,'WELCOME1',1)", [id(), tenantId]);
+  // Demo-only sample methods (real panels start with none; tenant adds their own).
+  await q(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,sort,gateway,logo_url) VALUES
+    ($1,$3,'Demo bank transfer','Demo Bank — IBAN PK00DEMO0000000000000000 (sample only)','Send, then submit your reference.',0,'manual','preset:bank'),
+    ($2,$3,'Demo card / PayPal','Sample only — no real payment is taken on the demo panel.','Submit any reference to try the flow.',1,'manual','preset:paypal')`,
+    [id(), id(), tenantId]);
 }

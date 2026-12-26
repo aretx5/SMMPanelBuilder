@@ -6,7 +6,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const tenant = await tenantBySlug(slug).catch(() => null);
   if (!tenant) return { title: "Panel not found" };
   const title = String(tenant.seo_title || `${tenant.name} — Cheap SMM Panel | Followers, Likes, Views`);
-  const description = String(tenant.seo_description || `Buy Instagram followers, TikTok views and YouTube subscribers at ${tenant.name}. Fast delivery, honest prices, Easypaisa/JazzCash accepted.`);
+  const description = String(tenant.seo_description || `Buy Instagram followers, TikTok views and YouTube subscribers at ${tenant.name}. Fast delivery, honest prices, secure payments accepted.`);
   const keywords = String(tenant.seo_keywords || "smm panel, instagram followers, tiktok views, youtube subscribers, cheap smm services");
   const og = String(tenant.og_image_url || tenant.logo_url || "");
   return { title, description, keywords,

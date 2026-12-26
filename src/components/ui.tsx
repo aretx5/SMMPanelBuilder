@@ -8,10 +8,15 @@ import { themeBySlug } from "@/lib/themes";
 
 export type R = Record<string, any>;
 export async function api(path: string, body?: R): Promise<R> {
-  const res = await fetch(path, { credentials: "same-origin", cache: "no-store",
-    ...(body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
+  let res: Response;
+  try {
+    res = await fetch(path, { credentials: "same-origin", cache: "no-store",
+      ...(body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
+  } catch {
+    throw new Error("Connection lost or the server took too long. Check your internet and try again — nothing was submitted twice.");
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status}). Try again in a minute.`);
   return data;
 }
 export const action = (body: R) => api("/api/action", body);
@@ -35,12 +40,64 @@ export function useMsg() {
 }
 export const Spinner = () => <span className="pf-dot-spinner" aria-hidden><i /><i /><i /><i /><i /><i /><i /><i /></span>;
 export const Processing = () => <span className="pf-processing" role="status" aria-live="polite"><Spinner /> Processing Request</span>;
-export function BusyBtn({ busy, busyLabel: _busyLabel, children, className = "btn btn-primary", type, onClick }: {
+export function BusyBtn({ busy, busyLabel, children, className = "btn btn-primary", type, onClick }: {
   busy: boolean; busyLabel: string; children: React.ReactNode; className?: string; type?: "submit" | "button";
   onClick?: () => void | Promise<void>;
 }) {
-  return <button type={type ?? (onClick ? "button" : undefined)} className={className} disabled={busy} aria-busy={busy} onClick={onClick}>{busy ? <Processing /> : children}</button>;
+  return <button type={type ?? (onClick ? "button" : undefined)} className={className} disabled={busy} aria-busy={busy} onClick={onClick}>{busy ? <span className="pf-processing" role="status" aria-live="polite"><Spinner /> {busyLabel}</span> : children}</button>;
 }
+
+/** Proper payment-method logo: uploaded image, preset brand badge, or
+ *  auto-detected from the method name/gateway. Presets store as logo_url
+ *  "preset:<key>" so no external image host is needed. */
+export const PAYMENT_LOGO_PRESETS: { key: string; label: string; gateway: string; bg: string; text: string; fg?: string }[] = [
+  { key: "visa", label: "Visa", gateway: "manual", bg: "#1a1f71", text: "VISA" },
+  { key: "mastercard", label: "Mastercard", gateway: "manual", bg: "#111111", text: "MC" },
+  { key: "card", label: "Card", gateway: "stripe", bg: "#635bff", text: "CARD" },
+  { key: "paypal", label: "PayPal", gateway: "paypal", bg: "#003087", text: "PayPal" },
+  { key: "stripe", label: "Stripe", gateway: "stripe", bg: "#635bff", text: "stripe" },
+  { key: "bank", label: "Bank transfer", gateway: "manual", bg: "#0f766e", text: "BANK" },
+  { key: "btc", label: "Bitcoin", gateway: "crypto_gateway", bg: "#f7931a", text: "₿" },
+  { key: "usdt", label: "USDT", gateway: "crypto_gateway", bg: "#26a17b", text: "₮" },
+  { key: "crypto", label: "Crypto", gateway: "crypto_gateway", bg: "#334155", text: "CRYPTO" },
+  { key: "wise", label: "Wise", gateway: "wise", bg: "#163300", text: "wise", fg: "#9fe870" },
+  { key: "skrill", label: "Skrill", gateway: "skrill", bg: "#862165", text: "Skrill" },
+  { key: "payeer", label: "Payeer", gateway: "payeer", bg: "#2f7fc4", text: "Payeer" },
+  { key: "binance", label: "Binance Pay", gateway: "binance_pay", bg: "#1e2329", text: "BNB", fg: "#f0b90b" },
+  { key: "cashapp", label: "Cash App", gateway: "cashapp", bg: "#00d632", text: "$" },
+  { key: "wallet", label: "Wallet / local", gateway: "manual", bg: "#475569", text: "PAY" },
+];
+export function paymentLogoPreset(name = "", gateway = "", logoUrl = "") {
+  if (logoUrl.startsWith("preset:")) {
+    const found = PAYMENT_LOGO_PRESETS.find((x) => x.key === logoUrl.slice(7));
+    if (found) return found;
+  }
+  const n = `${name} ${gateway}`.toLowerCase();
+  const match = PAYMENT_LOGO_PRESETS.find((x) => n.includes(x.key) || n.includes(x.label.toLowerCase()))
+    || (/bank|iban|wire|transfer/.test(n) ? PAYMENT_LOGO_PRESETS.find((x) => x.key === "bank") : undefined)
+    || (/bitcoin|btc/.test(n) ? PAYMENT_LOGO_PRESETS.find((x) => x.key === "btc") : undefined)
+    || (/usdt|tether/.test(n) ? PAYMENT_LOGO_PRESETS.find((x) => x.key === "usdt") : undefined)
+    || (/crypto|nowpayments|coinbase/.test(n) ? PAYMENT_LOGO_PRESETS.find((x) => x.key === "crypto") : undefined);
+  return match ?? PAYMENT_LOGO_PRESETS[PAYMENT_LOGO_PRESETS.length - 1];
+}
+export function PaymentLogo({ name = "", gateway = "", logoUrl = "", size = 44 }: {
+  name?: string; gateway?: string; logoUrl?: string; size?: number;
+}) {
+  if (logoUrl && !logoUrl.startsWith("preset:"))
+    return <img src={logoUrl} alt="" className="pay-logo" style={{ width: size, height: size }} />;
+  const preset = paymentLogoPreset(name, gateway, logoUrl);
+  if (preset.key === "mastercard") return (
+    <span className="pay-logo pay-logo-badge" style={{ width: size, height: size, background: preset.bg }} aria-hidden>
+      <svg viewBox="0 0 48 30" width={size * 0.8}><circle cx="19" cy="15" r="10" fill="#eb001b" /><circle cx="29" cy="15" r="10" fill="#f79e1b" fillOpacity="0.85" /></svg>
+    </span>);
+  return (
+    <span className="pay-logo pay-logo-badge" aria-hidden
+      style={{ width: size, height: size, background: preset.bg, color: preset.fg || "#fff",
+        fontSize: preset.text.length > 4 ? size * 0.24 : size * 0.34 }}>
+      {preset.text}
+    </span>);
+}
+
 export function ThemeToggle() {
   const [dark, setDark] = useState(() => typeof document !== "undefined" && document.documentElement.dataset.theme === "dark");
   return (
