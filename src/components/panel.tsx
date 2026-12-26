@@ -539,17 +539,17 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
   const nav = [
     { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} aria-hidden />, group: "Panel" },
     { key: "order", label: "New order", icon: <ShoppingCart size={18} aria-hidden /> },
-    ...(cfg.dripFeedEnabled ? [{ key: "drip", label: "Drip-feed", icon: <Repeat size={18} aria-hidden /> }] : []),
     { key: "orders", label: "Orders", icon: <ListOrdered size={18} aria-hidden /> },
     { key: "services", label: "Services", icon: <Layers size={18} aria-hidden /> },
     { key: "funds", label: "Add funds", icon: <Wallet size={18} aria-hidden />, group: "Money" },
+    ...(cfg.dripFeedEnabled ? [{ key: "drip", label: "Drip-feed", icon: <Repeat size={18} aria-hidden /> }] : []),
     { key: "history", label: "History", icon: <History size={18} aria-hidden /> },
+    ...(cfg.apiEnabled ? [{ key: "api", label: "API", icon: <Code2 size={18} aria-hidden /> }] : []),
     { key: "affiliate", label: "Affiliate", icon: <Users size={18} aria-hidden />, group: "Grow" },
     { key: "child", label: "Child Panel", icon: <Store size={18} aria-hidden /> },
-    ...(cfg.apiEnabled ? [{ key: "api", label: "API", icon: <Code2 size={18} aria-hidden />, group: "Account" }] : []),
     ...((data.pages ?? []).some((pg: R) => pg.kind === "blog")
       ? [{ key: "blog", label: "Blog", icon: <Layers size={18} aria-hidden /> }] : []),
-    { key: "tickets", label: "Support", icon: <LifeBuoy size={18} aria-hidden /> },
+    { key: "tickets", label: "Support", icon: <LifeBuoy size={18} aria-hidden />, group: "Account" },
     { key: "account", label: "Settings", icon: <UserRound size={18} aria-hidden /> },
   ];
   const unread = (data.notifications ?? []).filter((n: R) => !n.is_read).length;
@@ -1148,14 +1148,14 @@ function ApiTab({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string)
       <h2 style={{ fontSize: "1.35rem", marginBottom: 8 }}>Reseller API</h2>
       <p className="muted">Order programmatically from your own panel or website. Standard SMM API v2 format, server-priced in USD.</p>
       <Field label="Endpoint"><span className="endpoint-box"><code>POST {endpoint}</code><CopyBtn text={endpoint} label="Copy endpoint" /></span></Field>
-      <p className="small muted">On the preview domain use <code>POST /api/v2?panel={slug}</code> instead — same key, same actions.</p>
-      {apiKey && <div className="toast toast-ok key-box"><span>Copy it now — it is shown once and stored hashed.</span>
+      <p className="small muted">On the main site address use <code>POST /api/v2?panel={slug}</code> instead — same key, same actions.</p>
+      {apiKey && <div className="toast toast-ok key-box"><span>Copy it now — it is shown once only.</span>
         <code>{apiKey}</code><CopyBtn text={apiKey} label="Copy key" /></div>}
       <button className="btn btn-primary" disabled={apiBusy} onClick={async () => {
         if (!(await askConfirm("Generate a new API key? The old key stops working immediately."))) return;
         setApiBusy(true); try { const r = await run({ action: "c.api-key" }); setApiKey(r.apiKey); ok(r.message); } catch (e) { err(e); } finally { setApiBusy(false); }
       }}>{apiBusy ? <Processing /> : "Generate API key"}</button>
-      <p className="small muted" style={{ marginTop: 12 }}>Keys are stored hashed and shown once. Balance: <strong>{money(data.balance)}</strong>.</p>
+      <p className="small muted" style={{ marginTop: 12 }}>Your key is shown once only. Wallet balance (USD): <strong>{money(data.balance)}</strong>.</p>
     </div>
     <div className="card">
       <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Actions</h3>

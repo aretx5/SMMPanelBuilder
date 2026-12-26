@@ -121,7 +121,7 @@ export function Header() {
         <div style={{ marginInlineStart: "auto" }} className="header-actions">
           <ThemeToggle />
           {user ? <>
-            <Link className="btn btn-sm header-hide-sm" href={user.role === "owner" ? "/owner" : "/dashboard"}>Dashboard</Link>
+            <Link className="btn btn-sm header-hide-sm" href={user.role === "owner" ? "/owner" : "/dashboard"}>My panels</Link>
             <button className="btn btn-sm header-hide-sm" onClick={async () => { await api("/api/auth/logout", {}); location.href = "/"; }}><LogOut size={16} aria-hidden /> Log out</button>
           </> : <>
             <Link className="btn btn-sm header-hide-sm" href="/login">Log in</Link>
@@ -133,7 +133,7 @@ export function Header() {
       {open && <nav className="wrap mobile-menu" aria-label="Mobile">
         {links.map(([label, href]) => <Link key={href} href={href} onClick={() => setOpen(false)}>{label}</Link>)}
         <Link href="/contact" onClick={() => setOpen(false)}>Contact</Link>
-        {user ? <><Link href={user.role === "owner" ? "/owner" : "/dashboard"} onClick={() => setOpen(false)}>Dashboard</Link>
+        {user ? <><Link href={user.role === "owner" ? "/owner" : "/dashboard"} onClick={() => setOpen(false)}>My panels</Link>
         <button className="mobile-menu-btn" onClick={async () => { await api("/api/auth/logout", {}); location.href = "/"; }}>Log out</button></>
         : <><Link href="/login" onClick={() => setOpen(false)}>Log in</Link>
         <Link href="/signup" onClick={() => setOpen(false)}>Create your panel</Link></>}
@@ -273,7 +273,6 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
   );
   const foot = (
     <div style={{ marginTop: "auto", paddingTop: 18 }} className="row">
-      <ThemeToggle />
       <button className="btn btn-sm" onClick={async () => { await api("/api/auth/logout", logoutSlug ? { slug: logoutSlug } : {}); location.href = logoutSlug ? `/panel/${logoutSlug}` : "/"; }}>
         <LogOut size={16} aria-hidden /> <span className="side-foot-text">Log out</span>
       </button>

@@ -36,40 +36,40 @@ export function Admin({ slug }: { slug: string }) {
   const pendingTx = (data.payments ?? []).filter((x: R) => x.status === "pending").length;
   const openTickets = Number(data.stats?.open_tickets ?? 0);
   const nav = [
-    { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={20} aria-hidden />, group: "Main" },
-    { key: "orders", label: "Orders", icon: <ListOrdered size={20} aria-hidden /> },
-    { key: "customers", label: "Users", icon: <Users size={20} aria-hidden /> },
-    { key: "tickets", label: "Support Tickets", icon: <LifeBuoy size={20} aria-hidden />, badge: openTickets },
+    { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={20} aria-hidden />, group: "Overview" },
     { key: "statistics", label: "Statistics", icon: <BarChart3 size={20} aria-hidden /> },
-    { key: "settings", label: "General", icon: <Settings2 size={20} aria-hidden />, group: "Setup" },
+    { key: "orders", label: "Orders", icon: <ListOrdered size={20} aria-hidden />, group: "Sales" },
+    { key: "customers", label: "Users", icon: <Users size={20} aria-hidden /> },
+    { key: "drip", label: "Drip-feed", icon: <Repeat size={20} aria-hidden /> },
+    { key: "services", label: "Services", icon: <Layers size={20} aria-hidden />, group: "Catalogue" },
+    { key: "services-settings", label: "Service options", icon: <SlidersHorizontal size={20} aria-hidden /> },
     { key: "providers", label: "Providers", icon: <Plug size={20} aria-hidden /> },
+    { key: "top-providers", label: "Top Providers", icon: <Trophy size={20} aria-hidden /> },
+    { key: "transactions", label: "Transactions", icon: <ListOrdered size={20} aria-hidden />, group: "Money", badge: pendingTx },
     { key: "payments", label: "Payment methods", icon: <Wallet size={20} aria-hidden /> },
-    { key: "appearance", label: "Design", icon: <Palette size={20} aria-hidden /> },
-    { key: "managers", label: "Managers", icon: <UserCog size={20} aria-hidden /> },
-    { key: "language", label: "Languages", icon: <Languages size={20} aria-hidden /> },
-    { key: "support-faq", label: "Support & FAQ", icon: <MessageSquare size={20} aria-hidden /> },
-    { key: "integrations", label: "Integrations", icon: <Blocks size={20} aria-hidden /> },
-    { key: "notifications", label: "Notifications", icon: <BellRing size={20} aria-hidden /> },
-    { key: "services", label: "Services", icon: <Layers size={20} aria-hidden /> },
-    { key: "services-settings", label: "Services settings", icon: <SlidersHorizontal size={20} aria-hidden /> },
-    { key: "domain", label: "Domain", icon: <Globe size={20} aria-hidden /> },
-    { key: "announce", label: "Notify users", icon: <Megaphone size={20} aria-hidden />, group: "Create" },
     { key: "coupons", label: "Promo codes", icon: <TicketPercent size={20} aria-hidden /> },
+    { key: "wallet", label: "Profile / Wallet", icon: <Wallet size={20} aria-hidden /> },
+    { key: "tickets", label: "Support Tickets", icon: <LifeBuoy size={20} aria-hidden />, group: "Support", badge: openTickets },
+    { key: "announce", label: "Send announcement", icon: <Megaphone size={20} aria-hidden /> },
+    { key: "popups", label: "Ads / Pop-ups", icon: <Megaphone size={20} aria-hidden /> },
+    { key: "settings", label: "General", icon: <Settings2 size={20} aria-hidden />, group: "Settings" },
+    { key: "appearance", label: "Design", icon: <Palette size={20} aria-hidden /> },
+    { key: "integrations", label: "Integrations", icon: <Blocks size={20} aria-hidden /> },
+    { key: "notifications", label: "Notification settings", icon: <BellRing size={20} aria-hidden /> },
+    { key: "support-faq", label: "Support & FAQ", icon: <MessageSquare size={20} aria-hidden /> },
     { key: "extra-pages", label: "Extra pages", icon: <FileText size={20} aria-hidden /> },
     { key: "seo-blog", label: "Meta SEO Blog", icon: <Newspaper size={20} aria-hidden /> },
-    { key: "api", label: "API", icon: <Code2 size={20} aria-hidden />, group: "Other" },
-    { key: "popups", label: "Ads / Pop-ups", icon: <Megaphone size={20} aria-hidden /> },
-    { key: "wallet", label: "Profile / Wallet", icon: <Wallet size={20} aria-hidden /> },
     { key: "child-panels", label: "Child panels", icon: <Store size={20} aria-hidden /> },
-    { key: "transactions", label: "Transactions", icon: <ListOrdered size={20} aria-hidden />, badge: pendingTx },
-    { key: "drip", label: "Drip-feed", icon: <Repeat size={20} aria-hidden /> },
-    { key: "top-providers", label: "Top Providers", icon: <Trophy size={20} aria-hidden /> },
+    { key: "managers", label: "Managers", icon: <UserCog size={20} aria-hidden /> },
+    { key: "language", label: "Languages", icon: <Languages size={20} aria-hidden /> },
+    { key: "domain", label: "Domain", icon: <Globe size={20} aria-hidden /> },
+    { key: "api", label: "API", icon: <Code2 size={20} aria-hidden /> },
   ];  return (
     <div>
       <Shell title={`${tenant.name} admin`} tenant={tenant}
-        subtitle={`${tenant.address} · Free · Balance ${money(tenant.platform_balance)}`}
+        subtitle={`${tenant.address} · Free · Platform wallet (USD) ${money(tenant.platform_balance)}`}
         nav={nav} tab={tab} setTab={setTab}
-        headerRight={<><AdminSearch go={setTab} /><Link className="btn btn-sm" href={`/panel/${slug}`}><ExternalLink size={15} aria-hidden /> View panel</Link></>}>
+        headerRight={<>{["settings","appearance","integrations","notifications","language","domain","managers","support-faq","services-settings"].includes(tab) && <AdminSearch go={setTab} />}<Link className="btn btn-sm" href={`/panel/${slug}`}><ExternalLink size={15} aria-hidden /> View panel</Link></>}>
         <ImpersonationBanner info={data.impersonation} />
         {node}
         {tab === "dashboard" && <Dashboard data={data} go={setTab} />}
@@ -537,7 +537,7 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
     return { name: "", url: "", key: "", priority: "100", lowBalanceThreshold: "5" };
   });
   const [settings, setSettings] = useState<Record<string, { priority: string; low: string }>>({});
-  const [markup, setMarkup] = useState(String(data.tenant.markup_pct ?? 30));
+  const [markup, setMarkup] = useState(String(Number(data.tenant.markup_pct ?? 30)));
   const act = async (b: R, m?: string) => { try { return await run(b, m); } catch (e) { err(e); } };
   const [page, setPage] = useState(0); const [logPage, setLogPage] = useState(0);
   const providers: R[] = data.providers ?? [];
@@ -607,7 +607,7 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
   const empty = { serviceId: "", name: "", categoryId: "", description: "", rate: "", cost: "", min: "100", max: "100000", avgTime: "", kind: "standard", packages: "", status: "active", serviceType: "default", refillEnabled: true, cancelEnabled: true, dripEnabled: true };
   const [form, setForm] = useState<R>(empty);
   const [catName, setCatName] = useState("");
-  const [markup, setMarkup] = useState(String(data.tenant.markup_pct ?? 30));
+  const [markup, setMarkup] = useState(String(Number(data.tenant.markup_pct ?? 30)));
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0); const [selected, setSelected] = useState<string[]>([]);
   const [bulkMarkup, setBulkMarkup] = useState("30"); const [bulkCategory, setBulkCategory] = useState("");
@@ -868,12 +868,12 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
     ogImageUrl: t.og_image_url || "", supportEmail: t.support_email || "",
     announcement: t.announcement || "", paymentDetails: t.payment_details || "",
     language: t.language || "en", currency: t.currency || "USD", timezone: t.timezone || "Asia/Karachi",
-    minDeposit: String(t.min_deposit ?? "1"), markupPct: String(t.markup_pct ?? "30"),
+    minDeposit: String(Number(t.min_deposit ?? 1)), markupPct: String(Number(t.markup_pct ?? 30)),
     guestOrderEnabled: Boolean(t.guest_order_enabled),
     registrationEnabled: t.registration_enabled !== false,
     maintenanceMode: Boolean(t.maintenance_mode), maintenanceMessage: t.maintenance_message || "",
-    referralBonusPct: String(t.referral_bonus_pct ?? "0"),
-    lowBalanceThreshold: String(t.low_balance_threshold ?? "2"),
+    referralBonusPct: String(Number(t.referral_bonus_pct ?? 0)),
+    lowBalanceThreshold: String(Number(t.low_balance_threshold ?? 2)),
   });
   const [busy, setBusy] = useState(false);
   const [section, setSection] = useState<string | null>(null);
@@ -1484,19 +1484,19 @@ function ApiDocs({ data, slug, run, err, ok }: { data: R; slug: string; run: Run
   return (<div className="grid grid-2" style={{ alignItems: "start" }}>
     <div className="card">
       <h2 style={{ fontSize: "1.35rem", marginBottom: 8 }}>Panel API for resellers</h2>
-      <p className="muted">Your customers generate keys in their API tab. Standard SMM API v2, server-priced, idempotent with <code>idempotency_key</code>.</p>
+      <p className="muted">Your customers generate keys in their API tab. Standard SMM API v2. Prices are set by the server. Send <code>idempotency_key</code> so a retry never charges twice.</p>
       <Field label="Endpoint"><div className="row"><code style={{ overflowWrap: "anywhere" }}>POST {endpoint}</code><CopyBtn text={endpoint} /></div></Field>
       <p className="small muted">Preview domain fallback: <code>POST /api/v2?panel={slug}</code>.</p>
       <h3 style={{ fontSize: "1.05rem", margin: "16px 0 8px" }}>Money rules</h3>
       <ul className="muted" style={{ paddingInlineStart: 18, display: "grid", gap: 5, margin: 0 }}>
-        <li>USD wallet, append-only ledger, balance never negative.</li>
+        <li>Wallet is in USD. Every credit and debit is recorded, and balance never goes below zero.</li>
         <li>Drip-feed charges per run when the run starts.</li>
         <li>Partial/canceled orders refund exactly once.</li>
         <li>Provider timeouts become needs-review — never auto-resent.</li>
       </ul>
       <h3 style={{ fontSize: "1.05rem", margin: "18px 0 8px" }}>Tenant Admin API</h3>
       <p className="muted small">Separate key for your own scripts: stats, wallet/commission, orders, users, services, complete/cancel order.
-        Header <code>x-admin-api-key</code>. Key shown once, stored hashed.</p>
+        Header <code>x-admin-api-key</code>. Key is shown once only — save it somewhere safe.</p>
       <Field label="Admin API endpoint"><div className="row"><code style={{ overflowWrap: "anywhere" }}>POST {adminEndpoint}</code><CopyBtn text={adminEndpoint} /></div></Field>
       <div className="row">
         <button className="btn btn-primary" disabled={apiBusy} onClick={async () => {
@@ -1812,8 +1812,8 @@ function Popups({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
 
 function ChildPanelsAdmin({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const t = data.tenant;
-  const [form, setForm] = useState({ enabled: Boolean(t.child_panel_enabled), price: String(t.child_panel_price ?? 25),
-    commissionPct: String(t.child_panel_commission_pct ?? 5), markupPct: String(t.child_panel_markup_pct ?? 20) });
+  const [form, setForm] = useState({ enabled: Boolean(t.child_panel_enabled), price: String(Number(t.child_panel_price ?? 25)),
+    commissionPct: String(Number(t.child_panel_commission_pct ?? 5)), markupPct: String(Number(t.child_panel_markup_pct ?? 20)) });
   const [page, setPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
     <PageHead title="Child Panels" desc="Sell working sub-panels to your customers." />

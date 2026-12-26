@@ -20,7 +20,7 @@ export const THEMES: Theme[] = [
     accent: "#b45309", accentSoft: "#fef3c7", ink: "#221a10", paper: "#faf7f0", surface: "#ffffff",
     radius: "8px", font: SANS, headingFont: SANS,
     layout: "sidebar-dark", landing: "bold", density: "comfortable", sidebarBg: "#111c33", sidebarInk: "#e2e8f0" },
-  { slug: "violet-desk", name: "Violet Desk", blurb: "Top-bar navigation, centred hero, soft corners. Modern SaaS feel.",
+  { slug: "violet-desk", name: "Violet Desk", blurb: "Sidebar navigation, centred hero, soft corners. Modern SaaS feel.",
     accent: "#6d28d9", accentSoft: "#ede9fe", ink: "#1e1830", paper: "#f6f5fa", surface: "#ffffff",
     radius: "16px", font: SANS, headingFont: SANS,
     layout: "sidebar", landing: "centered", density: "comfortable", sidebarBg: "#ffffff", sidebarInk: "#2e1065" },

@@ -10,7 +10,7 @@ import { Header, Footer, api, useLoad, useMsg, Field, Loading, money, ThemePrevi
 import { THEMES } from "@/lib/themes";
 
 const FEATURES = [
-  [Store, "Your own storefront", "Customers register on your panel, add funds and order under your brand, on your subdomain or your own domain."],
+  [Store, "Your own storefront", "Customers register on your panel, add funds and order under your brand, on your panel link, subdomain or your own domain."],
   [Plug, "Connect any provider", "Paste a provider API URL and key, import thousands of services with your markup, and orders submit automatically."],
   [Repeat, "Drip-feed & subscriptions", "Split any order into runs over minutes, hours or days. Each run is charged when it starts — pause or cancel any time."],
   [BadgePercent, "Promocodes", "Balance coupons and deposit-bonus codes with min, expiry, per-user and first-deposit rules."],
@@ -20,7 +20,7 @@ const FEATURES = [
   [Code2, "Reseller API", "SMM API v2 with multi-status/cancel/refill, plus a separate Tenant Admin API key for stats, wallet, orders and users."],
   [Blocks, "Integrations", "WhatsApp/Telegram, socials, GA, Meta Pixel, SMTP email, signed webhooks and Telegram bot alerts — with test buttons."],
   [Wallet, "Wallet that adds up", "Append-only ledger, server-side pricing, refunds exactly once. Balances can never go below zero."],
-  [Globe, "Subdomain + custom domain", "Start on yourname subdomain. Connect your own domain later with guided DNS records and real verification."],
+  [Globe, "Subdomain + custom domain", "Start instantly on your panel link (yourname). Real subdomains switch on when the platform domain is attached; connect your own domain any time with guided DNS records and real verification."],
   [ShieldCheck, "Isolated by design", "Each panel's customers, orders and money are scoped on the server. The same email can join different panels separately."],
 ] as const;
 
@@ -87,7 +87,7 @@ export function Home() {
         <div className="wrap-wide pf6-hero-grid">
           <div className="pf6-hero-copy">
             <h1>Launch your own <span className="pf6-grad">SMM panel</span> and start selling today.</h1>
-            <p className="pf6-lead">Pick a name, choose a layout theme, connect a provider and open for business on your own subdomain. Customers, wallet, drip-feed, promocodes, payments and support are built in — you set the prices and collect the money.</p>
+            <p className="pf6-lead">Pick a name, choose a layout theme, connect a provider and open for business on your own panel link. Customers, wallet, drip-feed, promocodes, payments and support are built in — you set the prices and collect the money.</p>
             <div className="pf6-cta-row">
               <Link className="pf6-btn pf6-btn-primary pf6-btn-lg" href="/signup">Start now — it&apos;s free <ArrowRight size={18} aria-hidden /></Link>
               <Link className="pf6-btn pf6-btn-ghost pf6-btn-lg" href="/panel/demo"><Play size={17} aria-hidden /> View demo</Link>
@@ -98,7 +98,7 @@ export function Home() {
               <li><Check size={16} aria-hidden /> No sale, no fee</li>
             </ul>
             <div className="pf6-hero-stats">
-              {[["6", "Layout themes, light + dark"], ["20+", "Payment methods to enable"], ["API v2", "Reseller + admin API"], ["60+", "Currencies · 40 languages"]].map(([v, k]) => (
+              {[["12", "Layout themes, light + dark"], ["20+", "Payment methods to enable"], ["API v2", "Reseller + admin API"], ["47", "Currencies · 33 languages"]].map(([v, k]) => (
                 <div key={k} className="pf6-hero-stat"><strong>{v}</strong><span>{k}</span></div>
               ))}
             </div>
@@ -150,7 +150,7 @@ export function Home() {
       <section className="section pf6-dark-band"><div className="wrap-wide">
         <span className="pf6-eyebrow">Powerful admin</span>
         <h2 style={{ marginTop: 14 }}>One admin that runs the whole business</h2>
-        <p className="pf6-band-sub">Everything is grouped, collapsible and phone-friendly — add and edit in popups, exactly 10 records per page, nothing cut off on mobile or desktop.</p>
+        <p className="pf6-band-sub">Everything is grouped and phone-friendly — add and edit in popups, clear lists, nothing cut off on mobile or desktop.</p>
         <div className="pf6-admin-grid">
           {([[ListOrdered, "Orders", "Resend, change provider, partial or cancel with refund and reason, order log timeline, mass order and drip-feed runs."],
             [Users, "Users", "Balances, per-user discounts, login-as-user with audit banner, 2FA for customers, affiliate referrals and child panels."],
@@ -197,9 +197,9 @@ export function Home() {
         <span className="eyebrow">No code · Easy start</span>
         <h2 style={{ marginTop: 14 }}>Live the same evening, in three steps</h2>
         <div className="grid grid-3" style={{ marginTop: 26 }}>
-          {([["1", "Name your panel", "Choose your subdomain, layout theme and landing style in the wizard. Your landing page, customer panel and admin publish instantly."],
+          {([["1", "Name your panel", "Choose your panel name, layout theme and landing style in the wizard. Your landing page, customer panel and admin publish instantly."],
             ["2", "Add services & payments", "Connect a provider and import services with your markup, or add custom services you deliver yourself. Add Easypaisa, JazzCash or bank details."],
-            ["3", "Share your link & earn", "Customers register on your subdomain, add funds and order. You approve payments, watch profit and answer tickets from one admin."]] as const).map(([n, t, b]) => (
+            ["3", "Share your link & earn", "Customers register on your panel link, add funds and order. You approve payments, watch profit and answer tickets from one admin."]] as const).map(([n, t, b]) => (
             <article key={n} className="card pf6-card">
               <span className="step-num">{n}</span>
               <h3>{t}</h3><p className="muted">{b}</p>
@@ -232,7 +232,7 @@ export function Home() {
         <div>
           <span className="eyebrow">Honest pricing</span>
           <h2 style={{ marginTop: 14 }}>Start free. Pay only when you earn.</h2>
-          <p className="sub">Create free and sell from day one — no trial, no activation fee. The free plan takes <strong>5% commission only on completed orders</strong>, recorded in your wallet ledger. Canceled or refunded orders cost you nothing.</p>
+          <p className="sub">Create free and sell from day one — no trial, no activation fee. The free plan takes <strong>5% commission only on completed orders</strong>, recorded in your wallet history. Canceled or refunded orders cost you nothing.</p>
           <div className="pf6-pay-notes">
             <span className="tick"><Check size={17} aria-hidden /> Your customers pay you directly; we never hold your sales money.</span>
             <span className="tick"><Check size={17} aria-hidden /> Upgrade any time for lower commission; export history as CSV whenever you like.</span>
@@ -284,7 +284,7 @@ export function Home() {
 export function Features() {
   const groups: [string, string[]][] = [
     ["Selling", ["New order with live server-priced total and per-user discounts", "Mass order (service|link|quantity per line)", "Drip-feed & subscriptions with runs and intervals", "Fast/guest order on the landing page when enabled", "Favourites, affiliate referrals and child-panel purchase", "Refill/cancel toggles per service, order log timeline"]],
-    ["Money", ["Free to sell from day one — no trial, no activation fee", "Commission only on completed orders, full wallet ledger", "Easypaisa, JazzCash, bank, crypto + Stripe/PayPal/NOWPayments settings", "Per-method fee, bonus, min/max and countries", "Promocodes: balance or deposit bonus with full rules", "Wallet ledger, statistics and CSV exports"]],
+    ["Money", ["Free to sell from day one — no trial, no activation fee", "Commission only on completed orders, full wallet history", "Easypaisa, JazzCash, bank, crypto + Stripe/PayPal/NOWPayments settings", "Per-method fee, bonus, min/max and countries", "Promocodes: balance or deposit bonus with full rules", "Wallet ledger, statistics and CSV exports"]],
     ["Management", ["Users, Orders, Services, Support, Statistics, Top Providers", "Setup: General, Providers, Payment Methods, Design, Managers, Language", "Support & FAQ, Integrations, Notifications, Pop-ups, Pages", "Orders: resend, change provider, partial/cancel refund with reason", "Services: profit calculator, category reorder, bulk edit, price-rise warning", "Providers: priority, low-balance alerts, API error log"]],
     ["Growth & trust", ["Child panels you sell to your customers", "Managers with server-enforced permissions and audit log", "Login-as-user / login-as-tenant with banner and audit", "2FA authenticator for customers", "PWA installable panel with offline shell", "Tenant isolation: same email can join different panels"]],
   ];
@@ -320,7 +320,7 @@ export function Features() {
         <div className="spread">
           <div><h2 style={{ fontSize: "1.35rem" }}>Languages, currencies, devices</h2>
             <p className="muted" style={{ margin: "6px 0 0", maxWidth: "62ch" }}>Language switcher with RTL for Urdu/Arabic, display in PKR, INR, BDT, AED, SAR, EUR, GBP and more at live rates, and a full mobile admin with bottom navigation and drawer. Full translation of every string is still being expanded.</p></div>
-          <span className="row"><span className="chip"><Languages size={14} aria-hidden /> EN / اردو / العربية + more</span><span className="chip">16 currencies</span><span className="chip">Light + dark</span></span>
+          <span className="row"><span className="chip"><Languages size={14} aria-hidden /> EN / اردو / العربية + more</span><span className="chip">47 currencies · 33 languages</span><span className="chip">Light + dark</span></span>
         </div>
       </div>
     </div></section>
@@ -379,7 +379,7 @@ export function Pricing() {
   return (<><Header /><main className="section"><div className="wrap-wide">
     <span className="eyebrow">Pricing</span>
     <h1 style={{ fontSize: "2.5rem", marginTop: 12 }}>Start free. Pay only when you earn.</h1>
-    <p className="muted" style={{ maxWidth: "66ch", fontSize: "1.05rem" }}>Create and set up your panel free. A first platform top-up of <strong>${fee}</strong> activates full selling, and on the free plan we take <strong>5% commission only on completed orders</strong>. No completed order, no fee — ever.</p>
+    <p className="muted" style={{ maxWidth: "66ch", fontSize: "1.05rem" }}>Create and set up your panel free and sell from day one — no activation fee. On the free plan we take <strong>5% commission only on completed orders</strong>. No completed order, no fee — ever.</p>
     {error && <div className="toast toast-err">{error}</div>}
     {!data && !error && <Loading label="Loading plans…" />}
     <div className="grid grid-3" style={{ marginTop: 26 }}>
@@ -413,11 +413,11 @@ export function Pricing() {
 }
 
 const FAQS: [string, string][] = [
-  ["Do I need coding or hosting?", "No. You create the panel here, it opens on a subdomain with its own landing page, and we run the servers, database and updates."],
+  ["Do I need coding or hosting?", "No. You create the panel here, it opens on your panel link with its own landing page, and we run the servers, database and updates."],
   ["Where do services come from?", "You connect your own SMM provider with its API URL and key, then import its services with your markup. You can also sell custom services you deliver yourself, like logo design or editing."],
   ["How do my customers pay me?", "Money goes to you directly. Configure Easypaisa, JazzCash, bank or manual crypto in Admin → Payment Methods and approve proof, or paste your own Stripe, PayPal or NOWPayments keys for gateway checkout with verified-webhook credit. Balance credits exactly once, with fee/bonus/promo rules you set."],
-  ["What does the free plan cost?", "Nothing to start. Create free, sell immediately, 5% commission only on completed orders recorded in your platform wallet ledger. Orders are never blocked by trial or activation. Canceled/refunded orders take no commission."],
-  ["Is my panel on a subdomain or a link?", "A real subdomain: smm-panel-builder.vercel.app/panel/yourname once the platform domain is attached, or your own custom domain. Until a domain is attached, a preview link keeps everything working and testable."],
+  ["What does the free plan cost?", "Nothing to start. Create free, sell immediately, 5% commission only on completed orders recorded in your platform wallet history. Orders are never blocked by trial or activation. Canceled/refunded orders take no commission."],
+  ["Is my panel on a subdomain or a link?", "Today your panel opens on a link: smm-panel-builder.vercel.app/panel/yourname. When the platform owner attaches a domain, the same panel also opens on yourname subdomain with no change from you. You can also connect your own custom domain."],
   ["Can I use my own domain?", "Yes. Add the domain in Admin → Domain, paste the exact DNS records we show, and press Verify. We check the real DNS records before marking it verified."],
   ["What is drip-feed?", "An order split into runs over time — for example 10,000 views in 10 runs of 1,000 every hour. Each run is charged when it starts; you can pause or cancel any time, and it pauses itself if balance runs out."],
   ["Can the same customer join two panels?", "Yes. Each panel has separate accounts, balances and orders, even for the same email address."],
@@ -433,7 +433,7 @@ export function Faq() {
       {FAQS.map(([q, a]) => <details key={q} className="faq"><summary>{q}<span aria-hidden>+</span></summary><p className="muted" style={{ margin: 0 }}>{a}</p></details>)}
     </div>
     <div className="card" style={{ marginTop: 24 }}>
-      <div className="spread"><div><strong>Still stuck?</strong><p className="muted" style={{ margin: "4px 0 0" }}>Support replies after registration — include your panel subdomain.</p></div>
+      <div className="spread"><div><strong>Still stuck?</strong><p className="muted" style={{ margin: "4px 0 0" }}>Support replies after registration — include your panel name/link.</p></div>
         <Link className="btn btn-primary" href="/contact">Contact support</Link></div>
     </div>
   </div></main><Footer /></>);
@@ -453,15 +453,9 @@ export function Docs() {
         <li>Share your panel link (smm-panel-builder.vercel.app/panel/yourname) and approve payments in Payment Methods → Transactions.</li>
       </ol></section>
     <section style={{ marginTop: 34 }}><h2>Subdomains & custom domains</h2>
-      <p className="muted">Panels are subdomain-first: <code>smm-panel-builder.vercel.app/panel/yourname</code> is the landing page and <code>smm-panel-builder.vercel.app/panel/yourname/admin</code> is the admin. This needs a real domain attached to the platform with a wildcard record — it cannot work on a free <code>*.vercel.app</code> address. Platform owner steps:</p>
-      <ol className="muted" style={{ display: "grid", gap: 9, paddingInlineStart: 20 }}>
-        <li>Buy/attach your domain in Vercel → Project → Settings → Domains, including <code>*.your-domain.com</code> (commercial wildcard use needs a paid Vercel plan).</li>
-        <li>At your DNS provider add: <code>A @ → 76.76.21.21</code> (or the value Vercel shows) and <code>CNAME * → cname.vercel-dns.com</code>.</li>
-        <li>Set env <code>NEXT_PUBLIC_BASE_DOMAIN=your-domain.com</code> in Vercel and redeploy. Every panel subdomain then works with zero code change.</li>
-        <li>Tenants can also connect their own domain in Admin → Domain with guided CNAME + TXT verification.</li>
-      </ol></section>
+      <p className="muted">Today every panel opens on its link: <code>smm-panel-builder.vercel.app/panel/yourname</code> (admin at <code>/panel/yourname/admin</code>). Real subdomains switch on automatically when the platform owner attaches a domain — panel owners do not need to do anything. To use your own domain, open Admin → Domain and follow the guided steps there.</p></section>
     <section style={{ marginTop: 34 }}><h2>Panel API (SMM API v2)</h2>
-      <p className="muted">Each panel exposes <code>POST /api/v2</code> on its own domain. On a shared preview domain, add <code>?panel=your-slug</code>. Customers generate their key under Account → API. Send form fields or JSON:</p>
+      <p className="muted">Each panel exposes <code>POST /api/v2</code> on its own domain. On the main site address, add <code>?panel=your-slug</code>. Customers generate their key under Account → API. Send form fields or JSON:</p>
       <pre>{`POST /api/v2
 key=YOUR_KEY&action=services
 key=YOUR_KEY&action=balance
@@ -495,7 +489,7 @@ export function Contact() {
     <div>
       <span className="eyebrow">Support</span>
       <h1 style={{ fontSize: "2.5rem", marginTop: 12 }}>Talk to a human</h1>
-      <p className="muted" style={{ fontSize: "1.05rem" }}>Panel owners: include your panel subdomain so we can find your account quickly. Domain help, provider issues, payment questions — send the details and we reply by email.</p>
+      <p className="muted" style={{ fontSize: "1.05rem" }}>Panel owners: include your panel name/link so we can find your account quickly. Domain help, provider issues, payment questions — send the details and we reply by email.</p>
       <div style={{ display: "grid", gap: 10, marginTop: 20 }}>
         {[[LifeBuoy, "Registered owners first", "Support is prioritised for panel owners after registration."],
           [Search, "Check the FAQ first", "Most launch questions are answered plainly on the FAQ page."],
@@ -525,7 +519,7 @@ export function Contact() {
 const LEGAL: Record<string, { title: string; body: string[] }> = {
   terms: { title: "Terms of service", body: [
     "PanelForge provides software to create and run an SMM panel. You are responsible for the services you sell, the providers you connect, and complying with the terms of the social platforms your services relate to.",
-    "On commission plans, the stated percentage is deducted from your platform balance when an order completes. A first platform top-up activates full selling. Monthly plans renew until cancelled; panels may be suspended for non-payment after a grace period, fraud, or abuse.",
+    "On commission plans, the stated percentage is deducted from your platform balance when an order completes. There is no activation fee on the free plan. Monthly plans renew until cancelled; panels may be suspended for non-payment after a grace period, fraud, or abuse.",
     "The platform owner may access tenant panels for support, abuse investigation and legal compliance. Such access is logged in an audit trail. Passwords are hashed and can never be viewed, only reset.",
     "Do not sell illegal services, impersonate brands, or use the platform for spam that breaks the law in your country. Panels that do may be suspended with an appeal ticket."] },
   privacy: { title: "Privacy policy", body: [

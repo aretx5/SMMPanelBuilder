@@ -736,3 +736,28 @@ img,svg,video{max-width:100%}
 }
 /* tables on phone: smaller, still scrollable inside card only */
 @media(max-width:760px){.tbl{font-size:.86rem}.tbl td,.tbl th{padding:8px 6px}}
+
+/* ===== v9 QA fixes ===== */
+@media(max-width:767px){
+  .grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stat-num{font-size:1.3rem}
+  .card:has(> .stat-num),.card:has(> div > .stat-num){padding:14px}
+}
+.drawer{background:var(--surface);color:var(--ink)}
+.drawer .side-link{color:var(--ink)}
+.drawer .side-link.active{background:#0a0a0a;color:#ffffff}
+[data-theme="dark"] .drawer .side-link.active{background:#ffffff;color:#0a0a0a}
+.sidebar .side-link.active{background:#0a0a0a;color:#ffffff}
+[data-theme="dark"] .sidebar .side-link.active{background:#ffffff;color:#0a0a0a}
+.save-bar{margin-top:20px;background:var(--paper);padding:10px 0 4px}
+.main-inner{padding-bottom:110px}
+@media(min-width:960px){.main-inner{padding-bottom:48px}}
+.topbar h1{max-width:44vw}
+@media(max-width:700px){
+  .topbar-in{flex-wrap:nowrap}
+  .topbar h1{max-width:38vw;font-size:1.02rem!important}
+  .topbar .header-actions .btn{white-space:nowrap}
+  .balance-pill{max-width:34vw}
+  body{font-size:16px}
+}
+.key-box .btn{width:100%}
