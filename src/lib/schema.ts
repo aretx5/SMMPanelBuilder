@@ -154,6 +154,11 @@ ALTER TABLE tenants ADD COLUMN IF NOT EXISTS livechat_provider text NOT NULL DEF
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS livechat_id text NOT NULL DEFAULT '';
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS custom_head_code text NOT NULL DEFAULT '';
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS custom_footer_code text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS registration_enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS maintenance_mode boolean NOT NULL DEFAULT false;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS maintenance_message text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS timezone text NOT NULL DEFAULT 'Asia/Karachi';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS favicon_url text NOT NULL DEFAULT '';
 `;
 export const RLS_SQL = `
 -- Row-level security policies for a least-privilege (non-owner) app role.

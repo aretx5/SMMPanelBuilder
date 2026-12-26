@@ -83,7 +83,7 @@ export function Home() {
             <span className="tick"><Check size={16} aria-hidden /> No sale, no fee</span>
           </div>
           <div className="trust-grid">
-            {[["6", "Layout themes, light + dark"], ["20+", "Payment methods built in"], ["16", "Currencies, live rates"], ["API v2", "Reseller + admin API"]].map(([v, k]) => (
+            {[["6", "Layout themes, light + dark"], ["20+", "Payment methods built in"], ["60+", "Currencies · 40 languages"], ["API v2", "Reseller + admin API"]].map(([v, k]) => (
               <div key={k} className="trust-card"><div className="stat-num">{v}</div><div className="small muted">{k}</div></div>
             ))}
           </div>

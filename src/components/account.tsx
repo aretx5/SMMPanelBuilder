@@ -2,8 +2,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LayoutDashboard, Plus, Store, ShieldCheck, Users, CreditCard, ScrollText, ExternalLink, Settings2, Wallet, Trophy, Megaphone, Ban, Eye, EyeOff, Check } from "lucide-react";
-import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, BusyBtn, CopyBtn, SocialBadge, Logo, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, type R } from "./ui";
-import { THEMES, CURRENCIES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
+import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, BusyBtn, CopyBtn, SocialBadge, Logo, Collapsible, PageHead, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, type R } from "./ui";
+import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 
 function AuthSide({ title, body }: { title: string; body: string }) {
@@ -159,11 +159,9 @@ export function CreatePanel() {
         <div className="grid grid-3">
           <Field label="Accent colour"><input className="input" type="color" name="accent" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })} style={{ padding: 4, height: 44 }} /></Field>
           <Field label="Language"><select className="input" name="language" value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value })}>
-            <option value="en">English</option><option value="ur">Urdu (RTL)</option><option value="ar">Arabic (RTL)</option>
-            <option value="hi">Hindi</option><option value="es">Spanish</option><option value="fr">French</option>
-            <option value="de">German</option><option value="pt">Portuguese</option><option value="tr">Turkish</option><option value="id">Indonesian</option></select></Field>
+{LANGUAGES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></Field>
           <Field label="Display currency"><select className="input" name="currency" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })}>
-            {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}</select></Field>
+            {CURRENCY_OPTIONS.map(([c, name]) => <option key={c} value={c}>{c} — {name}</option>)}</select></Field>
         </div>
         <button className="btn btn-primary" style={{ width: "100%" }} disabled={busy || slugState?.available === false}>{busy ? "Publishing…" : "Publish my panel"}</button>
       </form>
@@ -337,6 +335,28 @@ export function Owner() {
             <div key={String(k)} className="card"><div className="small muted">{k}</div><div className="stat-num">{String(v ?? 0)}</div></div>
           ))}
         </div>
+        {(() => {
+          const pending = (data.topups ?? []).filter((x: R) => x.status === "pending").length;
+          const low = (data.tenants ?? []).filter((x: R) => x.wallet?.lowBalance).length;
+          const suspended = (data.tenants ?? []).filter((x: R) => x.status !== "active").length;
+          const items: [string, string][] = [];
+          if (pending) items.push([`${pending} top-up(s) waiting for approval`, "topups"]);
+          if (low) items.push([`${low} panel wallet(s) low`, "tenants"]);
+          if (suspended) items.push([`${suspended} suspended panel(s)`, "tenants"]);
+          return <div className="card" style={{ marginTop: 16 }}>
+            <h2 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Needs attention</h2>
+            {items.length === 0 ? <p className="muted small" style={{ margin: 0 }}>All clear — no pending top-ups, low wallets or suspended panels.</p>
+              : <div style={{ display: "grid", gap: 8 }}>{items.map(([label, tabKey]) => (
+                <button key={label} className="btn" style={{ justifyContent: "space-between" }} onClick={() => setTab(tabKey)}>
+                  <span>{label}</span><span aria-hidden>→</span></button>))}</div>}
+            <div className="row" style={{ marginTop: 14 }}>
+              <button className="btn btn-sm btn-primary" onClick={() => setTab("tenants")}>Manage tenants</button>
+              <button className="btn btn-sm" onClick={() => setTab("topups")}>Review top-ups</button>
+              <button className="btn btn-sm" onClick={() => setTab("broadcast")}>Send broadcast</button>
+              <button className="btn btn-sm" onClick={() => setTab("audit")}>Audit log</button>
+            </div>
+          </div>;
+        })()}
         <div className="card" style={{ marginTop: 16 }}>
           <div className="spread"><h2 style={{ fontSize: "1.25rem" }}>GMV &amp; commission (90 days)</h2>
             <span className="row">
@@ -416,7 +436,8 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
             {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select></label>
       </div>
-      <div className="grid grid-3" style={{ marginTop: 14 }}>
+      <div style={{ marginTop: 14 }}><Collapsible title="Manage money & limits" summary={`Wallet ${money(t.platform_balance)} · commission ${t.wallet?.commissionPct ?? 5}%`}>
+      <div className="grid grid-3">
         <Field label="Adjust platform balance (USD)"><input className="input" name="amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Example: 10 or -5…" /></Field>
         <Field label="Reason (required)"><input className="input" name="reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Example: Easypaisa top-up verified…" /></Field>
         <div style={{ alignSelf: "end", marginBottom: 14 }}><button className="btn" onClick={() => run({ action: "o.tenant-balance", tenantId: t.id, amount, reason }, "Platform balance adjusted.")}>Apply adjustment</button></div>
@@ -431,6 +452,7 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
           <input className="input" style={{ width: 90, minHeight: 36, display: "inline-block" }} name="limit" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} /></label>
         <button className="btn btn-sm" onClick={() => run({ action: "o.panel-limit", tenantId: t.id, limit: Number(limit) }, "Panel limit updated.")}>Save limit</button>
       </div>
+      </Collapsible></div>
     </article>
   );
 }

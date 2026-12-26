@@ -132,6 +132,12 @@ CREATE INDEX IF NOT EXISTS idx_managers_tenant ON tenant_managers(tenant_id, ema
 CREATE INDEX IF NOT EXISTS idx_platform_topups_status ON platform_topups(status, created_at DESC);
 
 -- Row Level Security (defence in depth; app also scopes every query by tenant)
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS registration_enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS maintenance_mode boolean NOT NULL DEFAULT false;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS maintenance_message text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS timezone text NOT NULL DEFAULT 'Asia/Karachi';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS favicon_url text NOT NULL DEFAULT '';
+
 -- Row-level security policies for a least-privilege (non-owner) app role.
 -- The app also enforces tenant_id in every query. To enforce RLS in production,
 -- create a non-owner role, grant it DML on these tables, connect with it, and run:

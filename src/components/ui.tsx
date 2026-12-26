@@ -439,11 +439,15 @@ export function Modal({ title, onClose, children, footer }: {
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
+  const closeRef = useRef(onClose); closeRef.current = onClose;
   useEffect(() => {
     opener.current = document.activeElement;
-    const first = ref.current?.querySelector<HTMLElement>("input,select,textarea,button:not([aria-label='Close'])");
-    first?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    // Desktop only: auto-focusing on touch pops the keyboard up/down and
+    // the sheet resizes under the user's finger. Let them tap the field.
+    if (window.matchMedia("(pointer:fine)").matches) {
+      ref.current?.querySelector<HTMLElement>("input,select,textarea")?.focus();
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeRef.current(); };
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("keydown", onKey); (opener.current as HTMLElement)?.focus?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -470,14 +474,14 @@ export function Collapsible({ title, summary, children, open, onToggle, icon }: 
   const isOpen = open !== undefined ? open : own;
   const toggle = onToggle ?? (() => setOwn(!own));
   return (
-    <section className={`collapse${isOpen ? " open" : ""}`}>
-      <button type="button" className="collapse-head" aria-expanded={isOpen} onClick={toggle}>
+    <section className={`pf-collapse${isOpen ? " open" : ""}`}>
+      <button type="button" className="pf-collapse-head" aria-expanded={isOpen} onClick={toggle}>
         {icon}
-        <span><span className="collapse-title">{title}</span>
-          {summary && <span className="collapse-sum">{summary}</span>}</span>
-        <ChevronDown size={19} className="collapse-chev" aria-hidden />
+        <span><span className="pf-collapse-title">{title}</span>
+          {summary && <span className="pf-collapse-sum">{summary}</span>}</span>
+        <ChevronDown size={19} className="pf-collapse-chev" aria-hidden />
       </button>
-      {isOpen && <div className="collapse-body">{children}</div>}
+      {isOpen && <div className="pf-collapse-body">{children}</div>}
     </section>
   );
 }

@@ -1035,12 +1035,30 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "a.coupon-delete": await query("DELETE FROM coupons WHERE id=$1 AND tenant_id=$2", [s(b.couponId), tid]); return { ok: true };
       case "a.settings": {
         await query(`UPDATE tenants SET name=$1,theme=$2,accent=$3,announcement=$4,payment_details=$5,whatsapp=$6,telegram=$7,language=$8,currency=$9,min_deposit=$10,
-            guest_order_enabled=$11,referral_bonus_pct=$12,low_balance_threshold=$13 WHERE id=$14`,
+            guest_order_enabled=$11,referral_bonus_pct=$12,low_balance_threshold=$13,
+            registration_enabled=$15,maintenance_mode=$16,maintenance_message=$17,timezone=$18,
+            logo_url=$19,logo_text=$20,seo_title=$21,seo_description=$22,seo_keywords=$23,og_image_url=$24,favicon_url=$25,
+            support_email=$26,markup_pct=$27 WHERE id=$14`,
           [s(b.name).trim() || tenant.name, s(b.theme) || tenant.theme, /^#[0-9a-fA-F]{6}$/.test(s(b.accent)) ? s(b.accent) : tenant.accent,
-           s(b.announcement), s(b.paymentDetails), s(b.whatsapp), s(b.telegram), s(b.language) || "en", s(b.currency) || "USD",
+           s(b.announcement), s(b.paymentDetails), s(b.whatsapp), s(b.telegram), s(b.language) || tenant.language || "en",
+           /^[A-Z]{3}$/.test(s(b.currency)) ? s(b.currency) : (tenant.currency || "USD"),
            Math.max(0, Number(b.minDeposit ?? tenant.min_deposit ?? 1) || 0),
-           Boolean(b.guestOrderEnabled), Math.min(100, Math.max(0, Number(b.referralBonusPct) || 0)),
-           Math.max(0, Number(b.lowBalanceThreshold ?? tenant.low_balance_threshold ?? 2) || 0), tid]);
+           b.guestOrderEnabled === undefined ? Boolean(tenant.guest_order_enabled) : Boolean(b.guestOrderEnabled),
+           Math.min(100, Math.max(0, Number(b.referralBonusPct ?? tenant.referral_bonus_pct) || 0)),
+           Math.max(0, Number(b.lowBalanceThreshold ?? tenant.low_balance_threshold ?? 2) || 0), tid,
+           b.registrationEnabled === undefined ? tenant.registration_enabled !== false : Boolean(b.registrationEnabled),
+           b.maintenanceMode === undefined ? Boolean(tenant.maintenance_mode) : Boolean(b.maintenanceMode),
+           b.maintenanceMessage === undefined ? s(tenant.maintenance_message) : s(b.maintenanceMessage).trim().slice(0, 300),
+           s(b.timezone).trim() || tenant.timezone || "Asia/Karachi",
+           b.logoUrl === undefined ? s(tenant.logo_url) : s(b.logoUrl).slice(0, 500),
+           b.logoText === undefined ? s(tenant.logo_text) : s(b.logoText).trim().slice(0, 80),
+           b.seoTitle === undefined ? s(tenant.seo_title) : s(b.seoTitle).trim().slice(0, 120),
+           b.seoDescription === undefined ? s(tenant.seo_description) : s(b.seoDescription).trim().slice(0, 320),
+           b.seoKeywords === undefined ? s(tenant.seo_keywords) : s(b.seoKeywords).trim().slice(0, 300),
+           b.ogImageUrl === undefined ? s(tenant.og_image_url) : s(b.ogImageUrl).slice(0, 500),
+           b.faviconUrl === undefined ? s(tenant.favicon_url) : s(b.faviconUrl).slice(0, 500),
+           b.supportEmail === undefined ? s(tenant.support_email) : s(b.supportEmail).trim().slice(0, 160),
+           Math.min(1000, Math.max(0, Number(b.markupPct ?? tenant.markup_pct ?? 30) || 0))]);
         return { ok: true };
       }
       case "a.domain-add": {
@@ -1155,11 +1173,11 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           faqJson = JSON.stringify(clean);
         }
         await query(`UPDATE tenants SET theme=$1,accent=$2,landing_layout=$3,logo_text=$4,hero_title=$5,hero_subtitle=$6,faq_json=$7,
-          logo_url=$9,seo_title=$10,seo_description=$11,seo_keywords=$12,og_image_url=$13 WHERE id=$8`,
+          logo_url=$9,seo_title=$10,seo_description=$11,seo_keywords=$12,og_image_url=$13,favicon_url=$14 WHERE id=$8`,
           [s(b.theme) || tenant.theme, /^#[0-9a-fA-F]{6}$/.test(s(b.accent)) ? s(b.accent) : tenant.accent,
            landing, s(b.logoText).trim(), s(b.heroTitle).trim(), s(b.heroSubtitle).trim(), faqJson, tid,
            s(b.logoUrl).slice(0,500), s(b.seoTitle).trim().slice(0,120), s(b.seoDescription).trim().slice(0,320),
-           s(b.seoKeywords).trim().slice(0,300), s(b.ogImageUrl).slice(0,500)]);
+           s(b.seoKeywords).trim().slice(0,300), s(b.ogImageUrl).slice(0,500), b.faviconUrl === undefined ? s(tenant.favicon_url) : s(b.faviconUrl).slice(0,500)]);
         await audit(s(user.id), tid, "appearance.save", `${s(b.theme)}/${landing}`);
         return { ok: true };
       }

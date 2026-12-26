@@ -47,4 +47,32 @@ export const LANDING_LAYOUTS: { slug: LandingLayout; name: string; blurb: string
   { slug: "split", name: "Price-first split", blurb: "Price list left, register form right." },
 ];
 export const RESERVED = new Set(["www","api","admin","owner","app","login","signup","dashboard","panel","create-panel","features","themes","pricing","faq","docs","contact","legal","support","mail","ftp","blog","help","status","panelforge","socpanel","instagram","tiktok","youtube","facebook","google","meta","whatsapp","telegram"]);
-export const CURRENCIES = ["USD","PKR","INR","BDT","AED","SAR","EUR","GBP","TRY","NGN","IDR","PHP","BRL","EGP","LKR","NPR"];
+export const CURRENCY_OPTIONS: [string, string][] = [
+  ["USD","US Dollar"],["PKR","Pakistani Rupee"],["INR","Indian Rupee"],["BDT","Bangladeshi Taka"],
+  ["AED","UAE Dirham"],["SAR","Saudi Riyal"],["EUR","Euro"],["GBP","British Pound"],["TRY","Turkish Lira"],
+  ["NGN","Nigerian Naira"],["IDR","Indonesian Rupiah"],["PHP","Philippine Peso"],["BRL","Brazilian Real"],
+  ["EGP","Egyptian Pound"],["LKR","Sri Lankan Rupee"],["NPR","Nepalese Rupee"],["QAR","Qatari Riyal"],
+  ["KWD","Kuwaiti Dinar"],["OMR","Omani Rial"],["BHD","Bahraini Dinar"],["MYR","Malaysian Ringgit"],
+  ["SGD","Singapore Dollar"],["AUD","Australian Dollar"],["CAD","Canadian Dollar"],["CHF","Swiss Franc"],
+  ["JPY","Japanese Yen"],["CNY","Chinese Yuan"],["KRW","South Korean Won"],["RUB","Russian Ruble"],
+  ["UAH","Ukrainian Hryvnia"],["PLN","Polish Zloty"],["ZAR","South African Rand"],["KES","Kenyan Shilling"],
+  ["GHS","Ghanaian Cedi"],["MAD","Moroccan Dirham"],["DZD","Algerian Dinar"],["IQD","Iraqi Dinar"],
+  ["AFN","Afghan Afghani"],["MMK","Myanmar Kyat"],["VND","Vietnamese Dong"],["THB","Thai Baht"],
+  ["MXN","Mexican Peso"],["ARS","Argentine Peso"],["COP","Colombian Peso"],["PEN","Peruvian Sol"],
+  ["CLP","Chilean Peso"],["SEK","Swedish Krona"],["NOK","Norwegian Krone"],["DKK","Danish Krone"],
+  ["CZK","Czech Koruna"],["HUF","Hungarian Forint"],["RON","Romanian Leu"],["BGN","Bulgarian Lev"],
+  ["HRK","Croatian Kuna"],["ILS","Israeli Shekel"],["JOD","Jordanian Dinar"],["LBP","Lebanese Pound"],
+  ["TZS","Tanzanian Shilling"],["UGX","Ugandan Shilling"],["XOF","West African CFA"],["XAF","Central African CFA"],
+];
+export const CURRENCIES = CURRENCY_OPTIONS.map(([c]) => c);
+export const LANGUAGES: [string, string][] = [
+  ["en","English"],["ur","Urdu (RTL)"],["ar","Arabic (RTL)"],["hi","Hindi"],["bn","Bengali"],
+  ["pa","Punjabi"],["ps","Pashto (RTL)"],["fa","Persian (RTL)"],["es","Spanish"],["fr","French"],
+  ["de","German"],["pt","Portuguese"],["it","Italian"],["nl","Dutch"],["tr","Turkish"],
+  ["id","Indonesian"],["ms","Malay"],["ru","Russian"],["uk","Ukrainian"],["pl","Polish"],
+  ["vi","Vietnamese"],["th","Thai"],["tl","Filipino"],["sw","Swahili"],["ha","Hausa"],
+  ["yo","Yoruba"],["am","Amharic"],["ne","Nepali"],["si","Sinhala"],["my","Burmese"],
+  ["km","Khmer"],["zh","Chinese (Simplified)"],["ja","Japanese"],["ko","Korean"],["sv","Swedish"],
+  ["ro","Romanian"],["el","Greek"],["cs","Czech"],["hu","Hungarian"],["bg","Bulgarian"],
+];
+export const TIMEZONES = ["Asia/Karachi","Asia/Kolkata","Asia/Dhaka","Asia/Dubai","Asia/Riyadh","Asia/Kathmandu","Asia/Colombo","Asia/Jakarta","Asia/Manila","Asia/Bangkok","Europe/London","Europe/Berlin","Europe/Paris","Europe/Istanbul","Europe/Moscow","Africa/Cairo","Africa/Lagos","Africa/Nairobi","America/New_York","America/Chicago","America/Denver","America/Los_Angeles","America/Sao_Paulo","America/Mexico_City","Australia/Sydney","Pacific/Auckland","UTC"];

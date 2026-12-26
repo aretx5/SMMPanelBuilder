@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare } from "lucide-react";
 import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, Modal, Collapsible, PageHead, askConfirm, notify, type R } from "./ui";
-import { THEMES, CURRENCIES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
+import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, TIMEZONES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 export function Admin({ slug }: { slug: string }) {
   const { data, error, reload } = useLoad(`/api/admin/${slug}`);
@@ -27,6 +27,8 @@ export function Admin({ slug }: { slug: string }) {
     const r = await action({ slug, ...body });
     if (message) ok(message);
     await reload();
+    // Add/Edit popups listen for this and close themselves after a create/save.
+    try { window.dispatchEvent(new CustomEvent("pf:action-ok")); } catch { /* ignore */ }
     return r;
   };
   const pendingTx = (data.payments ?? []).filter((x: R) => x.status === "pending").length;
@@ -99,11 +101,19 @@ export function Admin({ slug }: { slug: string }) {
 type Run = (b: R, m?: string) => Promise<R>;
 
 /** Add/Edit gate: nothing open by default; button opens popup form. */
-function AddGate({ label, title, forceOpen, children }: {
-  label: string; title: string; forceOpen?: boolean; children: React.ReactNode;
+function AddGate({ label, title, forceOpen, openSignal, children }: {
+  label: string; title: string; forceOpen?: boolean; openSignal?: number; children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => { if (forceOpen) setOpen(true); }, [forceOpen]);
+  useEffect(() => { if (openSignal) setOpen(true); }, [openSignal]);
+  // Create/save succeeded anywhere in this popup -> close it automatically.
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener("pf:action-ok", close);
+    return () => window.removeEventListener("pf:action-ok", close);
+  }, [open]);
   return (<>
     <button type="button" className="btn btn-primary" onClick={() => setOpen(true)}>{label}</button>
     {open && <Modal title={title} onClose={() => setOpen(false)}
@@ -808,32 +818,88 @@ function Tickets({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
 }
 function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) => void; ok: (t: string) => void }) {
   const t = data.tenant;
-  const [form, setForm] = useState({ name: t.name, theme: t.theme, accent: t.accent, announcement: t.announcement || "",
-    paymentDetails: t.payment_details || "", whatsapp: t.whatsapp || "", telegram: t.telegram || "", language: t.language, currency: t.currency, minDeposit: String(t.min_deposit ?? "1"),
-    guestOrderEnabled: Boolean(t.guest_order_enabled), referralBonusPct: String(t.referral_bonus_pct ?? "0"), lowBalanceThreshold: String(t.low_balance_threshold ?? "2") });
-  const act = async (b: R, m?: string) => { try { return await run(b, m); } catch (e) { err(e); } };
-  return (<div style={{ display: "grid", gap: 16 }}>
-    <PageHead title="General" desc="Panel identity and selling rules. Theme lives in Design, WhatsApp/Telegram in Integrations, language in Language & Currency." />
-    <Collapsible title="Panel identity & selling rules" summary={form.name}>
-    <form onSubmit={async (e) => { e.preventDefault(); await act({ action: "a.settings", ...form }, "Settings saved. Refresh the panel to see the new look."); }}>
+  const [form, setForm] = useState({
+    name: t.name, logoText: t.logo_text || "", logoUrl: t.logo_url || "", faviconUrl: t.favicon_url || "",
+    seoTitle: t.seo_title || "", seoDescription: t.seo_description || "", seoKeywords: t.seo_keywords || "",
+    ogImageUrl: t.og_image_url || "", supportEmail: t.support_email || "",
+    announcement: t.announcement || "", paymentDetails: t.payment_details || "",
+    language: t.language || "en", currency: t.currency || "USD", timezone: t.timezone || "Asia/Karachi",
+    minDeposit: String(t.min_deposit ?? "1"), markupPct: String(t.markup_pct ?? "30"),
+    guestOrderEnabled: Boolean(t.guest_order_enabled),
+    registrationEnabled: t.registration_enabled !== false,
+    maintenanceMode: Boolean(t.maintenance_mode), maintenanceMessage: t.maintenance_message || "",
+    referralBonusPct: String(t.referral_bonus_pct ?? "0"),
+    lowBalanceThreshold: String(t.low_balance_threshold ?? "2"),
+  });
+  const [busy, setBusy] = useState(false);
+  const set = (k: string, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true);
+    try {
+      await run({ action: "a.settings", theme: t.theme, accent: t.accent, whatsapp: t.whatsapp, telegram: t.telegram, ...form },
+        "General settings saved.");
+    } catch (ex) { err(ex); } finally { setBusy(false); }
+  };
+  const check = (label: string, k: string, hint: string) => (
+    <label className="row" style={{ alignItems: "flex-start", gap: 10 }}>
+      <input type="checkbox" checked={Boolean((form as R)[k])} onChange={(e) => set(k, e.target.checked)} style={{ marginTop: 4 }} />
+      <span><strong>{label}</strong><span className="small muted" style={{ display: "block" }}>{hint}</span></span>
+    </label>
+  );
+  return (<form onSubmit={save} style={{ display: "grid", gap: 14 }}>
+    <PageHead title="General" desc="Panel name, logo, meta (SEO), selling rules, registration and currency. Tap a group to open it — then Save at the bottom." />
+    <Collapsible title="Panel identity" summary={`${form.name} · ${t.address}`}>
       <div className="grid grid-2">
-        <Field label="Panel name"><input className="input" name="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-        <Field label="Minimum deposit (USD)"><input className="input" name="minDeposit" inputMode="decimal" value={form.minDeposit} onChange={(e) => setForm({ ...form, minDeposit: e.target.value })} /></Field>
+        <Field label="Panel name"><input className="input" name="name" required value={form.name} onChange={(e) => set("name", e.target.value)} /></Field>
         <Field label="Panel address"><input className="input" value={t.address} disabled /></Field>
-        <Field label="Referral bonus % of deposits"><input className="input" name="referralBonusPct" inputMode="decimal" value={form.referralBonusPct} onChange={(e) => setForm({ ...form, referralBonusPct: e.target.value })} /></Field>
-        <Field label="Low platform-wallet warning below (USD)"><input className="input" name="lowBalanceThreshold" inputMode="decimal" value={form.lowBalanceThreshold} onChange={(e) => setForm({ ...form, lowBalanceThreshold: e.target.value })} /></Field>
+        <Field label="Logo text (shown next to logo)"><input className="input" name="logoText" value={form.logoText} onChange={(e) => set("logoText", e.target.value)} placeholder={t.name} /></Field>
+        <Field label="Support email"><input className="input" type="email" name="supportEmail" value={form.supportEmail} onChange={(e) => set("supportEmail", e.target.value)} placeholder="support@yourpanel.com" /></Field>
       </div>
-      <label className="row" style={{ marginBottom: 14 }}>
-        <input type="checkbox" checked={form.guestOrderEnabled} onChange={(e) => setForm({ ...form, guestOrderEnabled: e.target.checked })} />
-        Fast / guest order on landing page (pay first, account created automatically)
-      </label>
-      <Field label="Announcement (shown to customers)"><textarea className="input" name="announcement" value={form.announcement} onChange={(e) => setForm({ ...form, announcement: e.target.value })} /></Field>
-      <Field label="Payment details (shown on Add funds)" hint="Your Easypaisa / JazzCash / bank details. Customers pay you directly, then submit proof.">
-        <textarea className="input" name="paymentDetails" value={form.paymentDetails} onChange={(e) => setForm({ ...form, paymentDetails: e.target.value })} /></Field>
-      <button className="btn btn-primary">Save settings</button>
-    </form>
+      <div className="grid grid-2">
+        <Field label="Website logo"><ImageUpload slug={t.slug} value={form.logoUrl} onChange={(url) => set("logoUrl", url)} label="Upload logo" /></Field>
+        <Field label="Favicon (browser tab icon)"><ImageUpload slug={t.slug} value={form.faviconUrl} onChange={(url) => set("faviconUrl", url)} label="Upload favicon" /></Field>
+      </div>
     </Collapsible>
-  </div>);
+    <Collapsible title="Meta settings (SEO)" summary={form.seoTitle || "Smart defaults from panel name"}>
+      <p className="muted small" style={{ margin: 0 }}>How your panel appears on Google, WhatsApp and Facebook when shared. Blank = smart defaults.</p>
+      <Field label="Meta title"><input className="input" name="seoTitle" value={form.seoTitle} onChange={(e) => set("seoTitle", e.target.value)} placeholder={`${t.name} — Cheap SMM Panel | Followers, Likes, Views`} /></Field>
+      <Field label="Meta description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => set("seoDescription", e.target.value)} placeholder="Buy Instagram followers, TikTok views and YouTube subscribers at honest prices…" /></Field>
+      <div className="grid grid-2">
+        <Field label="Meta keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => set("seoKeywords", e.target.value)} placeholder="smm panel, instagram followers, tiktok views" /></Field>
+        <Field label="Share image (OG image)"><ImageUpload slug={t.slug} value={form.ogImageUrl} onChange={(url) => set("ogImageUrl", url)} label="Upload share image" /></Field>
+      </div>
+    </Collapsible>
+    <Collapsible title="Selling rules" summary={`Min deposit $${form.minDeposit} · markup ${form.markupPct}%`}>
+      <div className="grid grid-2">
+        <Field label="Minimum deposit (USD)"><input className="input" name="minDeposit" inputMode="decimal" value={form.minDeposit} onChange={(e) => set("minDeposit", e.target.value)} /></Field>
+        <Field label="Default service markup % (provider import)"><input className="input" name="markupPct" inputMode="decimal" value={form.markupPct} onChange={(e) => set("markupPct", e.target.value)} /></Field>
+        <Field label="Referral bonus % of deposits"><input className="input" name="referralBonusPct" inputMode="decimal" value={form.referralBonusPct} onChange={(e) => set("referralBonusPct", e.target.value)} /></Field>
+        <Field label="Low platform-wallet warning below (USD)"><input className="input" name="lowBalanceThreshold" inputMode="decimal" value={form.lowBalanceThreshold} onChange={(e) => set("lowBalanceThreshold", e.target.value)} /></Field>
+      </div>
+      {check("Fast / guest order", "guestOrderEnabled", "Customers can pay first on the landing page; their account is created automatically.")}
+      <Field label="Announcement banner (shown to customers)"><textarea className="input" name="announcement" value={form.announcement} onChange={(e) => set("announcement", e.target.value)} /></Field>
+      <Field label="Payment details (shown on Add funds)" hint="Your Easypaisa / JazzCash / bank details. Customers pay you directly, then submit proof.">
+        <textarea className="input" name="paymentDetails" value={form.paymentDetails} onChange={(e) => set("paymentDetails", e.target.value)} /></Field>
+    </Collapsible>
+    <Collapsible title="Registration & maintenance" summary={form.maintenanceMode ? "Maintenance ON" : form.registrationEnabled ? "Registration open" : "Registration closed"}>
+      {check("Registration open", "registrationEnabled", "New customers can create an account on your panel. Turn off to stop new signups (existing customers keep working).")}
+      {check("Maintenance mode", "maintenanceMode", "New signups are blocked with your message below. Use it while you change prices or providers.")}
+      <Field label="Maintenance message"><input className="input" name="maintenanceMessage" value={form.maintenanceMessage}
+        onChange={(e) => set("maintenanceMessage", e.target.value)} placeholder="We are updating prices — back in 1 hour." /></Field>
+    </Collapsible>
+    <Collapsible title="Language, currency & timezone" summary={`${form.language.toUpperCase()} · ${form.currency} · ${form.timezone}`}>
+      <div className="grid grid-2">
+        <Field label="Panel language"><select className="input" name="language" value={form.language} onChange={(e) => set("language", e.target.value)}>
+          {LANGUAGES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></Field>
+        <Field label="Primary currency (default customers see)"><select className="input" name="currency" value={form.currency} onChange={(e) => set("currency", e.target.value)}>
+          {CURRENCY_OPTIONS.map(([c, name]) => <option key={c} value={c}>{c} — {name}</option>)}</select></Field>
+        <Field label="Timezone"><select className="input" name="timezone" value={form.timezone} onChange={(e) => set("timezone", e.target.value)}>
+          {TIMEZONES.map((z) => <option key={z} value={z}>{z}</option>)}</select></Field>
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>{LANGUAGES.length} languages · {CURRENCY_OPTIONS.length} currencies with live rates. Wallet accounting stays in USD; customers can pick their own display currency in Account.</p>
+    </Collapsible>
+    <div className="save-bar"><BusyBtn busy={busy} busyLabel="Saving…">Save general settings</BusyBtn></div>
+  </form>);
 }
 
 
@@ -856,7 +922,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         minAmount: Number(form.minAmount), maxAmount: Number(form.maxAmount),
         bonusPct: Number(form.bonusPct), feePct: Number(form.feePct) },
         form.methodId ? "Payment method updated." : "Payment method added. Customers see it in Add funds.");
-      if (r) { if (r.webhookUrl) setWebhookUrl(r.webhookUrl); setForm(empty); }
+      if (r) { if (r.webhookUrl) { setWebhookUrl(r.webhookUrl); notify(`Webhook URL for your gateway dashboard:\n${r.webhookUrl}`); } setForm(empty); }
     }}>
       <p className="muted small">Manual: Easypaisa/JazzCash/bank/crypto proof + your approval.
         Gateway: customer pays on Stripe/PayPal/NOWPayments, verified webhook credits exactly once. Paste your own keys here — encrypted, never shown again.</p>
@@ -1025,7 +1091,7 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
   const [form, setForm] = useState({
     theme: t.theme, accent: t.accent, landingLayout: t.landing_layout || themeBySlug(t.theme).landing,
     logoText: t.logo_text || "", heroTitle: t.hero_title || "", heroSubtitle: t.hero_subtitle || "", logoUrl: t.logo_url || "",
-    seoTitle: t.seo_title || "", seoDescription: t.seo_description || "", seoKeywords: t.seo_keywords || "", ogImageUrl: t.og_image_url || "",
+    seoTitle: t.seo_title || "", seoDescription: t.seo_description || "", seoKeywords: t.seo_keywords || "", ogImageUrl: t.og_image_url || "", faviconUrl: t.favicon_url || "",
   });
   const [faq, setFaq] = useState(faq0);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
@@ -1095,7 +1161,8 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
             style={{ width: 52, height: 44, border: "1px solid var(--line)", borderRadius: 10, background: "var(--surface)" }} />
           <input className="input" style={{ width: 130 }} name="accent" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })} />
         </div></Field>
-        <Field label="Website logo image"><ImageUpload slug={slug} value={form.logoUrl} onChange={(url) => setForm({ ...form, logoUrl: url })} label="Upload logo" /></Field>
+        <div className="grid grid-2"><Field label="Website logo image"><ImageUpload slug={slug} value={form.logoUrl} onChange={(url) => setForm({ ...form, logoUrl: url })} label="Upload logo" /></Field>
+        <Field label="Favicon (browser tab icon)"><ImageUpload slug={slug} value={form.faviconUrl} onChange={(url) => setForm({ ...form, faviconUrl: url })} label="Upload favicon" /></Field></div>
         <Field label="Logo text"><input className="input" name="logoText" value={form.logoText} onChange={(e) => setForm({ ...form, logoText: e.target.value })} placeholder={t.name} /></Field>
         <Field label="Hero title"><input className="input" name="heroTitle" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder={`Grow your accounts with ${t.name}…`} /></Field>
         <Field label="Hero subtitle"><textarea className="input" name="heroSubtitle" value={form.heroSubtitle} onChange={(e) => setForm({ ...form, heroSubtitle: e.target.value })} placeholder="Followers, likes and views at honest prices…" /></Field>
@@ -1132,11 +1199,22 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
       </div>
       </div>
     </Collapsible>
-    <div style={{ position: "sticky", bottom: 76, zIndex: 5 }}><BusyBtn busy={busy} busyLabel="Applying theme…">Save appearance</BusyBtn></div>
+    <div className="save-bar"><BusyBtn busy={busy} busyLabel="Applying theme…">Save appearance</BusyBtn></div>
   </form>);
 }
 
 
+/** Stable field component (defined once) — inline components remount on
+    every keystroke and steal focus / close the phone keyboard. */
+function IntField({ label, name, value, onChange, ph, type, hint }: {
+  label: string; name: string; value: string; onChange: (v: string) => void;
+  ph?: string; type?: string; hint?: string;
+}) {
+  return <Field label={label} hint={hint}>
+    <input className="input" name={name} type={type || "text"} spellCheck={false} autoComplete="off"
+      value={value} placeholder={ph} onChange={(e) => onChange(e.target.value)} />
+  </Field>;
+}
 function Integrations({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const t = data.tenant;
   const configured = data.integrationsConfigured ?? {};
@@ -1170,82 +1248,75 @@ function Integrations({ data, run, err }: { data: R; run: Run; err: (e: unknown)
     try { const r = await run({ action: "a.integration-test", kind }); notify(r.message); }
     catch (e) { err(e); } finally { setBusy(""); }
   };
-  const F = ({ label, k, ph, type, hint }: { label: string; k: string; ph?: string; type?: string; hint?: string }) => (
-    <Field label={label} hint={hint}>
-      <input className="input" name={k} type={type || "text"} spellCheck={false} autoComplete="off"
-        value={String((form as R)[k] ?? "")} placeholder={ph}
-        onChange={(e) => set(k, e.target.value)} />
-    </Field>
-  );
   type Card = { id: string; name: string; brand: string; purpose: string; on: boolean; help: string;
     keys: string[]; testKind?: string; fields: React.ReactNode };
   const cards: Card[] = [
     { id: "ga", name: "Google Analytics 4", brand: "Google Analytics", purpose: "Visitor analytics on your panel", on: Boolean(form.gaId), keys: ["gaId"], testKind: "ga",
       help: "Google Analytics → Admin → Data streams → your web stream → Measurement ID (starts with G-).",
-      fields: <F label="Measurement ID" k="gaId" ph="G-XXXXXXXXXX…" /> },
+      fields: <IntField label="Measurement ID" name="gaId" value={String((form as R).gaId ?? "")} onChange={(v) => set("gaId", v)} ph="G-XXXXXXXXXX…" /> },
     { id: "gtm", name: "Google Tag Manager", brand: "Google Tag Manager", purpose: "Manage all tags in one place", on: Boolean(form.gtmId), keys: ["gtmId"], testKind: "gtm",
       help: "tagmanager.google.com → your container ID (starts with GTM-).",
-      fields: <F label="Container ID" k="gtmId" ph="GTM-XXXXXXX…" /> },
+      fields: <IntField label="Container ID" name="gtmId" value={String((form as R).gtmId ?? "")} onChange={(v) => set("gtmId", v)} ph="GTM-XXXXXXX…" /> },
     { id: "meta", name: "Meta Pixel", brand: "Facebook", purpose: "Facebook/Instagram ad tracking", on: Boolean(form.metaPixelId), keys: ["metaPixelId"], testKind: "meta",
       help: "Meta Events Manager → your pixel → Pixel ID (numbers only).",
-      fields: <F label="Pixel ID" k="metaPixelId" ph="123456789012345…" /> },
+      fields: <IntField label="Pixel ID" name="metaPixelId" value={String((form as R).metaPixelId ?? "")} onChange={(v) => set("metaPixelId", v)} ph="123456789012345…" /> },
     { id: "tiktokpx", name: "TikTok Pixel", brand: "TikTok", purpose: "TikTok ad tracking", on: Boolean(form.tiktokPixelId), keys: ["tiktokPixelId"], testKind: "tiktok",
       help: "TikTok Ads Manager → Events → your pixel ID.",
-      fields: <F label="Pixel ID" k="tiktokPixelId" ph="CXXXXXXXXXXXXXXXXXXX…" /> },
+      fields: <IntField label="Pixel ID" name="tiktokPixelId" value={String((form as R).tiktokPixelId ?? "")} onChange={(v) => set("tiktokPixelId", v)} ph="CXXXXXXXXXXXXXXXXXXX…" /> },
     { id: "whatsapp", name: "WhatsApp", brand: "WhatsApp", purpose: "Floating chat button for customers", on: Boolean(form.whatsapp), keys: ["whatsapp"],
       help: "Your WhatsApp number with country code, no plus sign.",
-      fields: <F label="WhatsApp number" k="whatsapp" ph="923001234567…" /> },
+      fields: <IntField label="WhatsApp number" name="whatsapp" value={String((form as R).whatsapp ?? "")} onChange={(v) => set("whatsapp", v)} ph="923001234567…" /> },
     { id: "telegram", name: "Telegram", brand: "Telegram", purpose: "Channel/group link in footer", on: Boolean(form.telegram), keys: ["telegram"],
       help: "Your public Telegram username.",
-      fields: <F label="Telegram username" k="telegram" ph="@yourpanel…" /> },
+      fields: <IntField label="Telegram username" name="telegram" value={String((form as R).telegram ?? "")} onChange={(v) => set("telegram", v)} ph="@yourpanel…" /> },
     { id: "instagram", name: "Instagram", brand: "Instagram", purpose: "Social link in footer", on: Boolean(form.socialInstagram), keys: ["socialInstagram"],
-      help: "Your Instagram username.", fields: <F label="Instagram username" k="socialInstagram" ph="@yourpanel…" /> },
+      help: "Your Instagram username.", fields: <IntField label="Instagram username" name="socialInstagram" value={String((form as R).socialInstagram ?? "")} onChange={(v) => set("socialInstagram", v)} ph="@yourpanel…" /> },
     { id: "tiktok", name: "TikTok", brand: "TikTok", purpose: "Social link in footer", on: Boolean(form.socialTiktok), keys: ["socialTiktok"],
-      help: "Your TikTok username.", fields: <F label="TikTok username" k="socialTiktok" ph="@yourpanel…" /> },
+      help: "Your TikTok username.", fields: <IntField label="TikTok username" name="socialTiktok" value={String((form as R).socialTiktok ?? "")} onChange={(v) => set("socialTiktok", v)} ph="@yourpanel…" /> },
     { id: "youtube", name: "YouTube", brand: "YouTube", purpose: "Social link in footer", on: Boolean(form.socialYoutube), keys: ["socialYoutube"],
-      help: "Channel handle or full URL.", fields: <F label="YouTube channel" k="socialYoutube" ph="@yourchannel…" /> },
+      help: "Channel handle or full URL.", fields: <IntField label="YouTube channel" name="socialYoutube" value={String((form as R).socialYoutube ?? "")} onChange={(v) => set("socialYoutube", v)} ph="@yourchannel…" /> },
     { id: "facebook", name: "Facebook", brand: "Facebook", purpose: "Social link in footer", on: Boolean(form.socialFacebook), keys: ["socialFacebook"],
-      help: "Page name or full URL.", fields: <F label="Facebook page" k="socialFacebook" ph="yourpage…" /> },
+      help: "Page name or full URL.", fields: <IntField label="Facebook page" name="socialFacebook" value={String((form as R).socialFacebook ?? "")} onChange={(v) => set("socialFacebook", v)} ph="yourpage…" /> },
     { id: "x", name: "X (Twitter)", brand: "X", purpose: "Social link in footer", on: Boolean(form.socialX), keys: ["socialX"],
-      help: "Your X username.", fields: <F label="X username" k="socialX" ph="@yourpanel…" /> },
+      help: "Your X username.", fields: <IntField label="X username" name="socialX" value={String((form as R).socialX ?? "")} onChange={(v) => set("socialX", v)} ph="@yourpanel…" /> },
     { id: "discordlink", name: "Discord server", brand: "Discord", purpose: "Invite link in footer", on: Boolean(form.socialDiscord), keys: ["socialDiscord"],
       help: "Discord server invite code or full invite URL.",
-      fields: <F label="Discord invite" k="socialDiscord" ph="discord.gg/yourserver…" /> },
+      fields: <IntField label="Discord invite" name="socialDiscord" value={String((form as R).socialDiscord ?? "")} onChange={(v) => set("socialDiscord", v)} ph="discord.gg/yourserver…" /> },
     { id: "tgbot", name: "Telegram Bot alerts", brand: "Telegram", purpose: "Order/payment alerts to your chat", on: Boolean(configured.telegramBot), keys: ["telegramBotToken", "telegramChatId"], testKind: "telegram",
       help: "Create a bot with @BotFather for the token. Chat ID: message your bot, then open api.telegram.org/bot<token>/getUpdates. Secret fields blank = keep saved.",
-      fields: <><F label="Bot token (from @BotFather)" k="telegramBotToken" type="password" hint="Blank keeps the saved token." />
-        <F label="Chat ID" k="telegramChatId" ph="-1001234567890…" /></> },
+      fields: <><IntField label="Bot token (from @BotFather)" name="telegramBotToken" value={String((form as R).telegramBotToken ?? "")} onChange={(v) => set("telegramBotToken", v)} type="password" hint="Blank keeps the saved token." />
+        <IntField label="Chat ID" name="telegramChatId" value={String((form as R).telegramChatId ?? "")} onChange={(v) => set("telegramChatId", v)} ph="-1001234567890…" /></> },
     { id: "discordwh", name: "Discord Webhook", brand: "Discord", purpose: "Alerts posted to a Discord channel", on: Boolean(configured.discordWebhook), keys: ["discordWebhook"], testKind: "discord",
       help: "Discord channel → Edit Channel → Integrations → Webhooks → New Webhook → Copy URL. Blank = keep saved.",
-      fields: <F label="Webhook URL" k="discordWebhook" ph="https://discord.com/api/webhooks/…" hint="Blank keeps the saved URL." /> },
+      fields: <IntField label="Webhook URL" name="discordWebhook" value={String((form as R).discordWebhook ?? "")} onChange={(v) => set("discordWebhook", v)} ph="https://discord.com/api/webhooks/…" hint="Blank keeps the saved URL." /> },
     { id: "slackwh", name: "Slack Webhook", brand: "Slack", purpose: "Alerts posted to a Slack channel", on: Boolean(configured.slackWebhook), keys: ["slackWebhook"], testKind: "slack",
       help: "Slack app → Incoming Webhooks → add to a channel → copy the webhook URL. Blank = keep saved.",
-      fields: <F label="Incoming webhook URL" k="slackWebhook" ph="https://hooks.slack.com/services/…" hint="Blank keeps the saved URL." /> },
+      fields: <IntField label="Incoming webhook URL" name="slackWebhook" value={String((form as R).slackWebhook ?? "")} onChange={(v) => set("slackWebhook", v)} ph="https://hooks.slack.com/services/…" hint="Blank keeps the saved URL." /> },
     { id: "webhook", name: "Custom Webhook", brand: "Webhook", purpose: "Signed events to your own server", on: Boolean(configured.webhook || form.webhookUrl), keys: ["webhookUrl", "webhookSecret"], testKind: "webhook",
       help: "Your server receives POST events signed with the secret (x-panelforge-signature header).",
-      fields: <><F label="Webhook URL" k="webhookUrl" ph="https://your-server.example/hook…" />
-        <F label="Signing secret" k="webhookSecret" type="password" hint="Blank keeps the saved secret." /></> },
+      fields: <><IntField label="Webhook URL" name="webhookUrl" value={String((form as R).webhookUrl ?? "")} onChange={(v) => set("webhookUrl", v)} ph="https://your-server.example/hook…" />
+        <IntField label="Signing secret" name="webhookSecret" value={String((form as R).webhookSecret ?? "")} onChange={(v) => set("webhookSecret", v)} type="password" hint="Blank keeps the saved secret." /></> },
     { id: "smtp", name: "SMTP email", brand: "Email", purpose: "Send customer emails from your address", on: Boolean(configured.smtp), keys: ["smtpHost", "smtpPort", "smtpUser", "smtpPass", "smtpFrom", "smtpSecure", "supportEmail"], testKind: "smtp",
       help: "From your mail provider (Gmail app password, Zoho, your hosting). Secret fields blank = keep saved.",
-      fields: <><F label="SMTP host" k="smtpHost" ph="smtp.gmail.com…" />
-        <F label="SMTP port" k="smtpPort" ph="587…" />
-        <F label="SMTP user" k="smtpUser" />
-        <F label="SMTP password" k="smtpPass" type="password" hint="Blank keeps the saved password." />
-        <F label="From address" k="smtpFrom" ph="support@yourpanel.com…" />
-        <F label="Support email (shown to customers)" k="supportEmail" type="email" ph="support@yourpanel.com…" />
+      fields: <><IntField label="SMTP host" name="smtpHost" value={String((form as R).smtpHost ?? "")} onChange={(v) => set("smtpHost", v)} ph="smtp.gmail.com…" />
+        <IntField label="SMTP port" name="smtpPort" value={String((form as R).smtpPort ?? "")} onChange={(v) => set("smtpPort", v)} ph="587…" />
+        <IntField label="SMTP user" name="smtpUser" value={String((form as R).smtpUser ?? "")} onChange={(v) => set("smtpUser", v)} />
+        <IntField label="SMTP password" name="smtpPass" value={String((form as R).smtpPass ?? "")} onChange={(v) => set("smtpPass", v)} type="password" hint="Blank keeps the saved password." />
+        <IntField label="From address" name="smtpFrom" value={String((form as R).smtpFrom ?? "")} onChange={(v) => set("smtpFrom", v)} ph="support@yourpanel.com…" />
+        <IntField label="Support email (shown to customers)" name="supportEmail" value={String((form as R).supportEmail ?? "")} onChange={(v) => set("supportEmail", v)} ph="support@yourpanel.com…" type="email" />
         <label className="row"><input type="checkbox" checked={form.smtpSecure}
           onChange={(e) => set("smtpSecure", e.target.checked)} /> Implicit TLS (port 465)</label></> },
     { id: "turnstile", name: "Cloudflare Turnstile", brand: "Cloudflare", purpose: "Bot protection on login/signup", on: Boolean(form.turnstileSiteKey), keys: ["turnstileSiteKey", "turnstileSecret"], testKind: "turnstile",
       help: "Cloudflare dashboard → Turnstile → Add site. Copy site key and secret key. Secret blank = keep saved.",
-      fields: <><F label="Site key" k="turnstileSiteKey" />
-        <F label="Secret key" k="turnstileSecret" type="password" hint="Blank keeps the saved secret." /></> },
+      fields: <><IntField label="Site key" name="turnstileSiteKey" value={String((form as R).turnstileSiteKey ?? "")} onChange={(v) => set("turnstileSiteKey", v)} />
+        <IntField label="Secret key" name="turnstileSecret" value={String((form as R).turnstileSecret ?? "")} onChange={(v) => set("turnstileSecret", v)} type="password" hint="Blank keeps the saved secret." /></> },
     { id: "livechat", name: "Live chat widget", brand: "Live chat", purpose: "Crisp or Tawk.to chat on your panel", on: Boolean(form.livechatId), keys: ["livechatProvider", "livechatId"],
       help: "Crisp: Settings → Website Settings → Website ID. Tawk.to: property ID from your chat link.",
       fields: <><Field label="Provider"><select className="input" name="livechatProvider" value={form.livechatProvider}
           onChange={(e) => set("livechatProvider", e.target.value)}>
           <option value="">None</option><option value="crisp">Crisp</option><option value="tawk">Tawk.to</option>
         </select></Field>
-        <F label="Website / property ID" k="livechatId" /></> },
+        <IntField label="Website / property ID" name="livechatId" value={String((form as R).livechatId ?? "")} onChange={(v) => set("livechatId", v)} /></> },
     { id: "customcode", name: "Custom code", brand: "Custom code", purpose: "Extra scripts in head/footer", on: Boolean(form.customHeadCode || form.customFooterCode), keys: ["customHeadCode", "customFooterCode"],
       help: "Advanced: bad code can break your panel. It runs on your panel pages only, never in admin.",
       fields: <><Field label="Custom head code"><textarea className="input" name="customHeadCode" rows={5} spellCheck={false}
@@ -1488,11 +1559,12 @@ function TopProviders({ data, go }: { data: R; go: (t: string) => void }) {
 
 function Managers({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const [form, setForm] = useState({ email: "", role: "manager", permissions: ["orders", "tickets"] as string[] });
+  const [editTick, setEditTick] = useState(0);
   const act = async (b: R, m: string) => { try { const r = await run(b); if (r.message) notify(r.message); else notify(m); return true; } catch (e) { err(e); return false; } };
   const [page, setPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
     <PageHead title="Managers" desc="Staff who can help run this panel with limited permissions."
-      action={<AddGate label="+ Invite manager" title="Invite a manager" forceOpen={Boolean(form.email)}>
+      action={<AddGate label="+ Invite manager" title="Invite a manager" openSignal={editTick}>
     <form onSubmit={async (e) => {
       e.preventDefault();
       if (await act({ action: "a.manager-save", ...form }, "Manager saved.")) setForm({ email: "", role: "manager", permissions: ["orders", "tickets"] });
@@ -1522,7 +1594,7 @@ function Managers({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
           <div><strong>{m.email}</strong> <StatusChip status={m.status} />
             <div className="small muted">{m.role} · {perms.join(", ") || "no permissions"}</div></div>
           <div className="row">
-            <button className="btn btn-sm" onClick={() => setForm({ email: m.email, role: m.role, permissions: perms })}>Edit</button>
+            <button className="btn btn-sm" onClick={() => { setForm({ email: m.email, role: m.role, permissions: perms }); setEditTick((x) => x + 1); }}>Edit</button>
             <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Remove manager ${m.email}?`).then(ok => { if (ok) void act({ action: "a.manager-delete", managerId: m.id }, "Manager removed."); })}>Remove</button>
           </div>
         </div>);
@@ -1535,8 +1607,7 @@ function Managers({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
 function LanguageSettings({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const t = data.tenant;
   const [form, setForm] = useState({ language: t.language || "en", currency: t.currency || "USD" });
-  const languages = [["en", "English"], ["ur", "Urdu (RTL)"], ["ar", "Arabic (RTL)"], ["hi", "Hindi"],
-    ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["pt", "Portuguese"], ["tr", "Turkish"], ["id", "Indonesian"]];
+  const languages = LANGUAGES;
   return (<div style={{ display: "grid", gap: 16 }}>
     <PageHead title="Language & Currency" desc="Panel language, direction and display currency." />
     <Collapsible title="Language & currency" summary={`${form.language.toUpperCase()} · ${form.currency}`}>
@@ -1555,8 +1626,9 @@ function LanguageSettings({ data, run, err }: { data: R; run: Run; err: (e: unkn
       <Field label="Panel language"><select className="input" name="language" value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value })}>
         {languages.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></Field>
       <Field label="Default display currency"><select className="input" name="currency" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })}>
-        {CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
+        {CURRENCY_OPTIONS.map(([c, name]) => <option key={c} value={c}>{c} — {name}</option>)}</select></Field>
     </div>
+    <p className="small muted">{LANGUAGES.length} languages · {CURRENCY_OPTIONS.length} currencies. Primary currency is the default customers see; wallet accounting stays in USD.</p>
     <button className="btn btn-primary">Save language</button>
     </form>
     </Collapsible>

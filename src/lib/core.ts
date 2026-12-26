@@ -57,6 +57,8 @@ export async function signupPlatform(email: string, name: string, password: stri
 export async function signupCustomer(slug: string, email: string, name: string, password: string, refCode?: string) {
   const tenant = await tenantBySlug(slug);
   if (tenant.status !== "active") throw new HttpError(403, "This panel is currently suspended.");
+  if (tenant.maintenance_mode) throw new HttpError(403, s(tenant.maintenance_message) || "This panel is under maintenance. Please try again soon.");
+  if (tenant.registration_enabled === false) throw new HttpError(403, "Registration is closed on this panel. Contact support.");
   const user = await createUser(cleanEmail(email), name, password, "customer", s(tenant.id), s(tenant.id), refCode);
   return { user: publicUser(user), session: await makeSession(s(user.id)), tenant: publicTenant(tenant) };
 }
@@ -99,6 +101,8 @@ export const publicTenant = (t: Row) => ({
   commission_pct_override: t.commission_pct_override ?? null,
   popup_title: t.popup_title || "", popup_body: t.popup_body || "",
   popup_enabled: Boolean(t.popup_enabled), popup_starts_at: t.popup_starts_at ?? null, popup_ends_at: t.popup_ends_at ?? null,
+  registration_enabled: t.registration_enabled !== false, maintenance_mode: Boolean(t.maintenance_mode),
+  maintenance_message: t.maintenance_message || "", timezone: t.timezone || "Asia/Karachi", favicon_url: t.favicon_url || "",
   logo_url: t.logo_url || "", seo_title: t.seo_title || "", seo_description: t.seo_description || "",
   seo_keywords: t.seo_keywords || "", og_image_url: t.og_image_url || "",
   address: panelAddress(s(t.slug), baseDomain(), s(t.custom_domain) || null, s(t.domain_status)),
