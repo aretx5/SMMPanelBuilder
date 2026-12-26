@@ -206,7 +206,6 @@ export function CreatePanel() {
             <li>Provider import with markup, or custom services</li>
             <li>your own payment methods with bonuses</li>
             <li>Drip-feed, promocodes, pop-ups, announcements, reseller API</li>
-            <li>Free to sell from day one — no trial, no activation fee, 5% only on completed orders</li>
           </ul>
         </div>
       </div>
@@ -223,7 +222,7 @@ export function Dashboard() {
   if (!data.user) return <main className="wrap section"><Empty title="You are not logged in." /><p style={{ textAlign: "center" }}><Link className="btn btn-primary" href="/login">Log in</Link></p></main>;
   const panels: R[] = data.panels ?? [];
   return (
-    <Shell title={`Assalam-o-Alaikum, ${data.user.name}`} subtitle="Your panels, plan and platform balance."
+    <Shell title={`Assalam-o-Alaikum, ${data.user.name}`} subtitle="Your panels"
       nav={[{ key: "panels", label: "My panels", icon: <LayoutDashboard size={18} aria-hidden /> },
             { key: "billing", label: "Plan & billing", icon: <CreditCard size={18} aria-hidden /> }]}
       tab={tab} setTab={setTab}
@@ -235,13 +234,12 @@ export function Dashboard() {
         <div className="grid grid-2">
           {panels.slice(page * 10, page * 10 + 10).map((p) => (
             <article key={p.id} className="card">
-              <div className="spread"><h2 style={{ fontSize: "1.35rem" }}>{p.name}</h2><StatusChip status={p.status} /></div>
+              <div className="spread"><h2 style={{ fontSize: "1.35rem" }}>{p.name}</h2></div>
               <p className="muted small" style={{ margin: "6px 0" }}>
                 Address: <strong>{p.address}</strong>
                 {!p.base_domain && !p.custom_domain && <> · <Link href={`/panel/${p.slug}`}>preview link</Link> until domain attaches</>}
                 {p.custom_domain && <> · Domain: {p.custom_domain} ({p.domain_status})</>}
-                <br />Plan: <strong>{p.plan_id}</strong> · Theme: {themeBySlug(p.theme).name} · Landing: {p.landing_layout}
-                <br />Platform wallet: <span className="tnum">{money(p.platform_balance)}</span> · "Live — free to sell"
+                <br />Platform wallet: <span className="tnum">{money(p.platform_balance)}</span>
                 {p.wallet?.lowBalance && <strong style={{ color: "var(--red)" }}> · LOW WALLET</strong>}
                 <br />Today: {p.today_orders ?? 0} orders · {money(p.today_revenue ?? 0)} revenue
               </p>
@@ -290,8 +288,7 @@ function Billing({ panels, data: me }: { panels: R[]; data: R }) {
         <li>Top up in panel admin → My Wallet / Commission with payment proof; owner approval credits exactly once.</li>
         <li>Monthly plans are applied by the owner after payment confirmation.</li>
       </ul>
-      {panels.map((p) => <p key={p.id} className="tnum" style={{ margin: "12px 0 0" }}><strong>{p.name}</strong> — plan {p.plan_id}, wallet {money(p.platform_balance)},
-         live
+      {panels.map((p) => <p key={p.id} className="tnum" style={{ margin: "12px 0 0" }}><strong>{p.name}</strong> — wallet {money(p.platform_balance)}
         {" "}<Link className="btn btn-sm" href={`/panel/${p.slug}/admin?tab=wallet`}>Top up</Link></p>)}
       {topups.length > 0 && <div style={{ marginTop: 16 }}>
         <strong className="small">Your top-ups</strong>
@@ -422,10 +419,9 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
     <article className="card">
       <div className="spread">
         <div><h3 style={{ fontSize: "1.2rem" }}>{t.name} <span className="muted small">{t.address}</span></h3>
-          <p className="small muted" style={{ margin: "4px 0 0" }}>Owner {t.owner_email} · Plan {t.plan_id} · Live · Wallet <span className="tnum">{money(t.platform_balance)}</span>
-          {t.wallet?.lowBalance && <strong style={{ color: "var(--red)" }}> · LOW</strong>} · Commission {t.wallet?.commissionPct ?? 5}%{t.commission_pct_override != null ? " (custom)" : ""}
+          <p className="small muted" style={{ margin: "4px 0 0" }}>Owner {t.owner_email} · Wallet <span className="tnum">{money(t.platform_balance)}</span>
+          {t.wallet?.lowBalance && <strong style={{ color: "var(--red)" }}> · LOW</strong>}
           {t.custom_domain && <> · {t.custom_domain} ({t.domain_status})</>}</p></div>
-        <StatusChip status={t.status} />
       </div>
       <div className="row" style={{ marginTop: 14 }}>
         <button className="btn btn-sm" onClick={async () => {
@@ -447,7 +443,7 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
             {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select></label>
       </div>
-      <div style={{ marginTop: 14 }}><Collapsible title="Manage money & limits" summary={`Wallet ${money(t.platform_balance)} · commission ${t.wallet?.commissionPct ?? 5}%`}>
+      <div style={{ marginTop: 14 }}><Collapsible title="Manage money & limits" summary={`Wallet ${money(t.platform_balance)}`}>
       <div className="grid grid-3">
         <Field label="Adjust platform balance (USD)"><input className="input" name="amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Example: 10 or -5…" /></Field>
         <Field label="Reason (required)"><input className="input" name="reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Example: bank top-up verified…" /></Field>

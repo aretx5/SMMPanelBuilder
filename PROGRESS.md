@@ -337,3 +337,30 @@ Backend only (core/schema/route/tests); frontend in parallel.
   password, revoke-other-sessions keeps current, relogin new email+pw).
   Typecheck + build clean. Lint: pre-existing errors remain elsewhere;
   no new lint errors from this round. Not pushed/deployed.
+
+## v15: icon grid fix + Library + extra-text cleanup (2026-12-26)
+
+- Icon picker root cause: `label.field>span{display:block}` beat
+  `.soc-icon-pick{display:flex}` (specificity), so buttons stacked in one
+  column. Fixed to `>span:first-child`; picker is now a responsive grid
+  (auto-fill minmax(46px,1fr), ~6-8 cols on phone). Payment-logo picker
+  had the same span bug — fixed.
+- Extra clutter removed from admin/dashboard: Wallet cards "Panel price:
+  Free", "Status: Live — free to sell", "Commission 5%"; dashboard panel
+  card Plan/Theme/Landing/"Live — free to sell"/status chip; admin
+  subtitle "Free · Platform wallet"; setup checklist live item + wallet/
+  commission footer; owner tenant summary Plan/Live/Commission. Pricing
+  page/terms/billing explanation unchanged.
+- Custom icons: service form upload tile (kind=icon) with preview/remove;
+  category icon upload per category. `services.icon` now persisted
+  (schema v10) alongside existing `icon_url`; customer panel already
+  renders icon_url via SocialBadge.
+- Library: new tenant-admin section (sidebar Settings group + Control
+  Panel row, tab=library). All uploads (logo, dark logo, favicon, share
+  image, payment logo, blog cover, icons, direct upload) register in
+  `media_assets` with file name + kind (schema v10 `media_assets.name`).
+  Grid gallery: preview, name, kind, date, Copy URL, upload, search,
+  24/page, delete with confirm; in-use images (logo/favicon/OG/dark-logo
+  settings, service/category icons, payment logos, page covers) warn
+  first and need explicit force. Bucket object deleted via storageDelete.
+- Tests 156/156 (6 new). Typecheck clean.

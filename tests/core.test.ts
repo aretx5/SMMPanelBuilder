@@ -611,6 +611,27 @@ async function main() {
   check("v9 objects exist (last_seen_at + user_service_prices)",
     Number(v9cols?.last_seen) === 1 && Number(v9cols?.custom_prices) === 1);
 
+  // ---- v15: Library (media name/kind, in-use delete warning) + service icon ----
+  const png1x1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+  const up = await act({ action: "a.media-upload", dataUrl: png1x1, kind: "icon", name: "my-icon.png" });
+  check("media upload returns library url", up.status === 200 && String(up.data.url).startsWith("/api/media/"));
+  const mediaId = String(up.data.url).split("/").pop();
+  const adminLib = await getApi(["admin", s(panelA.slug)], a.session);
+  check("admin data media library lists upload with name+kind", adminLib.status === 200 &&
+    (adminLib.data.media as Record<string, unknown>[]).some((m) => m.id === mediaId && m.name === "my-icon.png" && m.kind === "icon"));
+  const svcIcon = await act({ action: "a.service-save", name: "Icon Service", rate: 2, min: 10, max: 1000,
+    icon: "heart", iconUrl: up.data.url });
+  const iconRow = await one("SELECT icon,icon_url FROM services WHERE tenant_id=$1 AND name='Icon Service'", [tenantA.id]);
+  check("service-save persists icon + custom icon_url", svcIcon.status === 200 &&
+    iconRow?.icon === "heart" && iconRow?.icon_url === up.data.url);
+  const delBlocked = await act({ action: "a.media-delete", mediaId });
+  check("media delete warns when in use", delBlocked.status === 200 && delBlocked.data.ok === false &&
+    Array.isArray(delBlocked.data.inUse) && (delBlocked.data.inUse as string[]).some((x) => x.includes("Service icon")));
+  const delForce = await act({ action: "a.media-delete", mediaId, force: true });
+  const gone = await one("SELECT id FROM media_assets WHERE id=$1", [mediaId]);
+  check("media force delete removes library row", delForce.status === 200 && delForce.data.ok === true && !gone);
+  check("media delete unknown id 404", (await act({ action: "a.media-delete", mediaId })).status === 404);
+
   console.log(`\n${passed}/${passed} tests passed`);
 }
 main().then(() => process.exit(0)).catch((e) => { console.error("FAIL", e); process.exit(1); });

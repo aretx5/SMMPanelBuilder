@@ -1,5 +1,5 @@
 /** Bump whenever SCHEMA_SQL gains tables/columns; db.ts migrates below this. */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 1, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 1, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
@@ -179,6 +179,9 @@ CREATE TABLE IF NOT EXISTS login_challenges (id text PRIMARY KEY, token_hash tex
 CREATE TABLE IF NOT EXISTS user_service_prices (tenant_id text NOT NULL, user_id text NOT NULL, service_id text NOT NULL, rate_per_1000 numeric(18,6) NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(user_id, service_id));
 CREATE INDEX IF NOT EXISTS idx_user_service_prices_tenant ON user_service_prices(tenant_id);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
+-- v10 Library: uploaded-image names + persisted service icon choice
+ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN IF NOT EXISTS icon text NOT NULL DEFAULT 'star';
 `;
 export const RLS_SQL = `
 -- Row-level security policies for a least-privilege (non-owner) app role.
@@ -200,5 +203,5 @@ DROP POLICY IF EXISTS tenant_isolation ON tickets;
 CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
 
 CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,9) ON CONFLICT(id) DO UPDATE SET version=9;
+INSERT INTO pf_schema_meta(id,version) VALUES(1,10) ON CONFLICT(id) DO UPDATE SET version=10;
 `;

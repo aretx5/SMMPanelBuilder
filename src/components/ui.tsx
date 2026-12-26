@@ -143,8 +143,8 @@ export function SocialBadge({ name = "", iconUrl, size }: { name?: string; iconU
 
 /** Upload an image (logo/icon) — stored via API (Neon media table now,
     object-storage bucket when its env vars are configured). */
-export function ImageUpload({ slug, value, onChange, label = "Upload image" }: {
-  slug: string; value?: string; onChange: (url: string) => void; label?: string;
+export function ImageUpload({ slug, value, onChange, label = "Upload image", kind = "image" }: {
+  slug: string; value?: string; onChange: (url: string) => void; label?: string; kind?: string;
 }) {
   const [busy, setBusy] = useState(false); const [errText, setErrText] = useState("");
   return <div className="row">
@@ -158,7 +158,7 @@ export function ImageUpload({ slug, value, onChange, label = "Upload image" }: {
           const dataUrl = await new Promise<string>((resolve, reject) => {
             const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = reject; r.readAsDataURL(file);
           });
-          const res = await action({ action: "a.media-upload", slug, dataUrl, kind: "image" });
+          const res = await action({ action: "a.media-upload", slug, dataUrl, kind, name: file.name });
           onChange(res.url);
         } catch (ex) { setErrText(ex instanceof Error ? ex.message : "Upload failed."); }
         setBusy(false);

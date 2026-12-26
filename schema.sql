@@ -1,7 +1,6 @@
 -- PanelForge SMM Panel Builder — idempotent schema (safe to re-run on existing Neon data)
 -- Tables/columns also auto-create on first app load. Additive only: no destructive migrations.
 -- Server-side tenant scoping is the primary isolation; RLS policies below are defence in depth.
-
 CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 1, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 1, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
 CREATE TABLE IF NOT EXISTS tenants (id text PRIMARY KEY, owner_user_id text NOT NULL, name text NOT NULL, slug text UNIQUE NOT NULL, theme text NOT NULL DEFAULT 'harbour', accent text NOT NULL DEFAULT '#0f766e', language text NOT NULL DEFAULT 'en', currency text NOT NULL DEFAULT 'USD', status text NOT NULL DEFAULT 'active', plan_id text NOT NULL DEFAULT 'free', platform_balance numeric(18,6) NOT NULL DEFAULT 0, custom_domain text, domain_status text NOT NULL DEFAULT 'none', domain_token text, announcement text NOT NULL DEFAULT '', payment_details text NOT NULL DEFAULT '', whatsapp text NOT NULL DEFAULT '', telegram text NOT NULL DEFAULT '', markup_pct numeric(10,4) NOT NULL DEFAULT 30, created_at timestamptz NOT NULL DEFAULT now());
@@ -131,31 +130,6 @@ CREATE INDEX IF NOT EXISTS idx_tenant_pages_tenant ON tenant_pages(tenant_id, st
 CREATE INDEX IF NOT EXISTS idx_managers_tenant ON tenant_managers(tenant_id, email);
 CREATE INDEX IF NOT EXISTS idx_platform_topups_status ON platform_topups(status, created_at DESC);
 
--- Row Level Security (defence in depth; app also scopes every query by tenant)
-ALTER TABLE tenants ADD COLUMN IF NOT EXISTS registration_enabled boolean NOT NULL DEFAULT true;
-ALTER TABLE tenants ADD COLUMN IF NOT EXISTS maintenance_mode boolean NOT NULL DEFAULT false;
-ALTER TABLE tenants ADD COLUMN IF NOT EXISTS maintenance_message text NOT NULL DEFAULT '';
-ALTER TABLE tenants ADD COLUMN IF NOT EXISTS timezone text NOT NULL DEFAULT 'Asia/Karachi';
-ALTER TABLE tenants ADD COLUMN IF NOT EXISTS favicon_url text NOT NULL DEFAULT '';
-
--- Row-level security policies for a least-privilege (non-owner) app role.
--- The app also enforces tenant_id in every query. To enforce RLS in production,
--- create a non-owner role, grant it DML on these tables, connect with it, and run:
---   ALTER TABLE orders FORCE ROW LEVEL SECURITY; (and likewise for tenant tables)
--- while setting app.tenant_id per transaction. See README.
-ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
-ALTER TABLE services ENABLE ROW LEVEL SECURITY;
-ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
-ALTER TABLE tickets ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS tenant_isolation ON orders;
-CREATE POLICY tenant_isolation ON orders USING (tenant_id = current_setting('app.tenant_id', true));
-DROP POLICY IF EXISTS tenant_isolation ON services;
-CREATE POLICY tenant_isolation ON services USING (tenant_id = current_setting('app.tenant_id', true));
-DROP POLICY IF EXISTS tenant_isolation ON payments;
-CREATE POLICY tenant_isolation ON payments USING (tenant_id = current_setting('app.tenant_id', true));
-DROP POLICY IF EXISTS tenant_isolation ON tickets;
-CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
-
 -- v3 redesign additions (idempotent): media uploads, logos, custom icons, SEO
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS logo_url text NOT NULL DEFAULT '';
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS seo_title text NOT NULL DEFAULT '';
@@ -182,6 +156,11 @@ ALTER TABLE tenants ADD COLUMN IF NOT EXISTS livechat_provider text NOT NULL DEF
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS livechat_id text NOT NULL DEFAULT '';
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS custom_head_code text NOT NULL DEFAULT '';
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS custom_footer_code text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS registration_enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS maintenance_mode boolean NOT NULL DEFAULT false;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS maintenance_message text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS timezone text NOT NULL DEFAULT 'Asia/Karachi';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS favicon_url text NOT NULL DEFAULT '';
 
 -- v5 service settings / registration fields / pages+blog additions (idempotent, additive)
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS service_settings_json text NOT NULL DEFAULT '{}';
@@ -194,13 +173,32 @@ ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS excerpt text NOT NULL DEFAULT 
 ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS cover_url text NOT NULL DEFAULT '';
 ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS show_in_footer boolean NOT NULL DEFAULT true;
 CREATE INDEX IF NOT EXISTS idx_tenant_pages_kind ON tenant_pages(tenant_id, kind, status, sort);
-CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,9) ON CONFLICT(id) DO UPDATE SET version=9;
-
--- v8: two-step 2FA login challenges (5-minute, single use)
+-- v8 two-step 2FA challenges
 CREATE TABLE IF NOT EXISTS login_challenges (id text PRIMARY KEY, token_hash text UNIQUE NOT NULL, user_id text NOT NULL, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
-
 -- v9 SocPanel restructure: per-user custom service prices + last-seen tracking
 CREATE TABLE IF NOT EXISTS user_service_prices (tenant_id text NOT NULL, user_id text NOT NULL, service_id text NOT NULL, rate_per_1000 numeric(18,6) NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(user_id, service_id));
 CREATE INDEX IF NOT EXISTS idx_user_service_prices_tenant ON user_service_prices(tenant_id);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
+-- v10 Library: uploaded-image names + persisted service icon choice
+ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN IF NOT EXISTS icon text NOT NULL DEFAULT 'star';
+-- Row-level security policies for a least-privilege (non-owner) app role.
+-- The app also enforces tenant_id in every query. To enforce RLS in production,
+-- create a non-owner role, grant it DML on these tables, connect with it, and run:
+--   ALTER TABLE orders FORCE ROW LEVEL SECURITY; (and likewise for tenant tables)
+-- while setting app.tenant_id per transaction. See README.
+ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE services ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tickets ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON orders;
+CREATE POLICY tenant_isolation ON orders USING (tenant_id = current_setting('app.tenant_id', true));
+DROP POLICY IF EXISTS tenant_isolation ON services;
+CREATE POLICY tenant_isolation ON services USING (tenant_id = current_setting('app.tenant_id', true));
+DROP POLICY IF EXISTS tenant_isolation ON payments;
+CREATE POLICY tenant_isolation ON payments USING (tenant_id = current_setting('app.tenant_id', true));
+DROP POLICY IF EXISTS tenant_isolation ON tickets;
+CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
+
+CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
+INSERT INTO pf_schema_meta(id,version) VALUES(1,10) ON CONFLICT(id) DO UPDATE SET version=10;

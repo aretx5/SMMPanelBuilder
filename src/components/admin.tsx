@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2 } from "lucide-react";
+import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, Images, Upload, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2 } from "lucide-react";
 import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, askConfirm, notify, SubHead, SettingRow, SwitchRow, DisplayCurrencyProvider, useDisplayCurrency, FundsSheet, MoneyInput, SearchField, type R } from "./ui";
 import { formatDisplayMoney } from "@/lib/money";
 /** Provider balances are in the provider's own currency — never convert them. */
@@ -60,6 +60,7 @@ export function Admin({ slug }: { slug: string }) {
     { key: "control", label: "Control Panel", icon: <SlidersHorizontal size={20} aria-hidden />, group: "Settings", bottom: true },
     { key: "settings", label: "General settings", icon: <Settings2 key="Settings2" size={20} aria-hidden /> },
     { key: "appearance", label: "Design", icon: <Palette key="Palette" size={20} aria-hidden /> },
+    { key: "library", label: "Library", icon: <Images key="Images" size={20} aria-hidden /> },
     { key: "integrations", label: "Integrations", icon: <Blocks key="Blocks" size={20} aria-hidden /> },
     { key: "notifications", label: "Notification settings", icon: <BellRing key="BellRing" size={20} aria-hidden /> },
     { key: "support-faq", label: "Support & FAQ", icon: <MessageSquare size={20} aria-hidden /> },
@@ -73,7 +74,7 @@ export function Admin({ slug }: { slug: string }) {
   ];  return (
     <DisplayCurrencyProvider currency={tenant.currency || "USD"}>
       <Shell title={`${tenant.name} admin`} tenant={tenant}
-        subtitle={`${tenant.address} · Free · Platform wallet ${money(tenant.platform_balance)}`}
+        subtitle={tenant.address}
         balance={money(tenant.platform_balance)} onBalancePlus={() => setFundsSheet(true)}
         nav={nav} tab={tab} setTab={setTab}
         subHeader={["control","settings","appearance","integrations","notifications","language","domain","managers","support-faq","services-settings"].includes(tab) ? <AdminSearch go={setTab} /> : undefined}
@@ -94,6 +95,7 @@ export function Admin({ slug }: { slug: string }) {
         {tab === "drip" && <DripAdmin data={data} run={run} err={err} />}
         {tab === "announce" && <Announcements data={data} run={run} err={err} ok={ok} />}
         {tab === "appearance" && <Appearance data={data} run={run} err={err} slug={slug} />}
+        {tab === "library" && <Library data={data} run={run} err={err} slug={slug} />}
         {tab === "integrations" && <Integrations data={data} run={run} err={err} />}
         {tab === "domain" && <Domain data={data} run={run} err={err} ok={ok} />}
         {tab === "statistics" && <Statistics data={data} />}
@@ -132,7 +134,7 @@ const slugify = (v: string) => v.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-"
 /** Control Panel destinations -> sub-page title (back arrow returns to the list). */
 const CONTROL_TITLES: Record<string, string> = {
   providers: "Providers", payments: "Payment methods",
-  appearance: "Design", managers: "Managers", language: "Languages",
+  appearance: "Design", library: "Library", managers: "Managers", language: "Languages",
   "support-faq": "Support and FAQ", integrations: "Integrations",
   notifications: "Notifications", announce: "Notify users", coupons: "Promo codes",
   "extra-pages": "Extra pages", "seo-blog": "Meta / SEO / Blog", api: "API",
@@ -144,6 +146,7 @@ function ControlPanel({ data, go, onPlus }: { data: R; go: (t: string) => void; 
     ["providers", "Providers", `${(data.providers ?? []).length} connected`, <Plug key="Plug" size={20} aria-hidden />],
     ["payments", "Payment methods", `${(data.paymentMethods ?? []).length} methods`, <Wallet key="Wallet" size={20} aria-hidden />],
     ["appearance", "Design", "Logo, favicon, theme and colours", <Palette key="Palette" size={20} aria-hidden />],
+    ["library", "Library", `${(data.media ?? []).length} uploaded images`, <Images key="Images" size={20} aria-hidden />],
     ["managers", "Managers", "Team access and permissions", <UserCog key="UserCog" size={20} aria-hidden />],
     ["language", "Languages", "Panel language and currency", <Languages key="Languages" size={20} aria-hidden />],
     ["support-faq", "Support and FAQ", "Help centre answers", <LifeBuoy key="LifeBuoy" size={20} aria-hidden />],
@@ -338,7 +341,6 @@ function Dashboard({ data, go }: { data: R; go: (t: string) => void }) {
       <h2 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Setup checklist</h2>
       <div className="grid grid-3">
         {[
-          [true, "Panel is live — free to sell", "wallet"],
           [(data.providers ?? []).some((x: R) => x.status === "active"), "Connect provider", "providers"],
           [(data.services ?? []).some((x: R) => x.status === "active"), "Add/import services", "services"],
           [(data.paymentMethods ?? []).some((x: R) => x.status === "active" && (x.details || x.gateway !== "manual")), "Payment method details", "payments"],
@@ -352,10 +354,9 @@ function Dashboard({ data, go }: { data: R; go: (t: string) => void }) {
           </button>
         ))}
       </div>
-      <p className="small muted" style={{ marginTop: 12 }}>
-        Platform wallet {money(data.tenant.platform_balance)} · commission {data.wallet?.commissionPct ?? 5}% on completed orders
-        {data.wallet?.lowBalance ? " · LOW — top up before orders pause" : ""}
-      </p>
+      {data.wallet?.lowBalance && <p className="small" style={{ marginTop: 12, color: "var(--red)", fontWeight: 700 }}>
+        Platform wallet is low — top up in Profile / Wallet.
+      </p>}
     </div>
     <div className="row">
       <button className="btn btn-primary" onClick={() => go("payments")}>Review payments ({st.pending_payments ?? 0})</button>
@@ -922,7 +923,7 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
 }
 
 function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
-  const empty = { serviceId: "", name: "", categoryId: "", description: "", rate: "", cost: "", min: "100", max: "100000", avgTime: "", kind: "standard", packages: "", status: "active", serviceType: "default", refillEnabled: true, cancelEnabled: true, dripEnabled: true, fulfillment: "manual", providerId: "", providerServiceId: "", icon: "star", userFriendly: false };
+  const empty = { serviceId: "", name: "", categoryId: "", description: "", rate: "", cost: "", min: "100", max: "100000", avgTime: "", kind: "standard", packages: "", status: "active", serviceType: "default", refillEnabled: true, cancelEnabled: true, dripEnabled: true, fulfillment: "manual", providerId: "", providerServiceId: "", icon: "star", iconUrl: "", userFriendly: false };
   const [form, setForm] = useState<R>(empty);
   const [catName, setCatName] = useState("");
   const [markup, setMarkup] = useState(String(Number(data.tenant.markup_pct ?? 30)));
@@ -973,17 +974,36 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
               onChange={(e) => setForm({ ...form, providerServiceId: e.target.value })} /></Field>
           </div>}
         </>}
-        <Field label="Icon">
-          <span className="soc-icon-pick" role="radiogroup" aria-label="Service icon">
+        <Field label="Icon" hint="Pick an icon, or upload your own — uploads go to your Library.">
+          <div className="soc-icon-pick" role="radiogroup" aria-label="Service icon">
             {([["camera", <Camera key="Camera" size={20} aria-hidden />], ["music", <Music2 key="Music2" size={20} aria-hidden />],
               ["play", <Play key="Play" size={20} aria-hidden />], ["like", <ThumbsUp key="ThumbsUp" size={20} aria-hidden />],
               ["heart", <Heart key="Heart" size={20} aria-hidden />], ["star", <Star key="Star" size={20} aria-hidden />],
               ["users", <Users key="Users" size={20} aria-hidden />], ["eye", <Eye key="Eye" size={20} aria-hidden />],
               ["chat", <MessageCircle key="MessageCircle" size={20} aria-hidden />], ["globe", <Globe key="Globe" size={20} aria-hidden />]] as [string, React.ReactNode][]).map(([key, icon]) => (
-              <button key={key} type="button" role="radio" aria-checked={form.icon === key} aria-label={`${key} icon`}
-                className={form.icon === key ? "on" : ""} onClick={() => setForm({ ...form, icon: key })}>{icon}</button>
+              <button key={key} type="button" role="radio" aria-checked={!form.iconUrl && form.icon === key} aria-label={`${key} icon`}
+                className={!form.iconUrl && form.icon === key ? "on" : ""} onClick={() => setForm({ ...form, icon: key, iconUrl: "" })}>{icon}</button>
             ))}
-          </span>
+            {form.iconUrl
+              ? <button type="button" role="radio" aria-checked aria-label="Custom uploaded icon" className="on"
+                  title="Custom icon — tap to remove" onClick={() => setForm({ ...form, iconUrl: "" })}>
+                  <img src={form.iconUrl} alt="" /></button>
+              : <label className="soc-icon-upload" style={{ display: "grid", placeItems: "center", gap: 2, aspectRatio: "1", minHeight: 46, borderRadius: 14, border: "1.5px dashed var(--line)", cursor: "pointer", padding: 4 }}>
+                  <Upload size={18} aria-hidden /> Custom
+                  <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif" hidden aria-label="Upload custom icon"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0]; if (!file) return;
+                      if (file.size > 512 * 1024) { err(new Error("Icon must be under 512 KB.")); return; }
+                      try {
+                        const dataUrl = await new Promise<string>((resolve, reject) => {
+                          const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = reject; r.readAsDataURL(file);
+                        });
+                        const res = await action({ action: "a.media-upload", slug: data.tenant.slug, dataUrl, kind: "icon", name: file.name });
+                        setForm({ ...form, iconUrl: res.url });
+                      } catch (ex) { err(ex); }
+                    }} />
+                </label>}
+          </div>
         </Field>
         <Field label="Service name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Instagram Followers — Real-looking…" /></Field>
         <div className="grid grid-2">
@@ -1049,7 +1069,12 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
           <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
             {(data.categories ?? []).map((c: R, i: number) => (
               <div key={c.id} className="spread">
-                <span className="chip">{c.name}</span>
+                <span className="row" style={{ gap: 8 }}>
+                  {c.icon_url ? <img src={c.icon_url} alt="" style={{ width: 26, height: 26, objectFit: "contain", borderRadius: 7 }} /> : null}
+                  <span className="chip">{c.name}</span>
+                  <ImageUpload slug={data.tenant.slug} kind="icon" label="Icon" value=""
+                    onChange={(url) => { if (url) void act({ action: "a.category-icon", categoryId: c.id, iconUrl: url }, "Category icon saved."); }} />
+                </span>
                 <span className="row">
                   <button type="button" className="btn btn-sm" disabled={i === 0} aria-label={`Move ${c.name} up`}
                     onClick={() => { const ids = data.categories.map((x: R) => x.id); [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
@@ -1111,7 +1136,7 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
               <div className="small" style={{ color: "var(--green)", fontWeight: 700 }}>profit {money(Number(s.rate_per_1000) - Number(s.cost_per_1000))}</div></td>
             <td className="tnum">{s.min_qty}–{s.max_qty}</td><td><StatusChip status={s.status} /></td>
             <td><div className="row">
-              <button className="btn btn-sm" onClick={() => setForm({ serviceId: s.id, name: s.name, categoryId: s.category_id || "", description: s.description || "", rate: String(s.rate_per_1000), cost: String(s.cost_per_1000), min: String(s.min_qty), max: String(s.max_qty), avgTime: s.avg_time || "", kind: s.kind, packages: s.packages || "", status: s.status, serviceType: s.service_type || "default", refillEnabled: s.refill_enabled !== false, cancelEnabled: s.cancel_enabled !== false, dripEnabled: s.drip_enabled !== false, fulfillment: s.provider_id ? "provider" : "manual", providerId: s.provider_id || "", providerServiceId: s.provider_service_id ? String(s.provider_service_id) : "", icon: s.icon || "star", userFriendly: Boolean(s.user_friendly) })}>Edit</button>
+              <button className="btn btn-sm" onClick={() => setForm({ serviceId: s.id, name: s.name, categoryId: s.category_id || "", description: s.description || "", rate: String(s.rate_per_1000), cost: String(s.cost_per_1000), min: String(s.min_qty), max: String(s.max_qty), avgTime: s.avg_time || "", kind: s.kind, packages: s.packages || "", status: s.status, serviceType: s.service_type || "default", refillEnabled: s.refill_enabled !== false, cancelEnabled: s.cancel_enabled !== false, dripEnabled: s.drip_enabled !== false, fulfillment: s.provider_id ? "provider" : "manual", providerId: s.provider_id || "", providerServiceId: s.provider_service_id ? String(s.provider_service_id) : "", icon: s.icon || "star", iconUrl: s.icon_url || "", userFriendly: Boolean(s.user_friendly) })}>Edit</button>
               {s.status === "active"
                 ? <button className="btn btn-sm" onClick={() => act({ action: "a.service-toggle", serviceId: s.id, status: "disabled" }, "Service hidden from customers.")}>Disable</button>
                 : <button className="btn btn-sm" onClick={() => act({ action: "a.service-toggle", serviceId: s.id, status: "active" }, "Service is live again.")}>Enable</button>}
@@ -1122,6 +1147,45 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
   </div>);
 }
 
+
+function Library({ data, run, err, slug }: { data: R; run: Run; err: (e: unknown) => void; slug: string }) {
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const media: R[] = (data.media ?? []).filter((m: R) =>
+    `${m.name} ${m.kind}`.toLowerCase().includes(search.toLowerCase()));
+  const del = async (m: R) => {
+    if (!await askConfirm(`Delete "${m.name}" from your Library?`)) return;
+    try {
+      const r = await run({ action: "a.media-delete", mediaId: m.id });
+      if (r && r.ok === false && Array.isArray(r.inUse) && r.inUse.length) {
+        if (await askConfirm(`This image is in use (${r.inUse.join(", ")}). Delete anyway? Those places will show a broken image until you pick another.`))
+          await run({ action: "a.media-delete", mediaId: m.id, force: true }, "Image deleted from Library.");
+      }
+    } catch (e) { err(e); }
+  };
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Library" desc="Every image you upload — logos, favicon, custom icons, payment logos and covers — is saved here."
+      action={<ImageUpload slug={slug} kind="image" label="Upload image" value=""
+        onChange={(url) => { if (url) void run({ action: "a.media-list-refresh" }, "Image added to Library."); }} />} />
+    <SearchField label="Search library" value={search} onChange={(v) => { setSearch(v); setPage(0); }} placeholder="Image name…" />
+    {media.length === 0
+      ? <Empty title="No uploaded images yet." body="Upload a logo, icon or any image and it will appear here." />
+      : <div className="lib-grid">
+          {media.slice(page * 24, page * 24 + 24).map((m: R) => (
+            <article key={m.id} className="lib-card">
+              <div className="lib-thumb"><img src={m.url} alt={m.name} loading="lazy" /></div>
+              <div className="lib-name" title={m.name}>{m.name}</div>
+              <div className="small muted">{String(m.kind || "image")} · {dateStr(m.created_at)}</div>
+              <div className="row" style={{ gap: 6 }}>
+                <CopyBtn text={`${typeof location !== "undefined" ? location.origin : ""}${m.url}`} label="Copy URL" />
+                <button type="button" className="btn btn-sm btn-danger" onClick={() => void del(m)}>
+                  <Trash2 size={14} aria-hidden /> Delete</button>
+              </div>
+            </article>))}
+        </div>}
+    <Pager page={page} setPage={setPage} total={media.length} />
+  </div>);
+}
 
 function Coupons({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const empty = { code: "", kind: "balance", amount: "1", percent: "0", minAmount: "0", expiresAt: "", maxUses: "100", maxPerUser: "1", firstDepositOnly: false };
@@ -1332,8 +1396,8 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
         <Field label="Support email"><input className="input" type="email" name="supportEmail" value={form.supportEmail} onChange={(e) => set("supportEmail", e.target.value)} placeholder="support@yourpanel.com" /></Field>
       </div>
       <div className="grid grid-2">
-        <Field label="Website logo"><ImageUpload slug={t.slug} value={form.logoUrl} onChange={(url) => set("logoUrl", url)} label="Upload logo" /></Field>
-        <Field label="Favicon (browser tab icon)"><ImageUpload slug={t.slug} value={form.faviconUrl} onChange={(url) => set("faviconUrl", url)} label="Upload favicon" /></Field>
+        <Field label="Website logo"><ImageUpload slug={t.slug} value={form.logoUrl} onChange={(url) => set("logoUrl", url)} kind="logo" label="Upload logo" /></Field>
+        <Field label="Favicon (browser tab icon)"><ImageUpload slug={t.slug} value={form.faviconUrl} onChange={(url) => set("faviconUrl", url)} kind="favicon" label="Upload favicon" /></Field>
       </div>
     </section>{saveBtn("Save", () => saveGeneral())}</>}
     {section === "selling" && <><section className="card" style={{ display: "grid", gap: 6 }}>
@@ -1475,7 +1539,7 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
       <Field label="Meta description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => set("seoDescription", e.target.value)} placeholder="Buy Instagram followers, TikTok views and YouTube subscribers at honest prices…" /></Field>
       <div className="grid grid-2">
         <Field label="Meta keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => set("seoKeywords", e.target.value)} placeholder="smm panel, instagram followers, tiktok views" /></Field>
-        <Field label="Share image (OG image)"><ImageUpload slug={t.slug} value={form.ogImageUrl} onChange={(url) => set("ogImageUrl", url)} label="Upload share image" /></Field>
+        <Field label="Share image (OG image)"><ImageUpload slug={t.slug} value={form.ogImageUrl} onChange={(url) => set("ogImageUrl", url)} kind="share image" label="Upload share image" /></Field>
       </div>
     </section>{saveBtn("Save meta data", () => saveGeneral("Meta data saved."))}</>}
   </div>);
@@ -1521,7 +1585,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         <Field label="Method name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Bank transfer, PayPal, USDT…" /></Field>
       </div>
       <Field label="Payment logo" hint="Pick a proper logo, or upload your own. Customers see it in Add funds.">
-        <span className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+        <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
           {PAYMENT_LOGO_PRESETS.map((preset) => (
             <button key={preset.key} type="button" className="btn btn-sm" aria-pressed={form.logoUrl === `preset:${preset.key}`}
               style={form.logoUrl === `preset:${preset.key}` ? { outline: "2px solid var(--accent)" } : undefined}
@@ -1529,10 +1593,10 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
                 name: form.name || preset.label, gateway: form.gateway === "manual" ? preset.gateway : form.gateway })}>
               <PaymentLogo logoUrl={`preset:${preset.key}`} size={26} /> {preset.label}
             </button>))}
-        </span>
+        </div>
         <span style={{ display: "block", marginTop: 8 }}>
           <ImageUpload slug={data.tenant.slug} value={form.logoUrl?.startsWith("preset:") ? "" : form.logoUrl}
-            onChange={(url) => setForm({ ...form, logoUrl: url })} label="Upload custom logo" />
+            onChange={(url) => setForm({ ...form, logoUrl: url })} kind="payment logo" label="Upload custom logo" />
         </span>
       </Field>
       {!["manual","stripe","paypal","crypto_gateway"].includes(gateway) && <div className="grid grid-2">
@@ -1783,7 +1847,7 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
             ? <img src={form.logoUrl} alt="Panel logo preview" className="soc-media-preview" />
             : <span className="small muted">No logo yet — your panel name shows instead.</span>}
           <span className="small muted">.svg or .png, recommended 520×128, transparent background.</span>
-          <ImageUpload slug={slug} value={form.logoUrl} onChange={(url) => setForm({ ...form, logoUrl: url })} label="Upload" />
+          <ImageUpload slug={slug} kind="logo" value={form.logoUrl} onChange={(url) => setForm({ ...form, logoUrl: url })} label="Upload" />
         </div>
         <div className="soc-media-box">
           <strong>Dark theme logo</strong>
@@ -1791,7 +1855,7 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
             ? <img src={form.darkLogoUrl} alt="Dark theme logo preview" className="soc-media-preview dark-bg" />
             : <span className="small muted">Optional. Shown when a customer uses dark mode; otherwise the main logo is used.</span>}
           <span className="small muted">.svg or .png, recommended 520×128, light colours on transparent.</span>
-          <ImageUpload slug={slug} value={form.darkLogoUrl} onChange={(url) => setForm({ ...form, darkLogoUrl: url })} label="Upload" />
+          <ImageUpload slug={slug} kind="dark logo" value={form.darkLogoUrl} onChange={(url) => setForm({ ...form, darkLogoUrl: url })} label="Upload" />
         </div>
         <div className="soc-media-box">
           <strong>Favicon</strong>
@@ -1799,7 +1863,7 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
             ? <img src={form.faviconUrl} alt="Favicon preview" className="soc-media-preview sq" />
             : <span className="small muted">No favicon yet — the browser tab shows a default icon.</span>}
           <span className="small muted">Square .png or .svg, recommended 512×512.</span>
-          <ImageUpload slug={slug} value={form.faviconUrl} onChange={(url) => setForm({ ...form, faviconUrl: url })} label="Upload" />
+          <ImageUpload slug={slug} kind="favicon" value={form.faviconUrl} onChange={(url) => setForm({ ...form, faviconUrl: url })} label="Upload" />
         </div>
         <Field label="Logo text"><input className="input" name="logoText" value={form.logoText} onChange={(e) => setForm({ ...form, logoText: e.target.value })} placeholder={t.name} /></Field>
         <Field label="Hero title"><input className="input" name="heroTitle" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder={`Grow your accounts with ${t.name}…`} /></Field>
@@ -1830,7 +1894,7 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
       <Field label="SEO description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => setForm({ ...form, seoDescription: e.target.value })} placeholder="Buy Instagram followers, TikTok views, YouTube subscribers at honest prices. Fast delivery, secure payments accepted." /></Field>
       <div className="grid grid-2">
         <Field label="SEO keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => setForm({ ...form, seoKeywords: e.target.value })} placeholder="smm panel, instagram followers, tiktok views" /></Field>
-        <Field label="Share image (OG image)"><ImageUpload slug={slug} value={form.ogImageUrl} onChange={(url) => setForm({ ...form, ogImageUrl: url })} label="Upload share image" /></Field>
+        <Field label="Share image (OG image)"><ImageUpload slug={slug} value={form.ogImageUrl} onChange={(url) => setForm({ ...form, ogImageUrl: url })} kind="share image" label="Upload share image" /></Field>
       </div>
       </div>
     </Collapsible>
@@ -2714,7 +2778,7 @@ function PagesAdmin({ data, run, err, slug, mode, go }: {
           <Field label="Excerpt (short summary shown in the blog list)">
             <textarea className="input" name="excerpt" rows={2} value={form.excerpt}
               onChange={(e) => setForm({ ...form, excerpt: e.target.value })} /></Field>
-          <Field label="Cover image"><ImageUpload slug={slug} value={form.coverUrl}
+          <Field label="Cover image"><ImageUpload slug={slug} kind="cover" value={form.coverUrl}
             onChange={(url) => setForm({ ...form, coverUrl: url })} label="Upload cover" /></Field>
         </>}
         <Field label="Body (plain text, blank line = new paragraph)">
@@ -2752,10 +2816,7 @@ function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e
   const [page, setPage] = useState(0); const [topPage, setTopPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
     <div className="grid grid-4">
-      {[["Platform wallet", money(data.tenant.platform_balance)],
-        ["Panel price", "Free — no activation fee"],
-        ["Status", "Live — free to sell"],
-        ["Commission", `${w.commissionPct ?? 5}% on completed`]].map(([k, v]) => (
+      {[["Platform wallet", money(data.tenant.platform_balance)]].map(([k, v]) => (
         <div key={String(k)} className="card"><div className="small muted">{k}</div><div className="stat-num">{String(v)}</div></div>
       ))}
     </div>

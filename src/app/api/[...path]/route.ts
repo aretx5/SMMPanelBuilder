@@ -14,7 +14,7 @@ import {
 import { id, token, sha256, hashPassword, verifyPassword, newTotpSecret, verifyTotp, decryptSecret } from "@/lib/crypto";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { toMicro, fromMicro, formatDisplayMoney } from "@/lib/money";
-import { storageConfigured, storagePut, storageGet } from "@/lib/storage";
+import { storageConfigured, storagePut, storageGet, storageDelete } from "@/lib/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -130,7 +130,7 @@ function permissionForAction(action: string): string {
   if (action.startsWith("a.coupon")) return "promocodes";
   if (action.startsWith("a.popup")) return "popups";
   if (action === "a.announce") return "announcements";
-  if (action === "a.appearance") return "appearance";
+  if (action === "a.appearance" || action.startsWith("a.media")) return "appearance";
   if (action === "a.integrations" || action.startsWith("a.integration")) return "integrations";
   if (action.startsWith("a.ticket") || action.startsWith("a.canned")) return "tickets";
   if (action.startsWith("a.child")) return "child_panels";
@@ -390,7 +390,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         query("SELECT d.*,u.email AS customer_email FROM drip_orders d JOIN users u ON u.id=d.user_id WHERE d.tenant_id=$1 ORDER BY d.created_at DESC LIMIT 200", [tenant.id]),
       ]);
       const msgs = tickets.length ? await query("SELECT * FROM ticket_messages WHERE ticket_id = ANY($1) ORDER BY created_at", [tickets.map((t) => t.id)]) : [];
-      const [orderEvents, providerLogs, popups, pages, managers, topProviders, childPanels, platformTx, topups, wallet, activationFee, impersonation, customPriceRows, topUsers] = await Promise.all([
+      const [orderEvents, providerLogs, popups, pages, managers, topProviders, childPanels, platformTx, topups, wallet, activationFee, impersonation, customPriceRows, topUsers, media] = await Promise.all([
         query("SELECT * FROM order_events WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 200", [tenant.id]),
         query("SELECT * FROM provider_logs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50", [tenant.id]),
         query("SELECT * FROM popups WHERE tenant_id=$1 ORDER BY created_at DESC", [tenant.id]),
@@ -406,6 +406,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         sessionInfo(req),
         query("SELECT * FROM user_service_prices WHERE tenant_id=$1 ORDER BY user_id,service_id", [tenant.id]).catch(() => []),
         topUsersFor(s(tenant.id)),
+        query(`SELECT id,kind,mime,coalesce(nullif(name,''),'Uploaded image') AS name,created_at,
+          '/api/media/' || id AS url FROM media_assets WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 500`, [tenant.id])
+          .catch(() => query(`SELECT id,kind,mime,'Uploaded image' AS name,created_at,
+          '/api/media/' || id AS url FROM media_assets WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 500`, [tenant.id]).catch(() => [])),
       ]);
       const customerRows = strip(customers);
       let cannedReplies: string[] = [];
@@ -413,7 +417,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
       let notificationMatrix: Record<string, unknown> = {};
       try { notificationMatrix = JSON.parse(s(tenant.notification_matrix) || "{}"); } catch { notificationMatrix = {}; }
       return json({ tenant: publicTenant(tenant), customers: customerRows, users: customerRows,
-        customPrices: customPriceRows.map(publicCustomPrice), topUsers,
+        customPrices: customPriceRows.map(publicCustomPrice), topUsers, media: strip(media),
         providers: strip(providers), services: strip(services),
         categories: strip(categories), orders: strip(orders), payments: strip(payments), coupons: strip(coupons),
         tickets: strip(tickets), ticketMessages: strip(msgs), stats, daily: strip(daily),
@@ -1062,6 +1066,12 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         return { ok: true };
       }
       case "a.category-delete": await query("DELETE FROM categories WHERE id=$1 AND tenant_id=$2", [s(b.categoryId), tid]); return { ok: true };
+      case "a.category-icon": {
+        const iconUrl = /^(https?:\/\/|\/)/.test(s(b.iconUrl)) ? s(b.iconUrl).slice(0, 500) : "";
+        const rows = await query("UPDATE categories SET icon_url=$1 WHERE id=$2 AND tenant_id=$3 RETURNING id", [iconUrl, s(b.categoryId), tid]);
+        if (!rows.length) throw new HttpError(404, "Category not found.");
+        return { ok: true };
+      }
       case "a.category-reorder": {
         const ids = Array.isArray(b.categoryIds) ? b.categoryIds.map(s).slice(0, 200) : [];
         for (let i = 0; i < ids.length; i++) {
@@ -1074,15 +1084,17 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         if (!s(b.name).trim() || !Number.isFinite(rate) || rate < 0) throw new HttpError(400, "Service name and a valid price are required.");
         const fields = [tid, s(b.categoryId) || null, s(b.name).trim(), s(b.description), rate.toFixed(6), (Number(b.cost) || 0).toFixed(6), min, max, s(b.avgTime), s(b.kind) === "custom" ? "custom" : "standard", s(b.packages), s(b.status) === "disabled" ? "disabled" : "active",
           b.refillEnabled !== false, b.cancelEnabled !== false, b.dripEnabled !== false,
-          ["default", "package", "subscription", "custom"].includes(s(b.serviceType)) ? s(b.serviceType) : "default"];
+          ["default", "package", "subscription", "custom"].includes(s(b.serviceType)) ? s(b.serviceType) : "default",
+          ["camera","music","play","like","heart","star","users","eye","chat","globe"].includes(s(b.icon)) ? s(b.icon) : "star",
+          /^(https?:\/\/|\/)/.test(s(b.iconUrl)) ? s(b.iconUrl).slice(0, 500) : ""];
         if (b.serviceId) {
           const upd = await query(`UPDATE services SET category_id=$2,name=$3,description=$4,rate_per_1000=$5,cost_per_1000=$6,min_qty=$7,max_qty=$8,avg_time=$9,kind=$10,packages=$11,status=$12,
-              refill_enabled=$13,cancel_enabled=$14,drip_enabled=$15,service_type=$16
-            WHERE id=$17 AND tenant_id=$1 RETURNING id`, [...fields, s(b.serviceId)]);
+              refill_enabled=$13,cancel_enabled=$14,drip_enabled=$15,service_type=$16,icon=$17,icon_url=$18
+            WHERE id=$19 AND tenant_id=$1 RETURNING id`, [...fields, s(b.serviceId)]);
           if (!upd.length) throw new HttpError(404, "Service not found on this panel.");
         } else {
-          await query(`INSERT INTO services(id,tenant_id,category_id,name,description,rate_per_1000,cost_per_1000,min_qty,max_qty,avg_time,kind,packages,status,refill_enabled,cancel_enabled,drip_enabled,service_type)
-            VALUES($17,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, [...fields, id()]);
+          await query(`INSERT INTO services(id,tenant_id,category_id,name,description,rate_per_1000,cost_per_1000,min_qty,max_qty,avg_time,kind,packages,status,refill_enabled,cancel_enabled,drip_enabled,service_type,icon,icon_url)
+            VALUES($19,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`, [...fields, id()]);
         }
         return { ok: true };
       }
@@ -1294,10 +1306,33 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         const key = `media/${tid}/${mid}`;
         const inBucket = await storagePut(key, Buffer.from(m[2], "base64"), m[1]);
         // Bucket when configured; Neon data_url fallback so uploads never break.
-        await query("INSERT INTO media_assets(id,tenant_id,kind,mime,data_url,storage_key) VALUES($1,$2,$3,$4,$5,$6)",
-          [mid, tid, s(b.kind) || "image", m[1], inBucket ? "" : dataUrl, inBucket ? key : ""]);
+        await query("INSERT INTO media_assets(id,tenant_id,kind,mime,data_url,storage_key,name) VALUES($1,$2,$3,$4,$5,$6,$7)",
+          [mid, tid, s(b.kind).slice(0, 40) || "image", m[1], inBucket ? "" : dataUrl, inBucket ? key : "",
+           s(b.name).trim().slice(0, 160) || "Uploaded image"])
+          .catch(() => query("INSERT INTO media_assets(id,tenant_id,kind,mime,data_url,storage_key) VALUES($1,$2,$3,$4,$5,$6)",
+            [mid, tid, s(b.kind).slice(0, 40) || "image", m[1], inBucket ? "" : dataUrl, inBucket ? key : ""]));
         await audit(s(user.id), tid, "media.upload", m[1]);
         return { ok: true, url: `/api/media/${mid}`, bucketConfigured: storageConfigured(), bucketUsed: inBucket };
+      }
+      case "a.media-list-refresh": return { ok: true };
+      case "a.media-delete": {
+        const mid = s(b.mediaId);
+        const asset = await one("SELECT id,storage_key FROM media_assets WHERE id=$1 AND tenant_id=$2", [mid, tid]);
+        if (!asset) throw new HttpError(404, "Image not found in your Library.");
+        const url = `/api/media/${mid}`;
+        const usage = await query(`SELECT 'Panel logo / favicon / share image' AS place FROM tenants
+            WHERE id=$2 AND (logo_url=$1 OR favicon_url=$1 OR og_image_url=$1 OR service_settings_json LIKE '%' || $1 || '%')
+          UNION ALL SELECT 'Service icon: ' || name FROM services WHERE tenant_id=$2 AND icon_url=$1
+          UNION ALL SELECT 'Category icon: ' || name FROM categories WHERE tenant_id=$2 AND icon_url=$1
+          UNION ALL SELECT 'Payment logo: ' || name FROM payment_methods WHERE tenant_id=$2 AND logo_url=$1
+          UNION ALL SELECT 'Page/blog cover: ' || title FROM tenant_pages WHERE tenant_id=$2 AND cover_url=$1
+          LIMIT 20`, [url, tid]).catch(() => []);
+        if (usage.length && !b.force)
+          return { ok: false, inUse: usage.map((u) => s(u.place)) };
+        await query("DELETE FROM media_assets WHERE id=$1 AND tenant_id=$2", [mid, tid]);
+        if (s(asset.storage_key)) await storageDelete(s(asset.storage_key));
+        await audit(s(user.id), tid, "media.delete", mid);
+        return { ok: true, wasInUse: usage.map((u) => s(u.place)) };
       }
       case "a.appearance": {
         const landing = ["classic", "centered", "shop", "bold", "minimal", "split"].includes(s(b.landingLayout)) ? s(b.landingLayout) : "";

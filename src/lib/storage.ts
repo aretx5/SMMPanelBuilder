@@ -72,3 +72,12 @@ export async function storageGet(key: string): Promise<Buffer | null> {
     return Buffer.from(await res.arrayBuffer());
   } catch { return null; }
 }
+
+export async function storageDelete(key: string): Promise<boolean> {
+  if (!storageConfigured() || !key) return false;
+  try {
+    const bucket = await resolveBucket();
+    const res = await signed("DELETE", `/${bucket}/${key}`);
+    return res.ok || res.status === 404;
+  } catch { return false; }
+}
