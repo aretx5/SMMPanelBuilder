@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, Images, Upload, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, Images, Upload, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2, Lock, Crown } from "lucide-react";
 import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, askConfirm, notify, SubHead, SettingRow, SwitchRow, DisplayCurrencyProvider, useDisplayCurrency, FundsSheet, MoneyInput, SearchField, type R } from "./ui";
 import { formatDisplayMoney } from "@/lib/money";
 /** Provider balances are in the provider's own currency — never convert them. */
@@ -91,7 +91,7 @@ export function Admin({ slug }: { slug: string }) {
         {tab === "providers" && <Providers data={data} run={run} err={err} ok={ok} />}
         {tab === "services" && <Services data={data} run={run} err={err} />}
         {tab === "coupons" && <Coupons data={data} run={run} err={err} />}
-        {tab === "tickets" && <Tickets data={data} run={run} err={err} />}
+        {tab === "tickets" && <Tickets data={data} run={run} err={err} slug={slug} reload={reload} />}
         {tab === "drip" && <DripAdmin data={data} run={run} err={err} />}
         {tab === "announce" && <Announcements data={data} run={run} err={err} ok={ok} />}
         {tab === "appearance" && <Appearance data={data} run={run} err={err} slug={slug} />}
@@ -109,7 +109,7 @@ export function Admin({ slug }: { slug: string }) {
         {(tab === "extra-pages" || tab === "pages") && <PagesAdmin data={data} run={run} err={err} slug={slug} mode="pages" go={setTab} />}
         {tab === "seo-blog" && <PagesAdmin data={data} run={run} err={err} slug={slug} mode="blog" go={setTab} />}
         {tab === "services-settings" && <ServicesSettings data={data} run={run} err={err} />}
-        {tab === "wallet" && <WalletCommission data={data} run={run} err={err} slug={slug} />}
+        {tab === "wallet" && <WalletPlans data={data} run={run} err={err} slug={slug} />}
         {tab === "api" && <ApiDocs data={data} slug={slug} run={run} err={err} ok={ok} />}
         {tab === "settings" && <Settings data={data} run={run} err={err} ok={ok} go={setTab} />}
         <FundsSheet open={fundsSheet} onClose={() => setFundsSheet(false)}
@@ -130,6 +130,71 @@ function parseJsonish<T>(v: unknown, fallback: T): T {
   return v as T;
 }
 const slugify = (v: string) => v.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+/** Premium = tenant.is_premium (and premium_until not in the past). */
+function isPremiumTenant(t: R): boolean {
+  const flag = t?.is_premium === true || t?.is_premium === 1 || t?.is_premium === "true";
+  if (!flag) return false;
+  if (t?.premium_until && new Date(String(t.premium_until)).getTime() <= Date.now()) return false;
+  return true;
+}
+const PREMIUM_PRICE = 0.99;
+function PremiumUpgradeBtn({ data, run, err, label }: { data: R; run: Run; err: (e: unknown) => void; label?: string }) {
+  const [busy, setBusy] = useState(false);
+  const balance = Number(data.tenant.platform_balance ?? 0);
+  const premium = isPremiumTenant(data.tenant);
+  return (<span style={{ display: "grid", gap: 6, justifyItems: "start" }}>
+    <BusyBtn busy={busy} busyLabel="Processing Request" onClick={async () => {
+      if (!(await askConfirm(`Buy Premium for $0.99 / 30 days? It is charged from your platform wallet (balance ${money(balance)}).`))) return;
+      setBusy(true);
+      try { await run({ action: "a.premium-buy" }, "Premium is active for 30 days."); }
+      catch (ex) { err(ex); } finally { setBusy(false); }
+    }}><Crown size={16} aria-hidden /> {label ?? (premium ? "Renew Premium — $0.99 / 30 days" : "Upgrade to Premium — $0.99 / 30 days")}</BusyBtn>
+    {balance < PREMIUM_PRICE && <span className="small" style={{ color: "var(--red)", fontWeight: 700 }}>
+      Platform wallet balance {money(balance)} is below $0.99 — top up in Profile / Wallet first.</span>}
+  </span>);
+}
+/** Premium-gated branding/security block: disabled + lock + Upgrade when free. */
+function PremiumLock({ data, run, err, title, children }: {
+  data: R; run: Run; err: (e: unknown) => void; title: string; children: React.ReactNode;
+}) {
+  if (isPremiumTenant(data.tenant)) return <>{children}</>;
+  return (<div style={{ display: "grid", gap: 12 }}>
+    <div className="toast" style={{ margin: 0, display: "grid", gap: 8 }}>
+      <strong className="row" style={{ gap: 8 }}><Lock size={16} aria-hidden /> {title} is a Premium feature</strong>
+      <span className="small muted">Free panels keep the default branding. Upgrade to edit this — $0.99 / 30 days from your platform wallet.</span>
+      <PremiumUpgradeBtn data={data} run={run} err={err} />
+    </div>
+    <fieldset disabled aria-disabled style={{ border: 0, margin: 0, padding: 0, opacity: 0.55 }}>{children}</fieldset>
+  </div>);
+}
+const FREE_FEATURES = ["Up to 1,000 services", "Fast support", "“Built on SmmBuild” watermark"];
+const PREMIUM_FEATURES = ["Unlimited services", "No branding / watermark", "Edit branding (logo, logo text, favicon, OG image)",
+  "IP / country blacklist", "Priority support"];
+function PlanComparison({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
+  const premium = isPremiumTenant(data.tenant);
+  const card = (name: string, price: string, features: string[], current: boolean) => (
+    <article className="card" style={current ? { outline: "2px solid var(--accent)" } : undefined}>
+      <div className="spread"><h3 style={{ fontSize: "1.2rem" }}>{name}</h3>
+        {current && <span className="chip chip-ok">Current plan</span>}</div>
+      <p className="stat-num" style={{ margin: "8px 0" }}>{price}</p>
+      <ul className="muted small" style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 6 }}>
+        {features.map((f) => <li key={f}>{f}</li>)}
+      </ul>
+    </article>);
+  return (<section style={{ display: "grid", gap: 12 }}>
+    <div className="spread"><h3 style={{ fontSize: "1.2rem" }}>Free vs Premium</h3>
+      <span className="chip">{premium
+        ? `Premium${data.tenant.premium_until ? ` until ${dateStr(data.tenant.premium_until)}` : ""}` : "Free plan"}</span></div>
+    <div className="grid grid-2">
+      {card("Free", "$0", FREE_FEATURES, !premium)}
+      {card("Premium", "$0.99 / 30 days", PREMIUM_FEATURES, premium)}
+    </div>
+    <PremiumUpgradeBtn data={data} run={run} err={err} label={premium ? "Renew Premium — $0.99 / 30 days" : "Buy Premium — $0.99 / 30 days"} />
+    <p className="small muted" style={{ margin: 0 }}>Charged from your platform wallet. The wallet only pays for Premium and announcements — there is no commission on orders.</p>
+  </section>);
+}
+
 
 /** Control Panel destinations -> sub-page title (back arrow returns to the list). */
 const CONTROL_TITLES: Record<string, string> = {
@@ -274,7 +339,7 @@ const SEARCH_INDEX: [string, string, string][] = [
   ["add user customer balance", "customers", "Users"], ["add service price", "services", "Services"],
   ["provider api key import", "providers", "Providers"], ["promocode coupon", "coupons", "Promocodes"],
   ["domain subdomain dns", "domain", "Domain"], ["manager permissions", "managers", "Managers"],
-  ["child panel sell", "child-panels", "Child Panels"], ["wallet commission top up", "wallet", "My Wallet"],
+  ["child panel sell", "child-panels", "Child Panels"], ["wallet premium plan top up announcement charges", "wallet", "Profile / Wallet & Premium"],
   ["announcement banner", "announce", "Announcements"], ["popup pop-up", "popups", "Pop-ups"],
   ["faq canned replies support", "support-faq", "Support & FAQ"], ["language currency", "language", "Language & Currency"],
   ["api key reseller", "api", "API Settings"], ["notifications matrix", "notifications", "Notifications"],
@@ -320,7 +385,7 @@ function Dashboard({ data, go }: { data: R; go: (t: string) => void }) {
         if (pr.balance != null && Number(pr.balance) < Number(pr.low_balance_threshold ?? 5))
           alerts.push([`Provider ${pr.name} balance is low (${money(pr.balance)})`, "providers"]);
       });
-      if (data.wallet?.lowBalance) alerts.push(["Platform wallet is low — top up so commission can deduct", "wallet"]);
+      if (data.wallet?.lowBalance) alerts.push(["Platform wallet is low — top up for Premium and announcements", "wallet"]);
       return alerts.length ? <div className="card"><h2 style={{ fontSize: "1.15rem", marginBottom: 8 }}>Needs attention</h2>
         <div style={{ display: "grid", gap: 8 }}>{alerts.map(([label, tab]) => (
           <button key={label} className="btn" style={{ justifyContent: "space-between" }} onClick={() => go(tab)}>
@@ -419,9 +484,9 @@ function Orders({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
       </select></Field>
       <div style={{ alignSelf: "end", marginBottom: 14 }}>
         <button className="btn" onClick={() => downloadCsv("orders.csv",
-          [["id", "date", "customer", "service", "link", "qty", "charge", "cost", "profit", "commission", "status", "provider_order"],
+          [["id", "date", "customer", "service", "link", "qty", "charge", "cost", "profit", "status", "provider_order"],
            ...orders.map((o) => [o.id, o.created_at, o.customer_email, o.service_name, o.link, o.quantity, o.charge, o.cost,
-             (Number(o.charge) - Number(o.cost)).toFixed(6), o.commission_amount ?? 0, o.status, o.provider_order_id ?? ""])])}>Export CSV</button>
+             (Number(o.charge) - Number(o.cost)).toFixed(6), o.status, o.provider_order_id ?? ""])])}>Export CSV</button>
       </div>
     </div>
     {orders.length === 0 ? <Empty title="No orders here." /> : (
@@ -446,12 +511,11 @@ function Orders({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
                   {e.detail && <div className="muted">{e.detail}</div>}</div>)}
             </div>}</td>
           <td className="tnum">{money(o.charge)}<div className="small muted">cost {money(o.cost)}</div>
-            <div className="small" style={{ color: "var(--green)", fontWeight: 700 }}>profit {money(Number(o.charge) - Number(o.cost))}</div>
-            {Number(o.commission_amount) > 0 && <div className="small muted">commission {money(o.commission_amount)}</div>}</td>
+            <div className="small" style={{ color: "var(--green)", fontWeight: 700 }}>profit {money(Number(o.charge) - Number(o.cost))}</div></td>
           <td><StatusChip status={o.status} /></td>
           <td><div className="row">
             {!["completed", "canceled", "partial"].includes(o.status) && <>
-              <button className="btn btn-sm btn-primary" onClick={() => act({ action: "a.order-complete", orderId: o.id }, "Order completed. Commission applied if your plan has one.")}>Mark completed</button>
+              <button className="btn btn-sm btn-primary" onClick={() => act({ action: "a.order-complete", orderId: o.id }, "Order completed.")}>Mark completed</button>
               <button className="btn btn-sm" onClick={() => act({ action: "a.order-status", orderId: o.id, status: "in_progress" }, "Marked in progress.")}>In progress</button>
               {o.provider_order_id && <button className="btn btn-sm" onClick={() => act({ action: "a.order-sync", orderId: o.id }, "Status synced from provider.")}>Sync</button>}
               <button className="btn btn-sm" onClick={() => void askConfirm("Resend this order to its provider? Only do this after checking it did not already start there.").then(ok => { if (ok) void act({ action: "a.order-resend", orderId: o.id }, "Order resent."); })}>Resend</button>
@@ -800,12 +864,47 @@ function UserProfile({ data, c, act, isOnline, onBack, onManage }: {
 
 function Transactions({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const [filter, setFilter] = useState("all"); const [search, setSearch] = useState(""); const [page, setPage] = useState(0);
+  const [view, setView] = useState<"all" | "recovery">("all"); const [recPage, setRecPage] = useState(0);
   const act = async (b: R, m: string) => { try { await run(b, m); } catch (e) { err(e); } };
   const all: R[] = data.payments ?? [];
+  const proofOf = (p: R) => String(p.proof_url || p.proof || "");
+  const txnOf = (p: R) => String(p.txn_id || p.transaction_id || p.txnId || "");
+  const recovery = all.filter((p: R) => p.status === "pending" && (proofOf(p) || txnOf(p)));
   const payments = all.filter((p: R) =>
-    (filter === "all" || p.status === filter) && `${p.customer_email} ${p.method} ${p.proof}`.toLowerCase().includes(search.toLowerCase()));
+    (filter === "all" || p.status === filter) && `${p.customer_email} ${p.method} ${p.proof} ${txnOf(p)}`.toLowerCase().includes(search.toLowerCase()));
+  const proofNode = (p: R) => {
+    const proof = proofOf(p);
+    if (/^(https?:\/\/|data:image\/)/.test(proof)) return (<span style={{ display: "grid", gap: 6, justifyItems: "start" }}>
+      <img src={proof} alt="Payment proof" style={{ maxWidth: 220, maxHeight: 220, borderRadius: 12, border: "1px solid var(--line)" }} />
+      <a className="btn btn-sm" href={proof} target="_blank" rel="noreferrer">Open proof</a></span>);
+    return proof ? <span style={{ overflowWrap: "anywhere" }}>{proof}</span> : <span className="muted">No proof attached</span>;
+  };
   return (<div className="card">
       <PageHead title="Transactions" desc="Customer payments. Manual: check the proof, then approve. Gateway payments credit automatically." />
+      <div className="row" role="tablist" aria-label="Transactions view" style={{ marginBottom: 14 }}>
+        <button type="button" role="tab" aria-selected={view === "all"} className={`btn btn-sm${view === "all" ? " btn-primary" : ""}`}
+          onClick={() => setView("all")}>All transactions</button>
+        <button type="button" role="tab" aria-selected={view === "recovery"} className={`btn btn-sm${view === "recovery" ? " btn-primary" : ""}`}
+          onClick={() => setView("recovery")}>Recovery / proof payments ({recovery.length})</button>
+      </div>
+      {view === "recovery" && (<section aria-label="Recovery / proof payments" style={{ display: "grid", gap: 12, marginBottom: 16 }}>
+        <div><h3 style={{ fontSize: "1.15rem", margin: 0 }}>Recovery / proof payments</h3>
+          <p className="muted small" style={{ margin: "4px 0 0" }}>Pending payments where the customer submitted a transaction ID or proof. Check it against your account, then approve or reject. Approval credits exactly once.</p></div>
+        {recovery.length === 0 ? <Empty title="No pending proof payments." body="When a customer submits proof, it appears here for approval." />
+        : recovery.slice(recPage * 10, recPage * 10 + 10).map((p: R) => (
+          <article key={p.id} className="card card-flat" style={{ padding: 16, display: "grid", gap: 10 }}>
+            <div className="spread"><div><strong>{money(p.amount)}</strong> · {p.method}
+              <div className="small muted">{p.customer_email} · {dateStr(p.created_at)}</div></div>
+              <StatusChip status={p.status} /></div>
+            {txnOf(p) && <div className="small">Transaction ID: <code style={{ overflowWrap: "anywhere" }}>{txnOf(p)}</code> <CopyBtn text={txnOf(p)} /></div>}
+            <div className="small">{proofNode(p)}</div>
+            <div className="row">
+              <button className="btn btn-sm btn-primary" onClick={() => void askConfirm(`Approve ${money(p.amount)} for ${p.customer_email}?`).then(ok => { if (ok) void act({ action: "a.payment-approve", paymentId: p.id }, "Payment approved and credited."); })}>Approve</button>
+              <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Reject ${money(p.amount)} from ${p.customer_email}?`).then(ok => { if (ok) void act({ action: "a.payment-reject", paymentId: p.id }, "Payment rejected."); })}>Reject</button>
+            </div>
+          </article>))}
+        <Pager page={recPage} setPage={setRecPage} total={recovery.length} />
+      </section>)}
       <p className="muted small">Manual: check the proof, then approve. Gateway payments credit automatically by verified webhook. Approval credits exactly once.</p>
       <div className="grid grid-3">
         <Field label="Search transactions"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Customer, method, proof…" /></Field>
@@ -1244,37 +1343,106 @@ function Coupons({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
   </div>);
 }
 
-function Tickets({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
+function Tickets({ data, run, err, slug, reload }: {
+  data: R; run: Run; err: (e: unknown) => void; slug: string; reload: () => Promise<void>;
+}) {
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState("all"); const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
+  const [lastSync, setLastSync] = useState("");
+  const [newIds, setNewIds] = useState<Set<string>>(new Set());
+  const seenRef = useRef<Set<string> | null>(null);
   const msgs: R[] = data.ticketMessages ?? [];
   const act = async (b: R, m: string) => { try { await run(b, m); } catch (e) { err(e); } };
-  const tickets: R[] = (data.tickets ?? []).filter((t: R) =>
-    (filter === "all" || t.status === filter || t.priority === filter || t.category === filter) &&
+  // Live updates: poll a.poll every 5s, then refresh admin data in place (no page reload).
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => {
+      try { await action({ action: "a.poll", slug }); } catch { /* reload below still refreshes */ }
+      if (!alive) return;
+      try { await reload(); if (alive) setLastSync(new Date().toLocaleTimeString("en-GB")); } catch { /* keep last data */ }
+    };
+    const id = setInterval(() => { void tick(); }, 5000);
+    return () => { alive = false; clearInterval(id); };
+  }, [slug, reload]);
+  // Highlight customer messages that arrive after first render.
+  useEffect(() => {
+    const ids = msgs.map((m) => String(m.id));
+    if (seenRef.current === null) { seenRef.current = new Set(ids); return; }
+    const fresh = msgs.filter((m) => !seenRef.current!.has(String(m.id)) && m.author_role !== "admin");
+    ids.forEach((id) => seenRef.current!.add(id));
+    if (fresh.length) setNewIds((prev) => new Set([...prev, ...fresh.map((m) => String(m.id))]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [msgs.map((m) => String(m.id)).join(",")]);
+  const allTickets: R[] = data.tickets ?? [];
+  const solved = (t: R) => t.status === "solved" || t.status === "closed" || t.status === "recovered";
+  const stats = data.ticketStats ?? {};
+  const statCards: [string, number][] = [
+    ["Total tickets", Number(stats.total ?? allTickets.length)],
+    ["Pending", Number(stats.pending ?? allTickets.filter((t) => !solved(t)).length)],
+    ["Recovered (Solved)", Number(stats.recovered ?? allTickets.filter(solved).length)],
+  ];
+  const tickets: R[] = allTickets.filter((t: R) =>
+    (filter === "all" || t.status === filter || t.priority === filter || t.category === filter
+      || (filter === "pending" && !solved(t)) || (filter === "solved" && solved(t))) &&
     `${t.subject} ${t.customer_email}`.toLowerCase().includes(search.toLowerCase()));
   return (<div style={{ display: "grid", gap: 14 }}>
+    <div className="grid grid-3">
+      {statCards.map(([k, v]) => (
+        <div key={k} className="card"><div className="small muted">{k}</div><div className="stat-num">{v}</div></div>
+      ))}
+    </div>
     <div className="card"><div className="grid grid-2">
-      <Field label="Search tickets"><input className="input" name="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Subject or customer…" /></Field>
-      <Field label="Filter"><select className="input" name="filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
-        <option value="all">All tickets</option><option value="open">Open</option><option value="answered">Answered</option>
-        <option value="closed">Closed</option><option value="urgent">Urgent</option><option value="high">High priority</option>
+      <Field label="Search tickets"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Subject or customer…" /></Field>
+      <Field label="Filter"><select className="input" name="filter" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(0); }}>
+        <option value="all">All tickets</option><option value="pending">Pending</option><option value="open">Open</option>
+        <option value="answered">Answered</option><option value="solved">Recovered (Solved)</option>
+        <option value="urgent">Urgent</option><option value="high">High priority</option>
         <option value="order">Order</option><option value="payment">Payment</option><option value="account">Account</option>
       </select></Field>
-    </div></div>
+    </div>
+    <p className="small muted" style={{ margin: "10px 0 0" }} role="status">
+      <span aria-hidden>●</span> Live — new messages appear automatically every 5 seconds{lastSync ? ` · last checked ${lastSync}` : ""}.</p></div>
     {tickets.length === 0 ? <div className="card"><Empty title="No tickets here." body="Customer support requests appear here." /></div> :
-    tickets.slice(page * 10, page * 10 + 10).map((t: R) => (
-      <article key={t.id} className="card">
-        <div className="spread"><div><strong>{t.subject}</strong>
+    tickets.slice(page * 10, page * 10 + 10).map((t: R) => {
+      const thread = msgs.filter((m) => m.ticket_id === t.id);
+      const hasNew = thread.some((m) => newIds.has(String(m.id)));
+      return (
+      <article key={t.id} className="card" style={hasNew ? { outline: "2px solid var(--accent)" } : undefined}>
+        <div className="spread"><div><strong>{t.subject}</strong>{hasNew && <span className="chip chip-accent" style={{ marginLeft: 8 }}>New message</span>}
           <div className="small muted">{t.customer_email} · {dateStr(t.created_at)}</div></div>
           <span className="row"><span className="chip">{t.category || "general"}</span>
-            <span className="chip">{t.priority || "normal"}</span><StatusChip status={t.status} /></span></div>
-        <div style={{ display: "grid", gap: 8, margin: "12px 0" }}>
-          {msgs.filter((m) => m.ticket_id === t.id).map((m) => (
-            <div key={m.id} className="toast" style={{ margin: 0, background: m.author_role === "admin" ? "var(--accent-soft)" : "var(--surface2)" }}>
-              <strong className="small">{m.author_role === "admin" ? "You" : "Customer"} · {dateStr(m.created_at)}</strong><div>{m.body}</div></div>))}
+            <span className="chip">{t.priority || "normal"}</span><StatusChip status={solved(t) ? "solved" : t.status} /></span></div>
+        <div aria-live="polite" ref={(el) => { if (el && hasNew) el.scrollTop = el.scrollHeight; }}
+          style={{ display: "grid", gap: 10, margin: "12px 0", padding: 14, borderRadius: 18,
+            background: "var(--paper)", border: "1px solid var(--line)", maxHeight: 440, overflowY: "auto" }}>
+          {thread.map((m) => {
+            const mine = m.author_role === "admin"; // support = right, customer = left
+            const isNew = newIds.has(String(m.id));
+            return (
+            <div key={m.id} style={{ display: "flex", gap: 8, alignItems: "flex-end",
+              flexDirection: mine ? "row-reverse" : "row" }}>
+              <span aria-hidden style={{ flex: "0 0 auto", width: 30, height: 30, borderRadius: "50%",
+                display: "grid", placeItems: "center", fontSize: 12, fontWeight: 800,
+                background: mine ? "var(--accent)" : "var(--surface2)", color: mine ? "var(--accent-ink)" : "var(--ink)",
+                border: "1px solid var(--line)" }}>{mine ? "S" : String(t.customer_email || "C").slice(0, 1).toUpperCase()}</span>
+              <div style={{ maxWidth: "78%", padding: "9px 13px",
+                borderRadius: mine ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
+                background: mine ? "var(--accent)" : "var(--surface)",
+                color: mine ? "var(--accent-ink)" : "var(--ink)",
+                border: mine ? "none" : "1px solid var(--line)",
+                boxShadow: "0 1px 2px rgba(0,0,0,.08)",
+                outline: isNew ? "2px solid var(--accent)" : "none", textAlign: "start" }}>
+                <div className="small" style={{ opacity: 0.85, fontWeight: 700 }}>
+                  {mine ? "Support (you)" : "Customer"} · {dateStr(m.created_at)}
+                  {isNew && <span className="chip chip-accent" style={{ marginLeft: 6 }}>New</span>}</div>
+                <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", marginTop: 2 }}>{m.body}</div>
+              </div>
+            </div>);
+          })}
+          {thread.length === 0 && <p className="small muted" style={{ margin: 0 }}>No messages yet.</p>}
         </div>
-        {t.status !== "closed" && <>
+        {!solved(t) ? <>
           {(data.cannedReplies ?? []).length > 0 && <div className="row" style={{ marginBottom: 10 }}>
             <span className="small muted">Canned:</span>
             {data.cannedReplies.map((r: string, i: number) => (
@@ -1286,14 +1454,17 @@ function Tickets({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
             await act({ action: "a.ticket-reply", ticketId: t.id, message: replies[t.id] || "" }, "Reply sent. Customer notified in-app.");
             setReplies({ ...replies, [t.id]: "" });
           }}>
-            <input className="input" style={{ flex: 1, minWidth: 200 }} name="reply" aria-label="Reply" required value={replies[t.id] || ""}
-              onChange={(e) => setReplies({ ...replies, [t.id]: e.target.value })} placeholder="Reply to customer…" />
-            <button className="btn btn-primary">Reply</button>
-            <button type="button" className="btn" onClick={() => act({ action: "a.ticket-close", ticketId: t.id }, "Ticket closed.")}>Close</button>
+            <input className="input" style={{ flex: 1, minWidth: 200, borderRadius: 999 }} name="reply" aria-label="Reply" required value={replies[t.id] || ""}
+              onChange={(e) => setReplies({ ...replies, [t.id]: e.target.value })} placeholder="Type a message…" />
+            <button className="btn btn-primary">Send</button>
+            <button type="button" className="btn" onClick={() => act({ action: "a.ticket-solved", ticketId: t.id }, "Ticket marked solved (recovered).")}>Mark solved</button>
           </form>
-        </>}
-      </article>
-    ))}
+        </> : <div className="row">
+          <span className="chip chip-ok">Recovered (Solved)</span>
+          <button type="button" className="btn" onClick={() => act({ action: "a.ticket-reopen", ticketId: t.id }, "Ticket reopened.")}>Reopen</button>
+        </div>}
+      </article>);
+    })}
     <Pager page={page} setPage={setPage} total={tickets.length} />
   </div>);
 }
@@ -1319,7 +1490,11 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
   const set = (k: string, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
   const setC = (patch: Partial<SvcCfg>) => setCfg((c) => ({ ...c, ...patch }));
   const saveGeneral = async (message = "General settings saved.") => {
-    await run({ action: "a.settings", theme: t.theme, accent: t.accent, whatsapp: t.whatsapp, telegram: t.telegram, ...form }, message);
+    // Branding is Premium: free panels always send the saved values back unchanged.
+    const branding = isPremiumTenant(t) ? {} : {
+      logoText: t.logo_text || "", logoUrl: t.logo_url || "", faviconUrl: t.favicon_url || "", ogImageUrl: t.og_image_url || "",
+    };
+    await run({ action: "a.settings", theme: t.theme, accent: t.accent, whatsapp: t.whatsapp, telegram: t.telegram, ...form, ...branding }, message);
   };
   const saveSvc = async (message: string) => {
     await run({ action: "a.service-settings", settings: svcPayload(raw, cfg) }, message);
@@ -1337,7 +1512,7 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
     identity: "Panel identity", selling: "Selling rules", registration: "Registration & maintenance",
     language: "Language & timezone", fields: "Custom Registration Fields", currency: "Currency",
     services: "Services settings", fast: "Fast order", discount: "Discount system",
-    affiliate: "Affiliate system", top10: "Top-10 users", meta: "Meta data",
+    affiliate: "Affiliate system", top10: "Top-10 users", meta: "Meta data", security: "Security — IP / country blacklist",
   };
   if (!section) return (<div>
     <SubHead title="General settings" onBack={() => go("control")} />
@@ -1374,6 +1549,10 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
         onClick={() => setSection("top10")} />
       <SettingRow icon={<Globe key="Globe" size={20} aria-hidden />} color="#4f46e5" title="Meta data"
         sub={form.seoTitle || "SEO title, description, keywords"} onClick={() => setSection("meta")} />
+      <SettingRow icon={<Ban size={20} aria-hidden />} color="#dc2626" title="Security — IP / country blacklist"
+        sub={isPremiumTenant(t) ? "Block countries and IP addresses" : "Premium feature"}
+        right={isPremiumTenant(t) ? undefined : <span className="chip"><Lock size={12} aria-hidden /> Premium</span>}
+        onClick={() => setSection("security")} />
     </div>
     <h3 className="soc-section">Panel</h3>
     <div className="soc-list">
@@ -1392,13 +1571,15 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
       <div className="grid grid-2">
         <Field label="Panel name"><input className="input" name="name" required value={form.name} onChange={(e) => set("name", e.target.value)} /></Field>
         <Field label="Panel address"><input className="input" value={t.address} disabled /></Field>
-        <Field label="Logo text (shown next to logo)"><input className="input" name="logoText" value={form.logoText} onChange={(e) => set("logoText", e.target.value)} placeholder={t.name} /></Field>
         <Field label="Support email"><input className="input" type="email" name="supportEmail" value={form.supportEmail} onChange={(e) => set("supportEmail", e.target.value)} placeholder="support@yourpanel.com" /></Field>
       </div>
-      <div className="grid grid-2">
-        <Field label="Website logo"><ImageUpload slug={t.slug} value={form.logoUrl} onChange={(url) => set("logoUrl", url)} kind="logo" label="Upload logo" /></Field>
-        <Field label="Favicon (browser tab icon)"><ImageUpload slug={t.slug} value={form.faviconUrl} onChange={(url) => set("faviconUrl", url)} kind="favicon" label="Upload favicon" /></Field>
-      </div>
+      <PremiumLock data={data} run={run} err={err} title="Branding (logo, logo text, favicon)">
+        <div className="grid grid-2">
+          <Field label="Logo text (shown next to logo)"><input className="input" name="logoText" value={form.logoText} onChange={(e) => set("logoText", e.target.value)} placeholder={t.name} /></Field>
+          <Field label="Website logo"><ImageUpload slug={t.slug} value={form.logoUrl} onChange={(url) => set("logoUrl", url)} kind="logo" label="Upload logo" /></Field>
+          <Field label="Favicon (browser tab icon)"><ImageUpload slug={t.slug} value={form.faviconUrl} onChange={(url) => set("faviconUrl", url)} kind="favicon" label="Upload favicon" /></Field>
+        </div>
+      </PremiumLock>
     </section>{saveBtn("Save", () => saveGeneral())}</>}
     {section === "selling" && <><section className="card" style={{ display: "grid", gap: 6 }}>
       <div className="grid grid-2">
@@ -1539,19 +1720,79 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
       <Field label="Meta description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => set("seoDescription", e.target.value)} placeholder="Buy Instagram followers, TikTok views and YouTube subscribers at honest prices…" /></Field>
       <div className="grid grid-2">
         <Field label="Meta keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => set("seoKeywords", e.target.value)} placeholder="smm panel, instagram followers, tiktok views" /></Field>
-        <Field label="Share image (OG image)"><ImageUpload slug={t.slug} value={form.ogImageUrl} onChange={(url) => set("ogImageUrl", url)} kind="share image" label="Upload share image" /></Field>
+        <PremiumLock data={data} run={run} err={err} title="Share image (OG image)">
+          <Field label="Share image (OG image)"><ImageUpload slug={t.slug} value={form.ogImageUrl} onChange={(url) => set("ogImageUrl", url)} kind="share image" label="Upload share image" /></Field>
+        </PremiumLock>
       </div>
     </section>{saveBtn("Save meta data", () => saveGeneral("Meta data saved."))}</>}
+    {section === "security" && <IpBlacklist data={data} run={run} err={err} />}
   </div>);
 }
+
+function IpBlacklist({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
+  const t = data.tenant;
+  const saved = parseJsonish<R>(t.ip_blacklist ?? data.ipBlacklist, {});
+  const list = (v: unknown): string => Array.isArray(v) ? v.join(", ")
+    : String(v ?? "");
+  const [countries, setCountries] = useState(list(saved.countries ?? t.blacklisted_countries ?? t.blocked_countries));
+  const [ips, setIps] = useState(list(saved.ips ?? t.blacklisted_ips ?? t.blocked_ips));
+  const [busy, setBusy] = useState(false);
+  const split = (v: string) => [...new Set(v.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
+  return (<section className="card" style={{ display: "grid", gap: 12 }}>
+    <div><h3 style={{ fontSize: "1.15rem", margin: 0 }}>IP / country blacklist</h3>
+      <p className="muted small" style={{ margin: "4px 0 0" }}>Blocked countries and IP addresses cannot register or order on your panel. Leave blank to block nobody.</p></div>
+    <PremiumLock data={data} run={run} err={err} title="IP / country blacklist">
+      <div style={{ display: "grid", gap: 6 }}>
+        <Field label="Blocked countries (2-letter codes)" hint="Comma separated, for example: PK, IN, BD">
+          <input className="input" name="countries" value={countries} spellCheck={false}
+            onChange={(e) => setCountries(e.target.value.toUpperCase())} placeholder="PK, IN, BD…" /></Field>
+        <Field label="Blocked IP addresses" hint="Comma or newline separated.">
+          <textarea className="input" name="ips" value={ips} spellCheck={false}
+            onChange={(e) => setIps(e.target.value)} placeholder="203.0.113.10, 198.51.100.4…" /></Field>
+        <div><BusyBtn busy={busy} busyLabel="Processing Request" onClick={async () => {
+          setBusy(true);
+          try {
+            await run({ action: "a.ip-blacklist", countries: split(countries).map((c) => c.toUpperCase()), ips: split(ips) },
+              "Blacklist saved.");
+          } catch (ex) { err(ex); } finally { setBusy(false); }
+        }}>Save blacklist</BusyBtn></div>
+      </div>
+    </PremiumLock>
+  </section>);
+}
+
+const GATEWAYS: { value: string; label: string; presetName: string; instructions: string }[] = [
+  { value: "razorpay", label: "Razorpay", presetName: "Razorpay",
+    instructions: "Razorpay Dashboard → Settings → API Keys: paste your Key ID (account/merchant ID) and Key Secret. Then add the callback URL below as a webhook (Settings → Webhooks) for payment.captured." },
+  { value: "easypaisa", label: "Easypaisa", presetName: "Easypaisa",
+    instructions: "Enter your Easypaisa account number/title in the account details customers see. Customers send money, then submit transaction ID / proof for your approval — or paste merchant API credentials if you have an Easypaisa merchant account and set the callback URL in the merchant portal." },
+  { value: "jazzcash", label: "JazzCash", presetName: "JazzCash",
+    instructions: "Enter your JazzCash account number/title in the account details customers see. Customers send money, then submit transaction ID / proof for your approval — or paste merchant API credentials if you have a JazzCash merchant account and set the callback URL in the merchant portal." },
+  { value: "payfast", label: "PayFast (Pakistan)", presetName: "PayFast",
+    instructions: "PayFast merchant portal → paste your Merchant ID and secured key/API credentials here, and set the callback URL below as your IPN/notify URL in the portal." },
+  { value: "cryptomus", label: "Cryptomus", presetName: "Cryptomus",
+    instructions: "Cryptomus dashboard → create a merchant/project, paste the Merchant ID and payment API key here, and set the callback URL below as the webhook (url_callback) in your project settings." },
+  { value: "paypal", label: "PayPal", presetName: "PayPal",
+    instructions: "developer.paypal.com → Apps & Credentials: paste Client ID and Secret, create a webhook pointing to the callback URL below, then paste its Webhook ID." },
+  { value: "stripe", label: "Stripe", presetName: "Card (Stripe)",
+    instructions: "Stripe Dashboard → Developers → API keys: paste the secret key. Then Developers → Webhooks: add the callback URL below and paste its signing secret (whsec_…)." },
+  { value: "crypto_gateway", label: "NOWPayments (crypto)", presetName: "Crypto (NOWPayments)",
+    instructions: "NOWPayments dashboard → Store settings: paste your API key and IPN secret. The callback URL below is sent automatically as the IPN callback for each payment." },
+  { value: "custom", label: "Custom gateway", presetName: "Custom gateway",
+    instructions: "Paste your gateway account/merchant ID and API key/secret, write the account details customers see, and set the callback URL below in your gateway dashboard if it supports webhooks. Otherwise customers submit proof and you approve manually." },
+  { value: "manual", label: "Custom manual", presetName: "",
+    instructions: "No gateway and no callback: customers pay to the account details you write, submit transaction ID / proof, and you approve in Transactions → Recovery / proof payments." },
+];
+const gatewayInfo = (g: string) => GATEWAYS.find((x) => x.value === g);
+const truthy = (v: unknown) => v === true || v === 1 || v === "true" || v === "1";
 
 function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const empty = { methodId: "", name: "", details: "", instructions: "", minAmount: "1", maxAmount: "0",
     bonusPct: "0", feePct: "0", countries: "", status: "active", gateway: "manual",
     secretKey: "", webhookSecret: "", clientId: "", clientSecret: "", webhookId: "", mode: "sandbox", logoUrl: "", accountId: "", publicKey: "",
-    apiKey: "", ipnSecret: "" };
+    apiKey: "", ipnSecret: "", requireTxnId: false, requireProof: false };
   const [form, setForm] = useState<R>(empty);
-  const [webhookUrl, setWebhookUrl] = useState("");
+  const [callback, setCallback] = useState<{ url: string; instructions: string }>({ url: "", instructions: "" });
   const act = async (b: R, m: string) => { try { const r = await run(b, m); return r; } catch (e) { err(e); } };
   const gateway = form.gateway;
   const [page, setPage] = useState(0);
@@ -1564,26 +1805,41 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         minAmount: Number(form.minAmount), maxAmount: Number(form.maxAmount),
         bonusPct: Number(form.bonusPct), feePct: Number(form.feePct) },
         form.methodId ? "Payment method updated." : "Payment method added. Customers see it in Add funds.");
-      if (r) { if (r.webhookUrl) { setWebhookUrl(r.webhookUrl); notify(`Webhook URL for your gateway dashboard:\n${r.webhookUrl}`); } setForm(empty); }
+      if (r) {
+        const url = String(r.callbackUrl || r.webhookUrl || "");
+        if (url) { setCallback({ url, instructions: String(r.instructions || gatewayInfo(gateway)?.instructions || "") });
+          notify(`Callback URL for your gateway dashboard:\n${url}`); }
+        setForm(empty);
+      }
     }}>
-      <p className="muted small">Manual: customer pays you directly, submits proof, you approve.
-        Gateway: customer pays on Stripe/PayPal/NOWPayments, verified webhook credits exactly once. Paste your own keys here — encrypted, never shown again.</p>
+      <p className="muted small">No payment methods exist by default — only methods you add here are shown to customers.
+        Manual: customer pays you directly, submits proof, you approve.
+        Gateway: customer pays on the gateway, verified callback credits exactly once. Paste your own keys here — encrypted, never shown again.</p>
+      <Field label="Built-in gateway presets" hint="Tap one to pre-fill the gateway and name, then paste your own keys/details.">
+        <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+          {GATEWAYS.map((g) => (
+            <button key={g.value} type="button" className="btn btn-sm" aria-pressed={gateway === g.value}
+              style={gateway === g.value ? { outline: "2px solid var(--accent)" } : undefined}
+              onClick={() => setForm({ ...form, gateway: g.value,
+                name: form.methodId ? form.name : (g.presetName || form.name),
+                logoUrl: g.value === "paypal" ? "preset:paypal" : g.value === "stripe" ? "preset:stripe"
+                  : g.value === "crypto_gateway" || g.value === "cryptomus" ? "preset:crypto" : form.logoUrl })}>
+              {g.label}</button>))}
+        </div>
+      </Field>
       <div className="grid grid-2">
         <Field label="Gateway"><select className="input" name="gateway" value={gateway} onChange={(e) => setForm({ ...form, gateway: e.target.value })}>
-          <option value="manual">Manual (bank, wallet, crypto, local method…)</option>
-          <option value="stripe">Stripe (instant)</option><option value="paypal">PayPal (instant)</option>
-          <option value="crypto_gateway">Crypto gateway (NOWPayments, instant)</option>
-          <option value="razorpay">Razorpay</option><option value="paystack">Paystack</option>
-          <option value="flutterwave">Flutterwave</option><option value="mercadopago">Mercado Pago</option>
-          <option value="coinbase">Coinbase Commerce</option><option value="binance_pay">Binance Pay</option>
-          <option value="perfectmoney">Perfect Money</option><option value="payeer">Payeer</option>
-          <option value="skrill">Skrill</option><option value="neteller">Neteller</option>
-          <option value="cashapp">Cash App</option><option value="venmo">Venmo</option>
-          <option value="zelle">Zelle</option><option value="wise">Wise</option>
-          <option value="upi">UPI</option><option value="bkash">bKash</option><option value="nagad">Nagad</option>
+          {GATEWAYS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
+          {!gatewayInfo(gateway) && <option value={gateway}>{gateway} (existing)</option>}
           </select></Field>
         <Field label="Method name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Bank transfer, PayPal, USDT…" /></Field>
       </div>
+      {gatewayInfo(gateway) && <div className="toast" style={{ margin: "0 0 14px" }}>
+        <strong>{gatewayInfo(gateway)!.label} setup:</strong>
+        <div className="small" style={{ marginTop: 4 }}>{gatewayInfo(gateway)!.instructions}</div>
+        {gateway !== "manual" && <div className="small muted" style={{ marginTop: 6 }}>
+          Your callback URL is shown on the saved method below (and after saving) — paste it in the gateway dashboard.</div>}
+      </div>}
       <Field label="Payment logo" hint="Pick a proper logo, or upload your own. Customers see it in Add funds.">
         <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
           {PAYMENT_LOGO_PRESETS.map((preset) => (
@@ -1601,7 +1857,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
       </Field>
       {!["manual","stripe","paypal","crypto_gateway"].includes(gateway) && <div className="grid grid-2">
         <Field label="Account / merchant ID (your credential)"><input className="input" name="accountId" autoComplete="off" value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })} placeholder="Your account ID / email / number…" /></Field>
-        <Field label="API key / secret (paste here, encrypted)" hint="Blank keeps the saved key. Customers pay to your account; submit proof, you approve."><input className="input" name="apiKey" type="password" autoComplete="off" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} /></Field>
+        <Field label="API key / secret (paste here, encrypted)" hint="Blank keeps the saved key."><input className="input" name="apiKey" type="password" autoComplete="off" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} /></Field>
         <Field label="Account details shown to customer"><textarea className="input" name="details" value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="Pay to this account, then submit transaction ID…" /></Field>
         <Field label="Instructions"><input className="input" name="instructions" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} /></Field>
       </div>}
@@ -1624,6 +1880,12 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         <Field label="NOWPayments API key (paste here)"><input className="input" name="apiKey" type="password" autoComplete="off" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} /></Field>
         <Field label="NOWPayments IPN secret (paste here)"><input className="input" name="ipnSecret" type="password" autoComplete="off" value={form.ipnSecret} onChange={(e) => setForm({ ...form, ipnSecret: e.target.value })} /></Field>
       </div>}
+      <div style={{ display: "grid", gap: 4, marginBottom: 8 }}>
+        <SwitchRow label="Require transaction ID" hint="Customer must enter the transaction ID when submitting this payment."
+          checked={Boolean(form.requireTxnId)} onChange={(v) => setForm({ ...form, requireTxnId: v })} />
+        <SwitchRow label="Require proof upload" hint="Customer must upload payment proof (screenshot/receipt) when submitting."
+          checked={Boolean(form.requireProof)} onChange={(v) => setForm({ ...form, requireProof: v })} />
+      </div>
       <div className="grid grid-3">
         <Field label="Minimum"><MoneyInput name="minAmount" value={String(form.minAmount ?? "")} onChange={(v) => setForm({ ...form, minAmount: v })} /></Field>
         <Field label="Maximum (0 = none)"><MoneyInput name="maxAmount" value={String(form.maxAmount ?? "")} onChange={(v) => setForm({ ...form, maxAmount: v })} /></Field>
@@ -1633,28 +1895,54 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         <Field label="Status"><select className="input" name="status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
           <option value="active">Active</option><option value="disabled">Disabled</option></select></Field>
       </div>
-      {webhookUrl && <div className="toast"><strong>Webhook URL</strong> — paste this in your gateway dashboard:
-        <div className="row" style={{ marginTop: 6 }}><code style={{ overflowWrap: "anywhere" }}>{webhookUrl}</code><CopyBtn text={webhookUrl} /></div></div>}
+      {callback.url && <div className="toast"><strong>Callback URL</strong> — paste this in your gateway dashboard:
+        <div className="row" style={{ marginTop: 6 }}><code style={{ overflowWrap: "anywhere" }}>{callback.url}</code><CopyBtn text={callback.url} /></div>
+        {callback.instructions && <div className="small" style={{ marginTop: 6 }}>{callback.instructions}</div>}</div>}
       <div className="row"><button className="btn btn-primary">{form.methodId ? "Save method" : "Add method"}</button>
         {form.methodId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
     </form></AddGate>} />
     <div className="card">
-      {(data.paymentMethods ?? []).length === 0 ? <Empty title="No methods yet." body="No payment methods by default — tap + Add payment method and add your own (bank, card, PayPal, crypto or a gateway)." /> : (data.paymentMethods as R[]).slice(page * 10, page * 10 + 10).map((m: R) => (
+      <p className="muted small" style={{ marginTop: 0 }}>No payment methods are added by default. Customers only see the methods you add and enable here — enable/disable any method manually with its button.</p>
+      {(data.paymentMethods ?? []).length === 0 ? <Empty title="No methods yet." body="No payment methods by default — tap + Add payment method and pick a gateway preset or custom manual." /> : (data.paymentMethods as R[]).slice(page * 10, page * 10 + 10).map((m: R) => {
+        const gw = String(m.gateway || "manual");
+        const callbackUrl = String(m.callback_url || m.callbackUrl || (gw !== "manual"
+          ? `${typeof location !== "undefined" ? location.origin : ""}/api/webhooks/${gw}?panel=${data.tenant.slug}&method=${encodeURIComponent(String(m.name))}` : ""));
+        const requireTxnId = truthy(m.require_txn_id ?? m.requireTxnId);
+        const requireProof = truthy(m.require_proof ?? m.requireProof);
+        const toggleStatus = () => act({ action: "a.payment-method-save", methodId: m.id, name: m.name,
+          details: m.details || "", instructions: m.instructions || "", minAmount: Number(m.min_amount ?? 1),
+          maxAmount: Number(m.max_amount ?? 0), bonusPct: Number(m.bonus_pct ?? 0), feePct: Number(m.fee_pct ?? 0),
+          countries: m.countries || "", gateway: gw, mode: m.gateway_mode || "sandbox", logoUrl: m.logo_url || "",
+          requireTxnId, requireProof, status: m.status === "active" ? "disabled" : "active" },
+          m.status === "active" ? "Method disabled — customers no longer see it." : "Method enabled — customers can use it now.");
+        return (
         <div key={m.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
           <div style={{ minWidth: 0 }}><span className="row" style={{ gap: 10 }}><PaymentLogo name={m.name} gateway={m.gateway} logoUrl={m.logo_url || ""} size={40} /><strong>{m.name}</strong></span> <StatusChip status={m.status} />
             <span className="chip" style={{ marginLeft: 6 }}>{m.gateway || "manual"}{m.gateway && m.gateway !== "manual" ? (m.gateway_configured ? " · keys saved" : " · keys missing") : ""}</span>
             <div className="small muted" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.details || (m.gateway === "manual" ? "No account details yet — customers cannot pay." : "Gateway checkout.")}</div>
             <div className="small muted tnum">Min {money(m.min_amount)}{Number(m.max_amount) > 0 ? ` · Max ${money(m.max_amount)}` : ""}
               {Number(m.bonus_pct) > 0 ? ` · +${Number(m.bonus_pct)}% bonus` : ""}{Number(m.fee_pct) > 0 ? ` · ${Number(m.fee_pct)}% fee` : ""}
-              {m.countries ? ` · ${m.countries}` : ""}</div></div>
+              {m.countries ? ` · ${m.countries}` : ""}</div>
+            {(requireTxnId || requireProof) && <div className="row" style={{ marginTop: 6 }}>
+              {requireTxnId && <span className="chip">Transaction ID required</span>}
+              {requireProof && <span className="chip">Proof upload required</span>}</div>}
+            {callbackUrl
+              ? <div className="small" style={{ marginTop: 8 }}><strong>Callback URL:</strong>
+                  <span className="row" style={{ marginTop: 4 }}><code style={{ overflowWrap: "anywhere" }}>{callbackUrl}</code><CopyBtn text={callbackUrl} /></span>
+                  <span className="muted" style={{ display: "block", marginTop: 4 }}>{String(m.setup_instructions || m.setupInstructions || gatewayInfo(gw)?.instructions || "")}</span></div>
+              : <div className="small muted" style={{ marginTop: 8 }}>Manual method — no callback URL. Customers submit proof; approve in Transactions → Recovery / proof payments.</div>}
+          </div>
           <div className="row">
+            <button className="btn btn-sm" aria-pressed={m.status === "active"} onClick={toggleStatus}>
+              {m.status === "active" ? "Disable" : "Enable"}</button>
             <button className="btn btn-sm" onClick={() => setForm({ ...empty, methodId: m.id, name: m.name, details: m.details || "",
               instructions: m.instructions || "", minAmount: String(m.min_amount), maxAmount: String(m.max_amount ?? 0),
               bonusPct: String(m.bonus_pct), feePct: String(m.fee_pct ?? 0), countries: m.countries || "",
-              status: m.status, gateway: m.gateway || "manual", mode: m.gateway_mode || "sandbox", logoUrl: m.logo_url || "" })}>Edit</button>
+              requireTxnId, requireProof,
+              status: m.status, gateway: gw, mode: m.gateway_mode || "sandbox", logoUrl: m.logo_url || "" })}>Edit</button>
             <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete ${m.name}?`).then(ok => { if (ok) void act({ action: "a.payment-method-delete", methodId: m.id }, "Method deleted."); })}>Delete</button>
           </div>
-        </div>))}
+        </div>); })}
       <Pager page={page} setPage={setPage} total={(data.paymentMethods ?? []).length} />
     </div>
   </div>);
@@ -1684,31 +1972,67 @@ function DripAdmin({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
   </div>);
 }
 
+const ANNOUNCE_PRICES = { notification: 0.19, banner: 0.49, both: 0.68 } as const;
+type AnnounceKind = keyof typeof ANNOUNCE_PRICES;
 function Announcements({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) => void; ok: (t: string) => void }) {
   const t = data.tenant;
-  const [form, setForm] = useState({ title: "", body: "", setBanner: true });
+  const [form, setForm] = useState<{ title: string; body: string; kind: AnnounceKind; days: string }>(
+    { title: "", body: "", kind: "notification", days: "7" });
   const [popup, setPopup] = useState({
     title: t.popup_title || "", body: t.popup_body || "", enabled: !!t.popup_enabled,
     startsAt: t.popup_starts_at ? String(t.popup_starts_at).slice(0, 16) : "",
     endsAt: t.popup_ends_at ? String(t.popup_ends_at).slice(0, 16) : "",
   });
   const [busy, setBusy] = useState("");
+  const price = ANNOUNCE_PRICES[form.kind];
+  const balance = Number(t.platform_balance ?? 0);
+  const insufficient = balance < price;
+  const days = Math.min(30, Math.max(0, Math.round(Number(form.days) || 0)));
+  const kinds: [AnnounceKind, string, string][] = [
+    ["notification", "Notification", "In-app notification to every active customer"],
+    ["banner", "Banner", "Banner on your landing page and customer dashboard"],
+    ["both", "Notification + Banner", "Both the notification and the banner"],
+  ];
   return (<div style={{ display: "grid", gap: 16 }}>
-    <PageHead title="Announcements" desc="Message all customers, or schedule a pop-up." />
-    <Collapsible title="Send announcement" summary="In-app notification to every active customer">
+    <PageHead title="Announcements" desc="Message all customers, or schedule a pop-up. Announcements are charged from your platform wallet." />
+    <Collapsible title="Send announcement" summary={`Notification $0.19 · Banner $0.49 · Both $0.68 · wallet ${money(balance)}`}>
     <form onSubmit={async (e) => {
-      e.preventDefault(); setBusy("announce");
-      try { const r = await run({ action: "a.announce", ...form }); ok(r.message); setForm({ title: "", body: "", setBanner: true }); }
-      catch (ex) { err(ex); } finally { setBusy(""); }
+      e.preventDefault();
+      if (!(await askConfirm(`Send this ${form.kind === "both" ? "notification + banner" : form.kind}? $${price.toFixed(2)} will be charged from your platform wallet (balance ${money(balance)}).`))) return;
+      setBusy("announce");
+      try {
+        const r = await run({ action: "a.announce", title: form.title, body: form.body, kind: form.kind,
+          days: form.kind === "notification" ? 0 : days });
+        ok(r.message || `Announcement sent. Charged $${Number(r.charged ?? price).toFixed(2)}${r.balance != null ? ` · wallet balance ${money(r.balance)}` : ""}.`);
+        setForm({ title: "", body: "", kind: "notification", days: "7" });
+      } catch (ex) { err(ex); } finally { setBusy(""); }
     }}>
-      <p className="muted small">Sends an in-app notification to every active customer. Optionally also sets the banner on your landing page and dashboard.</p>
+      <Field label="Announcement type">
+        <div className="grid grid-3" role="radiogroup" aria-label="Announcement type">
+          {kinds.map(([kind, label, blurb]) => (
+            <button key={kind} type="button" role="radio" aria-checked={form.kind === kind}
+              className="card card-flat" onClick={() => setForm({ ...form, kind })}
+              style={{ padding: 14, textAlign: "start", cursor: "pointer",
+                outline: form.kind === kind ? "2px solid var(--accent)" : "none" }}>
+              <strong>{label}</strong>
+              <span className="stat-num" style={{ display: "block", fontSize: "1.25rem", margin: "4px 0" }}>${ANNOUNCE_PRICES[kind].toFixed(2)}</span>
+              <span className="small muted">{blurb}</span>
+            </button>))}
+        </div>
+      </Field>
       <Field label="Title"><input className="input" name="title" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Eid sale — 20% bonus…" /></Field>
       <Field label="Message"><textarea className="input" name="body" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} placeholder="Details customers should know…" /></Field>
-      <label className="row" style={{ marginBottom: 16 }}>
-        <input type="checkbox" checked={form.setBanner} onChange={(e) => setForm({ ...form, setBanner: e.target.checked })} />
-        Also show as banner on landing page
-      </label>
-      <BusyBtn busy={busy === "announce"} busyLabel="Processing Request">Send to all customers</BusyBtn>
+      {form.kind !== "notification" && (
+        <Field label="Banner days (0–30)" hint="How many days the banner stays up.">
+          <input className="input" name="days" type="number" min={0} max={30} step={1} value={form.days}
+            onChange={(e) => setForm({ ...form, days: e.target.value })}
+            onBlur={() => setForm({ ...form, days: String(days) })} style={{ maxWidth: 180 }} />
+        </Field>)}
+      <p className="small" style={{ margin: "0 0 12px" }}>
+        Platform wallet balance: <strong className="tnum">{money(balance)}</strong> · this announcement costs <strong>${price.toFixed(2)}</strong>.
+        {insufficient && <strong style={{ color: "var(--red)" }}> Insufficient balance — top up your platform wallet in Profile / Wallet before sending.</strong>}
+      </p>
+      <BusyBtn busy={busy === "announce"} busyLabel="Processing Request">Send announcement — ${price.toFixed(2)}</BusyBtn>
       {t.announcement && <div className="toast" style={{ marginTop: 16 }}><strong>Current banner:</strong> {t.announcement}</div>}
     </form>
     </Collapsible>
@@ -1757,9 +2081,13 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true);
     try {
-      await run({ action: "a.appearance", ...form, faq }, "Appearance saved.");
+      const branding = isPremiumTenant(t) ? {} : {
+        logoText: t.logo_text || "", logoUrl: t.logo_url || "", faviconUrl: t.favicon_url || "",
+        ogImageUrl: t.og_image_url || "", darkLogoUrl: readSvcSettings(t).cfg.darkLogoUrl,
+      };
+      await run({ action: "a.appearance", ...form, ...branding, faq }, "Appearance saved.");
       const { raw, cfg } = readSvcSettings(t);
-      if (cfg.darkLogoUrl !== form.darkLogoUrl)
+      if (isPremiumTenant(t) && cfg.darkLogoUrl !== form.darkLogoUrl)
         await run({ action: "a.service-settings", settings: svcPayload(raw, { ...cfg, darkLogoUrl: form.darkLogoUrl }) });
       setTimeout(() => location.reload(), 700);
     } catch (ex) { err(ex); setBusy(false); }
@@ -1839,7 +2167,9 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
         </p>
       </div>
     </Collapsible>
-    <Collapsible title="Logo & favicon" summary={form.logoText || t.name}>
+    <Collapsible title="Logo & favicon" summary={isPremiumTenant(t) ? (form.logoText || t.name) : "Premium feature"}>
+      <div style={{ display: "grid", gap: 16 }}>
+      <PremiumLock data={data} run={run} err={err} title="Branding (logo, logo text, favicon)">
       <div style={{ display: "grid", gap: 16 }}>
         <div className="soc-media-box">
           <strong>Logo</strong>
@@ -1866,6 +2196,8 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
           <ImageUpload slug={slug} kind="favicon" value={form.faviconUrl} onChange={(url) => setForm({ ...form, faviconUrl: url })} label="Upload" />
         </div>
         <Field label="Logo text"><input className="input" name="logoText" value={form.logoText} onChange={(e) => setForm({ ...form, logoText: e.target.value })} placeholder={t.name} /></Field>
+      </div>
+      </PremiumLock>
         <Field label="Hero title"><input className="input" name="heroTitle" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder={`Grow your accounts with ${t.name}…`} /></Field>
         <Field label="Hero subtitle"><textarea className="input" name="heroSubtitle" value={form.heroSubtitle} onChange={(e) => setForm({ ...form, heroSubtitle: e.target.value })} placeholder="Followers, likes and views at honest prices…" /></Field>
       </div>
@@ -1894,7 +2226,9 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
       <Field label="SEO description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => setForm({ ...form, seoDescription: e.target.value })} placeholder="Buy Instagram followers, TikTok views, YouTube subscribers at honest prices. Fast delivery, secure payments accepted." /></Field>
       <div className="grid grid-2">
         <Field label="SEO keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => setForm({ ...form, seoKeywords: e.target.value })} placeholder="smm panel, instagram followers, tiktok views" /></Field>
-        <Field label="Share image (OG image)"><ImageUpload slug={slug} value={form.ogImageUrl} onChange={(url) => setForm({ ...form, ogImageUrl: url })} kind="share image" label="Upload share image" /></Field>
+        <PremiumLock data={data} run={run} err={err} title="Share image (OG image)">
+          <Field label="Share image (OG image)"><ImageUpload slug={slug} value={form.ogImageUrl} onChange={(url) => setForm({ ...form, ogImageUrl: url })} kind="share image" label="Upload share image" /></Field>
+        </PremiumLock>
       </div>
       </div>
     </Collapsible>
@@ -2160,7 +2494,7 @@ function ApiDocs({ data, slug, run, err, ok }: { data: R; slug: string; run: Run
         <li>Provider timeouts become needs-review — never auto-resent.</li>
       </ul>
       <h3 style={{ fontSize: "1.05rem", margin: "18px 0 8px" }}>Tenant Admin API</h3>
-      <p className="muted small">Separate key for your own scripts: stats, wallet/commission, orders, users, services, complete/cancel order.
+      <p className="muted small">Separate key for your own scripts: stats, wallet, orders, users, services, complete/cancel order.
         Header <code>x-admin-api-key</code>. Key is shown once only — save it somewhere safe.</p>
       <Field label="Admin API endpoint"><div className="row"><code style={{ overflowWrap: "anywhere" }}>POST {adminEndpoint}</code><CopyBtn text={adminEndpoint} /></div></Field>
       <div className="row">
@@ -2206,27 +2540,26 @@ function Statistics({ data }: { data: R }) {
   const daily: R[] = (data.daily ?? []).filter((d: R) =>
     range === 0 || new Date(String(d.day)).getTime() > now - range * 86400000);
   const sum = (key: string) => daily.reduce((a, d) => a + Number(d[key] ?? 0), 0);
-  const revenue = sum("revenue"), cost = sum("cost"), commission = sum("commission");
+  const revenue = sum("revenue"), cost = sum("cost");
   const maxRev = Math.max(1, ...daily.map((d) => Number(d.revenue)));
   return (<div style={{ display: "grid", gap: 16 }}>
     <div className="card">
       <div className="spread">
         <div><h2 style={{ fontSize: "1.35rem" }}>Statistics</h2>
-          <p className="muted small" style={{ margin: "4px 0 0" }}>Revenue/cost from orders, commission from completed-order ledger amounts.</p></div>
+          <p className="muted small" style={{ margin: "4px 0 0" }}>Revenue, provider cost and profit from orders.</p></div>
         <div className="row">
           {[[7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "All loaded"]].map(([v, label]) => (
             <button key={String(v)} className={`btn btn-sm${range === v ? " btn-dark" : ""}`} onClick={() => setRange(Number(v))}>{label}</button>
           ))}
           <button className="btn btn-sm" onClick={() => downloadCsv("statistics.csv",
-            [["day", "orders", "revenue", "cost", "profit", "commission"],
+            [["day", "orders", "revenue", "cost", "profit"],
              ...daily.map((d) => [String(d.day).slice(0, 10), d.orders, d.revenue, d.cost,
-               (Number(d.revenue) - Number(d.cost)).toFixed(6), d.commission])])}>Export CSV</button>
+               (Number(d.revenue) - Number(d.cost)).toFixed(6)])])}>Export CSV</button>
         </div>
       </div>
       <div className="grid grid-4" style={{ marginTop: 18 }}>
         {[["Orders", sum("orders")], ["Revenue", money(revenue)], ["Provider cost", money(cost)],
-          ["Gross profit", money(revenue - cost)], ["Commission paid", money(commission)],
-          ["Net after commission", money(revenue - cost - commission)],
+          ["Gross profit", money(revenue - cost)], ["Net profit", money(revenue - cost)],
           ["Deposits approved", money(data.stats?.deposits)], ["Customers", data.stats?.customers ?? 0]].map(([k, v]) => (
           <div key={String(k)} className="card card-flat" style={{ padding: 16 }}>
             <div className="small muted">{k}</div><div className="stat-num">{String(v)}</div></div>
@@ -2239,15 +2572,14 @@ function Statistics({ data }: { data: R }) {
         <div className="bar-row" role="img" aria-label={`Daily revenue, peak ${money(maxRev)}`}>
           {daily.map((d) => <div key={String(d.day)} className="bar"
             style={{ height: `${Math.max(4, Number(d.revenue) / maxRev * 100)}%` }}
-            title={`${String(d.day).slice(0, 10)}: ${money(d.revenue)} revenue, ${money(d.commission)} commission`} />)}
+            title={`${String(d.day).slice(0, 10)}: ${money(d.revenue)} revenue, ${money(Number(d.revenue) - Number(d.cost))} profit`} />)}
         </div>
         <div className="tbl-wrap" style={{ marginTop: 16 }}><table className="tbl">
-          <thead><tr><th>Day</th><th>Orders</th><th>Revenue</th><th>Cost</th><th>Profit</th><th>Commission</th></tr></thead>
+          <thead><tr><th>Day</th><th>Orders</th><th>Revenue</th><th>Cost</th><th>Profit</th></tr></thead>
           <tbody>{[...daily].reverse().slice(page * 10, page * 10 + 10).map((d) => <tr key={String(d.day)}>
             <td>{String(d.day).slice(0, 10)}</td><td className="tnum">{d.orders}</td>
             <td className="tnum">{money(d.revenue)}</td><td className="tnum">{money(d.cost)}</td>
-            <td className="tnum">{money(Number(d.revenue) - Number(d.cost))}</td>
-            <td className="tnum">{money(d.commission)}</td></tr>)}</tbody></table></div>
+            <td className="tnum">{money(Number(d.revenue) - Number(d.cost))}</td></tr>)}</tbody></table></div>
         <Pager page={page} setPage={setPage} total={daily.length} />
       </>}
     </div>
@@ -2478,27 +2810,25 @@ function Popups({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
 function ChildPanelsAdmin({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const t = data.tenant;
   const [form, setForm] = useState({ enabled: Boolean(t.child_panel_enabled), price: String(Number(t.child_panel_price ?? 25)),
-    commissionPct: String(Number(t.child_panel_commission_pct ?? 5)), markupPct: String(Number(t.child_panel_markup_pct ?? 20)) });
+    markupPct: String(Number(t.child_panel_markup_pct ?? 20)) });
   const [page, setPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
     <PageHead title="Child Panels" desc="Sell working sub-panels to your customers." />
-    <Collapsible title="Child panel pricing" summary={form.enabled ? `$${form.price} · ${form.commissionPct}% commission` : "Disabled"}>
+    <Collapsible title="Child panel pricing" summary={form.enabled ? `$${form.price} · ${form.markupPct}% markup` : "Disabled"}>
     <form onSubmit={async (e) => {
       e.preventDefault();
       try { await run({ action: "a.child-settings", ...form, price: Number(form.price),
-        commissionPct: Number(form.commissionPct), markupPct: Number(form.markupPct) }, "Child panel settings saved."); }
+        commissionPct: 0, markupPct: Number(form.markupPct) }, "Child panel settings saved."); }
       catch (ex) { err(ex); }
     }}>
       <p className="muted small">Customers buy a working sub-panel from their Child Panel tab. Price is deducted from their wallet and credited to you.
-        The child catalogue copies your services at your prices + markup; child orders are fulfilled manually by the child owner unless they connect their own provider.
-        Child commission is charged on the child panel&apos;s completed orders.</p>
+        The child catalogue copies your services at your prices + markup; child orders are fulfilled manually by the child owner unless they connect their own provider.</p>
       <label className="row" style={{ marginBottom: 14 }}>
         <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
         Child panels enabled
       </label>
-      <div className="grid grid-3">
+      <div className="grid grid-2">
         <Field label="Price"><MoneyInput name="price" value={String(form.price ?? "")} onChange={(v) => setForm({ ...form, price: v })} /></Field>
-        <Field label="Child commission %"><input className="input" name="commissionPct" inputMode="decimal" value={form.commissionPct} onChange={(e) => setForm({ ...form, commissionPct: e.target.value })} /></Field>
         <Field label="Catalogue markup %"><input className="input" name="markupPct" inputMode="decimal" value={form.markupPct} onChange={(e) => setForm({ ...form, markupPct: e.target.value })} /></Field>
       </div>
       <button className="btn btn-primary">Save child panel settings</button>
@@ -2809,17 +3139,21 @@ function PagesAdmin({ data, run, err, slug, mode, go }: {
   </div>);
 }
 
-function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e: unknown) => void; slug: string }) {
-  const w = data.wallet ?? {};
-  const [form, setForm] = useState({ amount: String(data.activationFee ?? "10"), method: "Bank transfer", proof: "" });
+function WalletPlans({ data, run, err, slug }: { data: R; run: Run; err: (e: unknown) => void; slug: string }) {
+  const [form, setForm] = useState({ amount: "10", method: "Bank transfer", proof: "" });
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0); const [topPage, setTopPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Profile / Wallet" desc="Your platform wallet pays for Premium ($0.99 / 30 days) and announcements (notification $0.19 · banner $0.49 · both $0.68). No commission on orders." />
     <div className="grid grid-4">
-      {[["Platform wallet", money(data.tenant.platform_balance)]].map(([k, v]) => (
-        <div key={String(k)} className="card"><div className="small muted">{k}</div><div className="stat-num">{String(v)}</div></div>
+      {[["Platform wallet", money(data.tenant.platform_balance)],
+        ["Plan", isPremiumTenant(data.tenant) ? "Premium" : "Free"]].map(([k, v]) => (
+        <div key={String(k)} className="card"><div className="small muted">{k}</div><div className="stat-num">{String(v)}</div>
+          {k === "Plan" && isPremiumTenant(data.tenant) && data.tenant.premium_until &&
+            <div className="small muted">until {dateStr(data.tenant.premium_until)}</div>}</div>
       ))}
     </div>
+    <div className="card"><PlanComparison data={data} run={run} err={err} /></div>
     <Collapsible title="Top up platform wallet" summary={`Balance ${money(data.tenant.platform_balance)}`}>
       <form onSubmit={async (e) => {
         e.preventDefault(); setBusy(true);
@@ -2829,7 +3163,7 @@ function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e
         } catch (ex) { err(ex); } finally { setBusy(false); }
       }}>
         <p className="muted small">Pay the platform owner using the details shown on the main site (ask support if not shown), then submit proof.
-          Owner approval credits this wallet exactly once and auto-activates at {money(data.activationFee)}. Commission only deducts on completed orders.</p>
+          Owner approval credits this wallet exactly once. The wallet is charged only for Premium and announcements.</p>
         <div className="grid grid-2">
           <Field label="Amount"><MoneyInput name="amount" required value={String(form.amount ?? "")} onChange={(v) => setForm({ ...form, amount: v })} /></Field>
           <Field label="Method"><select className="input" name="method" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>
@@ -2846,11 +3180,11 @@ function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e
       </form>
     </Collapsible>
       <div className="card">
-        <div className="spread"><h3 style={{ fontSize: "1.2rem" }}>Commission ledger</h3>
+        <div className="spread"><h3 style={{ fontSize: "1.2rem" }}>Platform wallet ledger</h3>
           <button className="btn btn-sm" onClick={() => downloadCsv("platform-wallet.csv",
             [["date", "type", "amount", "balance_before", "balance_after", "reason"],
              ...(data.platformTx ?? []).map((x: R) => [x.created_at, x.type, x.amount, x.balance_before, x.balance_after, x.reason])])}>Export CSV</button></div>
-        {(data.platformTx ?? []).length === 0 ? <Empty title="No commission or top-ups yet." /> : (
+        {(data.platformTx ?? []).length === 0 ? <Empty title="No top-ups or charges yet." body="Premium and announcement charges and top-ups appear here." /> : (
           <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Type</th><th>Amount</th><th>Balance</th><th>Reason</th></tr></thead>
             <tbody>{(data.platformTx as R[]).slice(page * 10, page * 10 + 10).map((x: R) => <tr key={x.id}>
               <td>{dateStr(x.created_at)}</td><td>{x.type}</td>

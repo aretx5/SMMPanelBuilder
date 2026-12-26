@@ -7,12 +7,14 @@ import {
   getRates, verifyDomain, audit, walletBalance, encryptSecret, ensurePaymentMethods,
   isPopupActive, createDripOrder, processDueDrips, platformSetting, baseDomain,
   activePopup, gatewayConfig, publicPaymentMethod, createChildPanel, platformWalletState,
-  submitOrderToProvider, logOrderEvent, commissionPctFor,
+  submitOrderToProvider, logOrderEvent,
   normalizeServiceSettings, normalizeRegistrationFields, ensureSystemPages, SYSTEM_PAGES,
   parseServiceSettings, discountTierPct, effectiveDiscountPct,
+  isPremium, FREE_SERVICE_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, sendAnnouncement, buyPremium,
+  assertServiceCapacity, assertNotBlacklisted, parseIpBlacklist, GATEWAYS, GATEWAY_IDS,
 } from "@/lib/core";
 import { id, token, sha256, hashPassword, verifyPassword, newTotpSecret, verifyTotp, decryptSecret } from "@/lib/crypto";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, createHash, createCipheriv, timingSafeEqual } from "node:crypto";
 import { toMicro, fromMicro, formatDisplayMoney } from "@/lib/money";
 import { storageConfigured, storagePut, storageGet, storageDelete } from "@/lib/storage";
 
@@ -185,6 +187,46 @@ async function requireCustomer(req: NextRequest, slug: string): Promise<{ user: 
   if (user.role !== "customer" || s(user.tenant_id) !== s(tenant.id)) throw new HttpError(403, "Log in on this panel first.");
   return { user, tenant };
 }
+// v11 IP blacklist (premium): country from edge headers, IP from proxy chain.
+const clientCountry = (req: NextRequest) =>
+  (req.headers.get("x-vercel-ip-country") || req.headers.get("cf-ipcountry") || "").trim().toUpperCase();
+const clientIp = (req: NextRequest) =>
+  (req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "").split(",")[0].trim();
+const assertNotBlacklistedReq = (req: NextRequest, tenant: Row) =>
+  assertNotBlacklisted(tenant, clientCountry(req), clientIp(req));
+/** Payment method + the callback/webhook URLs the owner pastes into the
+ *  gateway dashboard, plus plain setup instructions for that gateway. */
+const methodView = (req: NextRequest, tenant: Row, m: Row) => {
+  const gw = s(m.gateway || "manual");
+  const base = `${originFromReq(req)}/api`;
+  const qs = `?panel=${s(tenant.slug)}&method=${encodeURIComponent(s(m.name))}`;
+  return { ...publicPaymentMethod(m),
+    callbackUrl: gw === "manual" || gw === "custom" ? null : `${base}/gateway/callback/${gw}${qs}`,
+    webhookUrl: gw === "manual" || gw === "custom" ? null : `${base}/webhooks/${gw}${qs}`,
+    instructionsText: GATEWAYS[gw]?.instructions || GATEWAYS.custom.instructions };
+};
+async function ticketStatsFor(tenantId: string) {
+  const row = await one(`SELECT count(*)::int AS total,
+      count(*) FILTER (WHERE status IN ('open','answered'))::int AS pending,
+      count(*) FILTER (WHERE status IN ('solved','closed'))::int AS recovered,
+      count(*) FILTER (WHERE status='open')::int AS open,
+      count(*) FILTER (WHERE status='answered')::int AS answered,
+      count(*) FILTER (WHERE status='solved')::int AS solved,
+      count(*) FILTER (WHERE status='closed')::int AS closed
+    FROM tickets WHERE tenant_id=$1`, [tenantId]).catch(() => null);
+  return { total: Number(row?.total ?? 0), pending: Number(row?.pending ?? 0),
+    recovered: Number(row?.recovered ?? 0), open: Number(row?.open ?? 0),
+    answered: Number(row?.answered ?? 0), solved: Number(row?.solved ?? 0), closed: Number(row?.closed ?? 0) };
+}
+/** Branding (logo/logo text/favicon/share image) is premium-only. Any change
+ *  from the saved value on a free panel -> 403 upgrade error. */
+function assertBrandingAllowed(tenant: Row, changes: [string, string, string][]): void {
+  if (isPremium(tenant)) return;
+  for (const [label, next, current] of changes) {
+    if (next !== current)
+      throw new HttpError(403, `${label} is a Premium feature. Upgrade to Premium ($${PREMIUM_PRICE_USD}/30 days, from My Wallet) to use your own branding.`);
+  }
+}
 
 
 async function runCron() {
@@ -238,6 +280,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
       if (secret && req.headers.get("authorization") !== `Bearer ${secret}`) throw new HttpError(401, "Bad cron secret.");
       return json(await runCron());
     }
+    if (path.startsWith("gateway/callback/")) return gatewayCallback(req, path.slice("gateway/callback/".length));
     if (path === "health") { await one("SELECT 1 AS ok"); return json({ ok: true, mode: isDemo() ? "demo" : "neon", storage: storageConfigured() }); }
     if (path === "me") {
       const user = await userFromSession(req.cookies.get(COOKIE)?.value);
@@ -280,6 +323,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
     if (path === "rates") return json(await getRates());
     if (path.startsWith("panel/")) {
       const tenant = await tenantBySlug(path.slice(6));
+      assertNotBlacklistedReq(req, tenant);
       const services = await query(`SELECT sv.id,sv.name,sv.description,sv.rate_per_1000,sv.min_qty,sv.max_qty,sv.avg_time,sv.kind,sv.packages,c.name AS category
         FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 AND sv.status='active' ORDER BY c.name, sv.sort, sv.name`, [tenant.id]);
       const [stats, categories, methods] = await Promise.all([
@@ -295,11 +339,12 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         pages = await query("SELECT id,slug,title,body,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer,created_at,updated_at FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]);
       }
       return json({ tenant: publicTenant(tenant), services: strip(services), stats, categories: strip(categories),
-        paymentMethods: methods.filter((m) => m.status === "active").map(publicPaymentMethod),
+        paymentMethods: methods.filter((m) => m.status === "active").map((m) => methodView(req, tenant, m)),
         pages: strip(pages), popup: await activePopup(tenant, "guest") });
     }
     if (path.startsWith("customer/")) {
       const { user, tenant } = await requireCustomer(req, path.slice(9));
+      assertNotBlacklistedReq(req, tenant);
       const [orders, ledger, payments, tickets, notifications, services, referrals, dripOrders, methods] = await Promise.all([
         query("SELECT * FROM orders WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 200", [tenant.id, user.id]),
         query("SELECT * FROM ledger WHERE user_id=$1 ORDER BY created_at DESC LIMIT 200", [user.id]),
@@ -343,7 +388,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         orders: strip(orders), ledger: strip(ledger), payments: strip(payments), tickets: strip(tickets), ticketMessages: strip(msgs),
         notifications: strip(notifications), services: strip(services).map((x) => { delete x.cost_per_1000; delete x.provider_id; delete x.provider_service_id; return x; }),
         referrals: referrals?.c ?? 0, dripOrders: strip(dripOrders),
-        paymentMethods: methods.filter((m) => m.status === "active").map(publicPaymentMethod),
+        paymentMethods: methods.filter((m) => m.status === "active").map((m) => methodView(req, tenant, m)),
+        announcementDismissed: tenant.announcement_id
+          ? Boolean(await one("SELECT 1 AS x FROM announcement_dismissals WHERE user_id=$1 AND announcement_id=$2", [user.id, tenant.announcement_id]).catch(() => null))
+          : false,
         favorites: favorites.map((f) => s(f.service_id)),
         childPanels: childPanels.map(publicTenant),
         referralStats, pages: strip(pages),
@@ -421,7 +469,11 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         providers: strip(providers), services: strip(services),
         categories: strip(categories), orders: strip(orders), payments: strip(payments), coupons: strip(coupons),
         tickets: strip(tickets), ticketMessages: strip(msgs), stats, daily: strip(daily),
-        paymentMethods: methods.map(publicPaymentMethod), dripOrders: strip(dripOrders),
+        paymentMethods: methods.map((m) => methodView(req, tenant, m)), dripOrders: strip(dripOrders),
+        ticketStats: await ticketStatsFor(s(tenant.id)),
+        announcements: strip(await query("SELECT * FROM announcements WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50", [tenant.id]).catch(() => [])),
+        gateways: Object.entries(GATEWAYS).map(([gwId, g]) => ({ id: gwId, ...g })),
+        announcePrices: { ...ANNOUNCE_PRICES }, premiumPriceUsd: PREMIUM_PRICE_USD,
         activationFee, wallet,
         orderEvents: strip(orderEvents), providerLogs: strip(providerLogs), popups: strip(popups),
         pages: strip(pages), managers: strip(managers), managerPermissions: MANAGER_PERMISSIONS,
@@ -482,6 +534,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
   try {
     const path = (await ctx.params).path.join("/");
     if (path.startsWith("webhooks/")) return gatewayWebhook(req, path.slice("webhooks/".length));
+    if (path.startsWith("gateway/callback/")) return gatewayCallback(req, path.slice("gateway/callback/".length));
     const ct = req.headers.get("content-type") || "";
     let body: Record<string, unknown> = {};
     if (ct.includes("application/json")) body = await req.json().catch(() => ({}));
@@ -498,6 +551,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
     }
     if (path === "guest-order") {
       const tenant = await tenantBySlug(s(body.slug));
+      assertNotBlacklistedReq(req, tenant);
       if (!tenant.guest_order_enabled) throw new HttpError(403, "Guest ordering is not enabled on this panel. Register free instead.");
       const svc = await one("SELECT * FROM services WHERE id=$1 AND tenant_id=$2 AND status='active'", [s(body.serviceId), tenant.id]);
       if (!svc) throw new HttpError(404, "Service not found on this panel.");
@@ -531,8 +585,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
       return json(await runCron());
     }
     if (path === "auth/signup") { const r = await signupPlatform(s(body.email), s(body.name), s(body.password)); const { session, ...rest } = r; return json(rest, 200, session, req); }
-    if (path === "auth/signup-customer") { const r = await signupCustomer(s(body.slug), s(body.email), s(body.name), s(body.password), s(body.ref), { customFields: body.customFields ?? body.custom_fields }); const { session, ...rest } = r; return json(rest, 200, session, req, customerCookie(s(body.slug))); }
-    if (path === "auth/login") { const r = await login(body.slug ? s(body.slug) : null, s(body.email), s(body.password), s(body.totpCode), s(body.challenge)); const { session, ...rest } = r;
+    if (path === "auth/signup-customer") { assertNotBlacklistedReq(req, await tenantBySlug(s(body.slug))); const r = await signupCustomer(s(body.slug), s(body.email), s(body.name), s(body.password), s(body.ref), { customFields: body.customFields ?? body.custom_fields }); const { session, ...rest } = r; return json(rest, 200, session, req, customerCookie(s(body.slug))); }
+    if (path === "auth/login") { if (body.slug) assertNotBlacklistedReq(req, await tenantBySlug(s(body.slug))); const r = await login(body.slug ? s(body.slug) : null, s(body.email), s(body.password), s(body.totpCode), s(body.challenge)); const { session, ...rest } = r;
       if (r.requires2fa) return json(rest); // no session cookie until code step passes
       return json(rest, 200, session, req, body.slug ? customerCookie(s(body.slug)) : COOKIE); }
     if (path === "auth/logout") { const name = body.slug ? customerCookie(s(body.slug)) : COOKIE;
@@ -575,6 +629,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
   // Customer actions
   if (action.startsWith("c.")) {
     const { user, tenant } = await requireCustomer(req, slug);
+    assertNotBlacklistedReq(req, tenant);
     const tid = s(tenant.id); const uid = s(user.id);
     switch (action) {
       case "c.order": {
@@ -613,15 +668,15 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         const amount = Number(b.amount);
         if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) throw new HttpError(400, "Enter a valid amount (example: 10).");
         const methods = await ensurePaymentMethods(tenant);
-        const method = methods.find((m) => s(m.name) === s(b.method) && m.status === "active");
+        const method = methods.find((m) => (s(m.name) === s(b.method) || s(m.id) === s(b.methodId)) && m.status === "active");
         if (!method) throw new HttpError(400, "Pick an active payment method.");
         const minDeposit = Math.max(Number(tenant.min_deposit ?? 0), Number(method.min_amount ?? 0));
         if (amount < minDeposit) throw new HttpError(400, `Minimum deposit for ${s(method.name)} is ${await moneyFor(user.currency || tenant.currency, minDeposit)}.`);
         if (Number(method.max_amount ?? 0) > 0 && amount > Number(method.max_amount))
           throw new HttpError(400, `Maximum deposit for ${s(method.name)} is ${await moneyFor(user.currency || tenant.currency, Number(method.max_amount))}.`);
         const gateway = s(method.gateway || "manual");
-        if (gateway === "manual" && s(b.proof).trim().length < 4)
-          throw new HttpError(400, "Paste your transaction ID / proof so admin can verify.");
+        const txnId = (s(b.txnId ?? b.transactionId ?? b.txn_id).trim() || s(b.proof).trim()).slice(0, 200);
+        const proof = s(b.proof).trim().slice(0, 4000);
         const promoCode = s(b.promoCode).trim().toUpperCase();
         if (promoCode) {
           const coupon = await one("SELECT * FROM coupons WHERE tenant_id=$1 AND code=$2 AND status='active' AND kind='deposit_bonus'", [tid, promoCode]);
@@ -630,38 +685,86 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           if (coupon.expires_at && new Date(s(coupon.expires_at)) < new Date()) throw new HttpError(400, "Promocode has expired.");
         }
         const pid = id();
-        await query(`INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,promo_code,gateway)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-          [pid, tid, uid, s(b.method), amount.toFixed(6), s(b.proof).trim(), `pay:${pid}`, promoCode, gateway]);
-        if (gateway !== "manual") {
+        await query(`INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,promo_code,gateway,txn_id)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [pid, tid, uid, s(method.name), amount.toFixed(6), proof, `pay:${pid}`, promoCode, gateway, txnId]);
+        let manualNote = "";
+        // Instant / signed-form gateways: customer has not paid yet, so
+        // txn-id/proof requirements apply to the manual proof flow only.
+        if (gateway !== "manual" && gateway !== "custom") {
           try {
-            const checkoutUrl = await createGatewayCheckout(req, tenant, user, method, pid, amount);
-            return { ok: true, checkoutUrl, paymentId: pid,
-              message: "Opening secure checkout. Balance credits automatically after the gateway confirms payment." };
+            const checkout = await createGatewayCheckout(req, tenant, user, method, pid, amount);
+            if (!checkout.manual) {
+              return { ok: true, paymentId: pid, gateway,
+                checkoutUrl: checkout.url ?? null, redirectUrl: checkout.url ?? null,
+                form: checkout.form ?? null, instructions: checkout.instructions ?? null,
+                message: checkout.message };
+            }
+            // No usable keys: fall through to pending-proof flow below.
+            manualNote = checkout.instructions || "";
           } catch (e) {
             await query("UPDATE payments SET status='rejected',reviewed_at=now() WHERE id=$1", [pid]);
             throw e;
           }
         }
+        if (method.require_txn_id && !txnId) {
+          await query("DELETE FROM payments WHERE id=$1", [pid]);
+          throw new HttpError(400, `Enter the transaction ID for ${s(method.name)} so admin can verify your payment.`);
+        }
+        if (method.require_proof && proof.length < 4) {
+          await query("DELETE FROM payments WHERE id=$1", [pid]);
+          throw new HttpError(400, `Paste your payment proof (transaction ID / reference) for ${s(method.name)} so admin can verify.`);
+        }
         const owner = await one("SELECT owner_user_id FROM tenants WHERE id=$1", [tid]);
-        if (owner) await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'New payment to review',$4)", [id(), tid, owner.owner_user_id, `$${amount} via ${s(b.method)}`]);
-        return { ok: true, message: "Payment submitted. Balance is credited after admin verifies your proof." };
+        if (owner) await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'New payment to review',$4)", [id(), tid, owner.owner_user_id, `$${amount} via ${s(method.name)}${txnId ? ` (txn ${txnId})` : ""}`]);
+        return { ok: true, paymentId: pid, gateway,
+          instructions: manualNote || s(method.instructions) || null,
+          message: "Payment submitted. Balance is credited after admin verifies it." };
       }
       case "c.ticket": {
         if (s(b.subject).trim().length < 3 || s(b.message).trim().length < 3) throw new HttpError(400, "Write a subject and message.");
         const ticketId = id();
         const category = ["general", "order", "payment", "account", "technical"].includes(s(b.category)) ? s(b.category) : "general";
         const priority = ["low", "normal", "high", "urgent"].includes(s(b.priority)) ? s(b.priority) : "normal";
-        await query("INSERT INTO tickets(id,tenant_id,user_id,subject,order_id,category,priority) VALUES($1,$2,$3,$4,$5,$6,$7)",
+        await query("INSERT INTO tickets(id,tenant_id,user_id,subject,order_id,category,priority,last_message_at) VALUES($1,$2,$3,$4,$5,$6,$7,now())",
           [ticketId, tid, uid, s(b.subject).trim(), s(b.orderId) || null, category, priority]);
         await query("INSERT INTO ticket_messages(id,ticket_id,tenant_id,author_id,author_role,body) VALUES($1,$2,$3,$4,'customer',$5)", [id(), ticketId, tid, uid, s(b.message).trim()]);
-        return { ok: true };
+        const ownerRow = await one("SELECT owner_user_id FROM tenants WHERE id=$1", [tid]);
+        if (ownerRow) await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'New ticket',$4)", [id(), tid, ownerRow.owner_user_id, s(b.subject).trim()]);
+        return { ok: true, ticketId };
       }
       case "c.ticket-reply": {
+        if (!s(b.message).trim()) throw new HttpError(400, "Write a message first.");
         const t = await one("SELECT * FROM tickets WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [s(b.ticketId), tid, uid]);
         if (!t) throw new HttpError(404, "Ticket not found.");
-        await query("INSERT INTO ticket_messages(id,ticket_id,tenant_id,author_id,author_role,body) VALUES($1,$2,$3,$4,'customer',$5)", [id(), t.id, tid, uid, s(b.message).trim()]);
-        await query("UPDATE tickets SET status='open',updated_at=now() WHERE id=$1", [t.id]);
+        const msgId = id();
+        await query("INSERT INTO ticket_messages(id,ticket_id,tenant_id,author_id,author_role,body) VALUES($1,$2,$3,$4,'customer',$5)", [msgId, t.id, tid, uid, s(b.message).trim()]);
+        // Replying reopens a solved/closed ticket.
+        await query("UPDATE tickets SET status='open',solved_at=NULL,last_message_at=now(),updated_at=now() WHERE id=$1", [t.id]);
+        return { ok: true, messageId: msgId, status: "open" };
+      }
+      case "c.poll": {
+        const [unread, latestMsg, latestNotif] = await Promise.all([
+          one("SELECT count(*)::int AS c FROM notifications WHERE user_id=$1 AND is_read=false", [uid]),
+          one(`SELECT m.id, m.ticket_id, m.created_at FROM ticket_messages m
+            JOIN tickets t ON t.id=m.ticket_id WHERE t.tenant_id=$1 AND t.user_id=$2
+            ORDER BY m.created_at DESC LIMIT 1`, [tid, uid]).catch(() => null),
+          one("SELECT id,created_at FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1", [uid]),
+        ]);
+        const pub = publicTenant(tenant);
+        return { ok: true, unreadNotifications: Number(unread?.c ?? 0),
+          latestNotificationId: latestNotif?.id ?? null,
+          latestTicketMessageId: latestMsg?.id ?? null, latestTicketId: latestMsg?.ticket_id ?? null,
+          latestTicketMessageAt: latestMsg?.created_at ?? null,
+          balance: await walletBalance(uid),
+          announcementId: pub.announcement ? (tenant.announcement_id ?? null) : null,
+          announcement: pub.announcement, announcementExpiresAt: tenant.announcement_expires_at ?? null };
+      }
+      case "c.announcement-dismiss": {
+        const annId = s(b.announcementId) || s(tenant.announcement_id);
+        if (!annId) return { ok: true };
+        await query(`INSERT INTO announcement_dismissals(user_id,announcement_id) VALUES($1,$2)
+          ON CONFLICT DO NOTHING`, [uid, annId]).catch(() => []);
         return { ok: true };
       }
       case "c.coupon": {
@@ -723,10 +826,14 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           if (clash) throw new HttpError(400, "That email is already used on this panel.");
           emailChanged = true;
         }
+        const nextName = s(b.name).trim().slice(0, 120) || s(user.name);
         await query("UPDATE users SET name=$1,currency=$2,language=$3,email=$4 WHERE id=$5",
-          [s(b.name).trim() || user.name, s(b.currency) || "USD", s(b.language) || "en",
+          [nextName, b.currency === undefined ? s(user.currency) || "USD" : s(b.currency) || "USD",
+           b.language === undefined ? s(user.language) || "en" : s(b.language) || "en",
            emailChanged ? nextEmail : user.email, uid]);
+        const freshUser = await one("SELECT * FROM users WHERE id=$1", [uid]);
         return { ok: true, emailChanged, email: emailChanged ? nextEmail : user.email,
+          user: freshUser ? publicUser(freshUser) : null, name: nextName,
           message: emailChanged ? "Email saved. Use it to log in from now on." : "Profile saved." };
       }
       case "c.api-key": {
@@ -785,6 +892,11 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         if (s(payment.gateway) === "paypal") {
           await capturePayPalPayment(tenant, payment);
           return { ok: true, balance: await walletBalance(uid), message: "PayPal payment verified and credited." };
+        }
+        if (["razorpay", "cryptomus"].includes(s(payment.gateway))) {
+          const credited = await verifyGatewayPayment(tenant, payment);
+          return { ok: true, credited, balance: await walletBalance(uid),
+            message: credited ? "Payment verified and credited." : "Gateway has not confirmed this payment yet. Refresh in a minute; credit is automatic and exactly once." };
         }
         return { ok: true, message: "Waiting for gateway webhook confirmation. Refresh in a minute; credit is automatic and exactly once." };
       }
@@ -855,11 +967,15 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "o.tenant-plan": {
         const plan = await one("SELECT * FROM plans WHERE id=$1", [s(b.planId)]);
         if (!plan) throw new HttpError(404, "Plan not found.");
-        const t = await one("UPDATE tenants SET plan_id=$1 WHERE id=$2 RETURNING *", [plan.id, s(b.tenantId)]);
+        // Premium plan = premium with no expiry needed; any other plan
+        // clears premium_until so downgrading actually revokes premium.
+        const t = s(plan.id) === "premium"
+          ? await one("UPDATE tenants SET plan_id='premium' WHERE id=$1 RETURNING *", [s(b.tenantId)])
+          : await one("UPDATE tenants SET plan_id=$1,premium_until=NULL WHERE id=$2 RETURNING *", [plan.id, s(b.tenantId)]);
         if (!t) throw new HttpError(404, "Panel not found.");
         await query("UPDATE users SET panel_limit=GREATEST(panel_limit,$1) WHERE id=$2", [plan.panel_limit, t.owner_user_id]);
         await audit(s(user.id), s(t.id), "tenant.plan", s(plan.id));
-        return { ok: true };
+        return { ok: true, planId: s(plan.id), isPremium: isPremium(t), premiumUntil: t.premium_until ?? null };
       }
       case "o.tenant-balance": {
         const amount = s(b.amount);
@@ -906,18 +1022,16 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         const planId = s(b.id).trim().toLowerCase().replace(/[^a-z0-9-]/g, "-") || id().slice(0, 8);
         await query(`INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES($1,$2,$3,$4,$5,$6,$7)
           ON CONFLICT(id) DO UPDATE SET name=$2,kind=$3,price_usd=$4,commission_pct=$5,panel_limit=$6,features=$7`,
-          [planId, s(b.name) || planId, s(b.kind) || "free", Number(b.price) || 0, Number(b.commission) || 0, Math.max(1, Number(b.panelLimit) || 1), s(b.features)]);
+          [planId, s(b.name) || planId, s(b.kind) || "free", Number(b.price) || 0, 0, Math.max(1, Number(b.panelLimit) || 1), s(b.features)]); // commission is always 0
         await audit(s(user.id), null, "plan.save", planId);
         return { ok: true };
       }
       case "o.tenant-commission": {
-        const raw = s(b.commissionPct).trim();
-        const pct = raw === "" ? null : Number(raw);
-        if (pct != null && (!Number.isFinite(pct) || pct < 0 || pct > 100)) throw new HttpError(400, "Commission must be 0–100%, or blank for plan default.");
-        const t = await one("UPDATE tenants SET commission_pct_override=$1 WHERE id=$2 RETURNING *", [pct, s(b.tenantId)]);
+        // Commission is zero for everyone; keep the column at 0.
+        const t = await one("UPDATE tenants SET commission_pct_override=0 WHERE id=$1 RETURNING *", [s(b.tenantId)]);
         if (!t) throw new HttpError(404, "Panel not found.");
-        await audit(s(user.id), s(t.id), "tenant.commission_override", raw === "" ? "plan default" : `${pct}%`);
-        return { ok: true };
+        await audit(s(user.id), s(t.id), "tenant.commission_override", "0% (commission removed)");
+        return { ok: true, commissionPct: 0, message: "Commission is 0% on all panels." };
       }
       case "o.login-as-tenant": {
         const t = await one("SELECT * FROM tenants WHERE id=$1", [s(b.tenantId)]);
@@ -1009,7 +1123,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
   if (action.startsWith("a.")) {
     const { user, tenant, permissions } = await requireTenantAdmin(req, slug);
     const tid = s(tenant.id);
-    if (permissions && !permissions.includes(permissionForAction(action))) {
+    if (permissions && action !== "a.poll" && !permissions.includes(permissionForAction(action))) {
       throw new HttpError(403, `Your manager role does not include ${permissionForAction(action)} permission. Ask the panel owner.`);
     }
     switch (action) {
@@ -1093,6 +1207,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
             WHERE id=$19 AND tenant_id=$1 RETURNING id`, [...fields, s(b.serviceId)]);
           if (!upd.length) throw new HttpError(404, "Service not found on this panel.");
         } else {
+          await assertServiceCapacity(tenant, 1);
           await query(`INSERT INTO services(id,tenant_id,category_id,name,description,rate_per_1000,cost_per_1000,min_qty,max_qty,avg_time,kind,packages,status,refill_enabled,cancel_enabled,drip_enabled,service_type,icon,icon_url)
             VALUES($19,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`, [...fields, id()]);
         }
@@ -1180,6 +1295,12 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       }
       case "a.coupon-delete": await query("DELETE FROM coupons WHERE id=$1 AND tenant_id=$2", [s(b.couponId), tid]); return { ok: true };
       case "a.settings": {
+        assertBrandingAllowed(tenant, [
+          ["Custom logo", b.logoUrl === undefined ? s(tenant.logo_url) : s(b.logoUrl).slice(0, 500), s(tenant.logo_url)],
+          ["Logo text", b.logoText === undefined ? s(tenant.logo_text) : s(b.logoText).trim().slice(0, 80), s(tenant.logo_text)],
+          ["Favicon", b.faviconUrl === undefined ? s(tenant.favicon_url) : s(b.faviconUrl).slice(0, 500), s(tenant.favicon_url)],
+          ["Share image", b.ogImageUrl === undefined ? s(tenant.og_image_url) : s(b.ogImageUrl).slice(0, 500), s(tenant.og_image_url)],
+        ]);
         await query(`UPDATE tenants SET name=$1,theme=$2,accent=$3,announcement=$4,payment_details=$5,whatsapp=$6,telegram=$7,language=$8,currency=$9,min_deposit=$10,
             guest_order_enabled=$11,referral_bonus_pct=$12,low_balance_threshold=$13,
             registration_enabled=$15,maintenance_mode=$16,maintenance_message=$17,timezone=$18,
@@ -1205,7 +1326,9 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
            b.faviconUrl === undefined ? s(tenant.favicon_url) : s(b.faviconUrl).slice(0, 500),
            b.supportEmail === undefined ? s(tenant.support_email) : s(b.supportEmail).trim().slice(0, 160),
            Math.min(1000, Math.max(0, Number(b.markupPct ?? tenant.markup_pct ?? 30) || 0))]);
-        return { ok: true };
+        if (s(b.announcement) !== s(tenant.announcement))
+          await query("UPDATE tenants SET announcement_expires_at=NULL,announcement_id=NULL WHERE id=$1", [tid]);
+        return { ok: true, isPremium: isPremium(tenant) };
       }
       case "a.domain-add": {
         const domain = s(b.domain).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
@@ -1242,36 +1365,46 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "a.payment-method-save": {
         const name = s(b.name).trim();
         if (!name) throw new HttpError(400, "Payment method name required (example: Bank transfer).");
-        const gateway = ["manual","stripe","paypal","crypto_gateway","razorpay","paystack","flutterwave","mercadopago","coinbase","binance_pay","perfectmoney","payeer","skrill","neteller","cashapp","venmo","zelle","wise","upi","bkash","nagad"].includes(s(b.gateway)) ? s(b.gateway) : "manual";
+        const gateway = GATEWAY_IDS.includes(s(b.gateway)) ? s(b.gateway) : "manual";
         const existingMethod = b.methodId
           ? await one("SELECT * FROM payment_methods WHERE id=$1 AND tenant_id=$2", [s(b.methodId), tid]) : null;
         if (b.methodId && !existingMethod) throw new HttpError(404, "Payment method not found.");
         const oldCfg = gatewayConfig(existingMethod);
         const cfg: Record<string, string> = { ...oldCfg };
-        for (const key of ["secretKey", "webhookSecret", "clientId", "clientSecret", "webhookId", "apiKey", "ipnSecret", "mode", "accountId", "publicKey"] as const) {
+        for (const key of ["secretKey", "webhookSecret", "clientId", "clientSecret", "webhookId", "apiKey",
+          "ipnSecret", "mode", "accountId", "publicKey", "keyId", "merchantId", "merchantKey", "passphrase",
+          "storeId", "hashKey", "password", "integritySalt", "currency", "fxRate", "checkoutUrl"] as const) {
           if (s(b[key]).trim()) cfg[key] = s(b[key]).trim();
         }
         if (b.clearGatewayConfig) for (const key of Object.keys(cfg)) delete cfg[key];
+        const boolFlag = (v: unknown, fallback: boolean) =>
+          v === undefined ? fallback : (v === true || v === "true" || v === 1 || v === "1");
+        const requireTxnId = boolFlag(b.requireTxnId ?? b.require_txn_id, Boolean(existingMethod?.require_txn_id));
+        const requireProof = boolFlag(b.requireProof ?? b.require_proof, Boolean(existingMethod?.require_proof));
         const fields = [tid, name, s(b.details), s(b.instructions), Math.max(0, Number(b.minAmount) || 0),
           Math.min(100, Math.max(0, Number(b.bonusPct) || 0)), s(b.status) === "disabled" ? "disabled" : "active",
           gateway, Math.min(100, Math.max(0, Number(b.feePct) || 0)), Math.max(0, Number(b.maxAmount) || 0),
-          s(b.countries).trim(), Object.keys(cfg).length ? encryptSecret(JSON.stringify(cfg)) : null];
+          s(b.countries).trim(), Object.keys(cfg).length ? encryptSecret(JSON.stringify(cfg)) : null,
+          requireTxnId, requireProof];
         if (b.methodId) {
           try {
             await query(`UPDATE payment_methods SET name=$2,details=$3,instructions=$4,min_amount=$5,bonus_pct=$6,status=$7,
-                gateway=$8,fee_pct=$9,max_amount=$10,countries=$11,config_enc=$12,logo_url=$14
-              WHERE id=$13 AND tenant_id=$1`, [...fields, s(b.methodId), s(b.logoUrl).slice(0, 500)]);
+                gateway=$8,fee_pct=$9,max_amount=$10,countries=$11,config_enc=$12,require_txn_id=$13,require_proof=$14,logo_url=$16
+              WHERE id=$15 AND tenant_id=$1`, [...fields, s(b.methodId), s(b.logoUrl).slice(0, 500)]);
           } catch { throw new HttpError(409, "A method with that name already exists."); }
         } else {
           try {
-            await query(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,min_amount,bonus_pct,status,sort,gateway,fee_pct,max_amount,countries,config_enc,logo_url)
-              VALUES($13,$1,$2,$3,$4,$5,$6,$7,(SELECT coalesce(max(sort),0)+1 FROM payment_methods WHERE tenant_id=$1),$8,$9,$10,$11,$12,$14)`,
+            await query(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,min_amount,bonus_pct,status,sort,gateway,fee_pct,max_amount,countries,config_enc,require_txn_id,require_proof,logo_url)
+              VALUES($15,$1,$2,$3,$4,$5,$6,$7,(SELECT coalesce(max(sort),0)+1 FROM payment_methods WHERE tenant_id=$1),$8,$9,$10,$11,$12,$13,$14,$16)`,
               [...fields, id(), s(b.logoUrl).slice(0, 500)]);
           } catch { throw new HttpError(409, "A method with that name already exists."); }
         }
         await audit(s(user.id), tid, "payment_method.save", `${name} (${gateway})`);
-        return { ok: true, webhookUrl: gateway === "manual" ? null
-          : `${originFromReq(req)}/api/webhooks/${gateway}?panel=${slug}&method=${encodeURIComponent(name)}` };
+        const savedMethod = await one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tid, name]);
+        const view = savedMethod ? methodView(req, tenant, savedMethod) : null;
+        return { ok: true, method: view,
+          callbackUrl: view?.callbackUrl ?? null, webhookUrl: view?.webhookUrl ?? null,
+          instructions: view?.instructionsText ?? null };
       }
       case "a.payment-method-delete": {
         const rows = await query("DELETE FROM payment_methods WHERE id=$1 AND tenant_id=$2 RETURNING id", [s(b.methodId), tid]);
@@ -1287,15 +1420,19 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         return { ok: true };
       }
       case "a.announce": {
-        const title = s(b.title).trim(); const bodyText = s(b.body).trim();
-        if (!title || !bodyText) throw new HttpError(400, "Announcement title and message required.");
-        const customers = await query("SELECT id FROM users WHERE tenant_id=$1 AND status='active'", [tid]);
-        for (const c of customers) {
-          await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,$4,$5)", [id(), tid, c.id, title, bodyText]);
-        }
-        if (b.setBanner) await query("UPDATE tenants SET announcement=$1 WHERE id=$2", [`${title}: ${bodyText}`, tid]);
-        await audit(s(user.id), tid, "announcement.send", `${title} -> ${customers.length} customers`);
-        return { ok: true, sent: customers.length, message: `Announcement sent to ${customers.length} customers.` };
+        // Paid from the platform wallet — panel owner only (managers cannot spend).
+        if (permissions) throw new HttpError(403, "Only the panel owner can send paid announcements.");
+        const kind = s(b.kind) || (b.setBanner ? "both" : "notification");
+        const result = await sendAnnouncement(tenant, {
+          title: s(b.title), body: s(b.body), kind,
+          days: b.days === undefined ? 7 : Number(b.days),
+        });
+        await audit(s(user.id), tid, "announcement.send",
+          `${result.kind} $${result.charged} -> ${result.sent} customers: ${s(b.title).trim()}`);
+        return { ok: true, ...result,
+          message: result.kind === "banner"
+            ? `Banner is live${result.expiresAt ? ` until ${result.expiresAt.slice(0, 10)}` : ""}. Charged $${result.charged.toFixed(2)}; wallet balance $${result.balance}.`
+            : `Announcement sent to ${result.sent} customers. Charged $${result.charged.toFixed(2)}; wallet balance $${result.balance}.` };
       }
       case "a.media-upload": {
         const dataUrl = s(b.dataUrl);
@@ -1335,6 +1472,12 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         return { ok: true, wasInUse: usage.map((u) => s(u.place)) };
       }
       case "a.appearance": {
+        assertBrandingAllowed(tenant, [
+          ["Custom logo", b.logoUrl === undefined ? s(tenant.logo_url) : s(b.logoUrl).slice(0, 500), s(tenant.logo_url)],
+          ["Logo text", b.logoText === undefined ? s(tenant.logo_text) : s(b.logoText).trim().slice(0, 80), s(tenant.logo_text)],
+          ["Favicon", b.faviconUrl === undefined ? s(tenant.favicon_url) : s(b.faviconUrl).slice(0, 500), s(tenant.favicon_url)],
+          ["Share image", b.ogImageUrl === undefined ? s(tenant.og_image_url) : s(b.ogImageUrl).slice(0, 500), s(tenant.og_image_url)],
+        ]);
         const landing = ["classic", "centered", "shop", "bold", "minimal", "split"].includes(s(b.landingLayout)) ? s(b.landingLayout) : "";
         let faqJson = s(tenant.faq_json);
         if (Array.isArray(b.faq)) {
@@ -1345,9 +1488,13 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         await query(`UPDATE tenants SET theme=$1,accent=$2,landing_layout=$3,logo_text=$4,hero_title=$5,hero_subtitle=$6,faq_json=$7,
           logo_url=$9,seo_title=$10,seo_description=$11,seo_keywords=$12,og_image_url=$13,favicon_url=$14 WHERE id=$8`,
           [s(b.theme) || tenant.theme, /^#[0-9a-fA-F]{6}$/.test(s(b.accent)) ? s(b.accent) : tenant.accent,
-           landing, s(b.logoText).trim(), s(b.heroTitle).trim(), s(b.heroSubtitle).trim(), faqJson, tid,
-           s(b.logoUrl).slice(0,500), s(b.seoTitle).trim().slice(0,120), s(b.seoDescription).trim().slice(0,320),
-           s(b.seoKeywords).trim().slice(0,300), s(b.ogImageUrl).slice(0,500), b.faviconUrl === undefined ? s(tenant.favicon_url) : s(b.faviconUrl).slice(0,500)]);
+           landing, b.logoText === undefined ? s(tenant.logo_text) : s(b.logoText).trim().slice(0, 80),
+           s(b.heroTitle).trim(), s(b.heroSubtitle).trim(), faqJson, tid,
+           b.logoUrl === undefined ? s(tenant.logo_url) : s(b.logoUrl).slice(0,500),
+           s(b.seoTitle).trim().slice(0,120), s(b.seoDescription).trim().slice(0,320),
+           s(b.seoKeywords).trim().slice(0,300),
+           b.ogImageUrl === undefined ? s(tenant.og_image_url) : s(b.ogImageUrl).slice(0,500),
+           b.faviconUrl === undefined ? s(tenant.favicon_url) : s(b.faviconUrl).slice(0,500)]);
         await audit(s(user.id), tid, "appearance.save", `${s(b.theme)}/${landing}`);
         return { ok: true };
       }
@@ -1542,10 +1689,12 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "a.ticket-reply": {
         const t = await one("SELECT * FROM tickets WHERE id=$1 AND tenant_id=$2", [s(b.ticketId), tid]);
         if (!t) throw new HttpError(404, "Ticket not found.");
-        await query("INSERT INTO ticket_messages(id,ticket_id,tenant_id,author_id,author_role,body) VALUES($1,$2,$3,$4,'admin',$5)", [id(), t.id, tid, user.id, s(b.message).trim()]);
-        await query("UPDATE tickets SET status='answered',updated_at=now() WHERE id=$1", [t.id]);
+        if (!s(b.message).trim()) throw new HttpError(400, "Write a message first.");
+        const msgId = id();
+        await query("INSERT INTO ticket_messages(id,ticket_id,tenant_id,author_id,author_role,body) VALUES($1,$2,$3,$4,'admin',$5)", [msgId, t.id, tid, user.id, s(b.message).trim()]);
+        await query("UPDATE tickets SET status='answered',solved_at=NULL,last_message_at=now(),updated_at=now() WHERE id=$1", [t.id]);
         await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Ticket reply',$4)", [id(), tid, t.user_id, s(t.subject)]);
-        return { ok: true };
+        return { ok: true, messageId: msgId, status: "answered" };
       }
       case "a.customer-add": {
         const email = s(b.email).trim().toLowerCase();
@@ -1605,12 +1754,12 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         if (!cust) throw new HttpError(404, "Customer not found on this panel.");
         const message = s(b.message).trim().slice(0, 4000);
         const ticketId = id();
-        await query("INSERT INTO tickets(id,tenant_id,user_id,subject,category,priority) VALUES($1,$2,$3,$4,'general','normal')",
+        await query("INSERT INTO tickets(id,tenant_id,user_id,subject,category,priority,last_message_at) VALUES($1,$2,$3,$4,'general','normal',now())",
           [ticketId, tid, cust.id, message ? message.slice(0, 120) : "Chat with admin"]);
         if (message) {
           await query("INSERT INTO ticket_messages(id,ticket_id,tenant_id,author_id,author_role,body) VALUES($1,$2,$3,$4,'admin',$5)",
             [id(), ticketId, tid, user.id, message]);
-          await query("UPDATE tickets SET status='answered',updated_at=now() WHERE id=$1", [ticketId]);
+          await query("UPDATE tickets SET status='answered',last_message_at=now(),updated_at=now() WHERE id=$1", [ticketId]);
           await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Message from admin',$4)",
             [id(), tid, cust.id, message.slice(0, 200)]);
         }
@@ -1655,6 +1804,14 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         const ids = Array.isArray(b.serviceIds) ? b.serviceIds.map(s).slice(0, 1000) : [];
         if (!ids.length) throw new HttpError(400, "Select at least one service.");
         if (s(b.bulkAction) === "enable" || s(b.bulkAction) === "disable") {
+          if (s(b.bulkAction) === "enable" && !isPremium(tenant)) {
+            const activeRow = await one(`SELECT count(*)::int AS c FROM services
+              WHERE tenant_id=$1 AND status='active' AND NOT (id = ANY($2))`, [tid, ids]);
+            const enabling = await one(`SELECT count(*)::int AS c FROM services
+              WHERE tenant_id=$1 AND id = ANY($2)`, [tid, ids]);
+            if (Number(activeRow?.c ?? 0) + Number(enabling?.c ?? 0) > FREE_SERVICE_LIMIT)
+              throw new HttpError(403, `Free panels can have up to ${FREE_SERVICE_LIMIT} active services. Upgrade to Premium ($${PREMIUM_PRICE_USD}/30 days) for unlimited services.`);
+          }
           const rows = await query("UPDATE services SET status=$1 WHERE tenant_id=$2 AND id = ANY($3) RETURNING id",
             [s(b.bulkAction) === "enable" ? "active" : "disabled", tid, ids]);
           return { ok: true, count: rows.length };
@@ -1774,7 +1931,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "a.child-settings": {
         await query(`UPDATE tenants SET child_panel_enabled=$1,child_panel_price=$2,child_panel_commission_pct=$3,child_panel_markup_pct=$4 WHERE id=$5`,
           [Boolean(b.enabled), Math.max(0, Number(b.price) || 0),
-           Math.min(100, Math.max(0, Number(b.commissionPct) || 0)),
+           0, // commission is zero on every panel
            Math.max(0, Number(b.markupPct) || 0), tid]);
         await audit(s(user.id), tid, "child_panels.settings", s(b.enabled));
         return { ok: true };
@@ -1795,7 +1952,62 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         await query("UPDATE tenants SET canned_replies=$1 WHERE id=$2", [JSON.stringify(replies), tid]);
         return { ok: true };
       }
-      case "a.ticket-close": await query("UPDATE tickets SET status='closed',updated_at=now() WHERE id=$1 AND tenant_id=$2", [s(b.ticketId), tid]); return { ok: true };
+      case "a.ticket-close": {
+        const rows = await query("UPDATE tickets SET status='closed',updated_at=now() WHERE id=$1 AND tenant_id=$2 RETURNING id", [s(b.ticketId), tid]);
+        if (!rows.length) throw new HttpError(404, "Ticket not found.");
+        return { ok: true, status: "closed", ticketStats: await ticketStatsFor(tid) };
+      }
+      case "a.ticket-solved": {
+        const rows = await query("UPDATE tickets SET status='solved',solved_at=now(),updated_at=now() WHERE id=$1 AND tenant_id=$2 RETURNING *", [s(b.ticketId), tid]);
+        if (!rows.length) throw new HttpError(404, "Ticket not found.");
+        await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Ticket solved',$4)",
+          [id(), tid, rows[0].user_id, s(rows[0].subject)]);
+        return { ok: true, status: "solved", ticket: strip(rows)[0], ticketStats: await ticketStatsFor(tid) };
+      }
+      case "a.ticket-reopen": {
+        const rows = await query("UPDATE tickets SET status='open',solved_at=NULL,updated_at=now() WHERE id=$1 AND tenant_id=$2 RETURNING *", [s(b.ticketId), tid]);
+        if (!rows.length) throw new HttpError(404, "Ticket not found.");
+        return { ok: true, status: "open", ticket: strip(rows)[0], ticketStats: await ticketStatsFor(tid) };
+      }
+      case "a.poll": {
+        const [unread, pendingPayments, latestMsg] = await Promise.all([
+          one("SELECT count(*)::int AS c FROM notifications WHERE user_id=$1 AND is_read=false", [user.id]),
+          one("SELECT count(*)::int AS c FROM payments WHERE tenant_id=$1 AND status='pending'", [tid]),
+          one("SELECT id,ticket_id,created_at FROM ticket_messages WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 1", [tid]).catch(() => null),
+        ]);
+        const fresh = await tenantBySlug(slug);
+        return { ok: true, unreadNotifications: Number(unread?.c ?? 0),
+          pendingPayments: Number(pendingPayments?.c ?? 0),
+          ticketStats: await ticketStatsFor(tid),
+          latestTicketMessageId: latestMsg?.id ?? null, latestTicketId: latestMsg?.ticket_id ?? null,
+          latestTicketMessageAt: latestMsg?.created_at ?? null,
+          platformBalance: s(fresh.platform_balance), balance: s(fresh.platform_balance),
+          isPremium: isPremium(fresh), premiumUntil: fresh.premium_until ?? null,
+          announcementId: fresh.announcement_id ?? null,
+          announcementExpiresAt: fresh.announcement_expires_at ?? null };
+      }
+      case "a.premium-buy": {
+        if (permissions) throw new HttpError(403, "Only the panel owner can buy Premium.");
+        const result = await buyPremium(tenant);
+        await audit(s(user.id), tid, "premium.buy", `$${result.charged} until ${result.premiumUntil}`);
+        return { ok: true, ...result, isPremium: true,
+          message: `Premium active until ${result.premiumUntil.slice(0, 10)}. Charged $${result.charged.toFixed(2)}; wallet balance $${result.balance}.` };
+      }
+      case "a.ip-blacklist": {
+        if (!isPremium(tenant))
+          throw new HttpError(403, `IP blacklist is a Premium feature. Upgrade to Premium ($${PREMIUM_PRICE_USD}/30 days) to block countries or IPs.`);
+        const rawList = Array.isArray(b.list) ? b.list : Array.isArray(b.blacklist) ? b.blacklist
+          : s(b.list ?? b.blacklist).split(/[\n,]/);
+        const list = parseIpBlacklist(rawList);
+        for (const entry of list) {
+          if (!/^[A-Za-z]{2}$/.test(entry) && !/^[0-9a-fA-F.:*\/]+$/.test(entry))
+            throw new HttpError(400, `"${entry}" is not a country code (PK), IP, CIDR (203.0.113.0/24) or prefix (203.0.113.*).`);
+        }
+        await query("UPDATE tenants SET ip_blacklist_json=$1 WHERE id=$2", [JSON.stringify(list), tid]);
+        await audit(s(user.id), tid, "ip_blacklist.save", list.join(","));
+        return { ok: true, ipBlacklist: list, ip_blacklist: list,
+          message: list.length ? `Blacklist saved: ${list.join(", ")}.` : "Blacklist cleared." };
+      }
     }
     throw new HttpError(400, "Unknown action.");
   }
@@ -1912,12 +2124,59 @@ async function paypalToken(cfg: Record<string, string>): Promise<string> {
   if (!res.ok || !data.access_token) throw new HttpError(502, "PayPal rejected the saved client ID/secret. Check Payment Methods gateway settings.");
   return s(data.access_token);
 }
-export async function createGatewayCheckout(req: NextRequest, tenant: Row, user: Row, method: Row, paymentId: string, amount: number): Promise<string> {
+export type GatewayCheckout = {
+  url?: string;
+  form?: { action: string; method: "POST"; fields: Record<string, string> };
+  instructions?: string;
+  manual?: boolean;
+  message: string;
+};
+const md5 = (v: string) => createHash("md5").update(v).digest("hex");
+const cryptomusSign = (bodyJson: string, apiKey: string) =>
+  md5(Buffer.from(bodyJson).toString("base64") + apiKey);
+function phpUrlEncode(v: string): string {
+  return encodeURIComponent(v).replace(/%20/g, "+")
+    .replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+}
+function payfastSignature(fields: [string, string][], passphrase: string): string {
+  let str = fields.filter(([, v]) => v !== "").map(([k, v]) => `${k}=${phpUrlEncode(v.trim())}`).join("&");
+  if (passphrase) str += `&passphrase=${phpUrlEncode(passphrase.trim())}`;
+  return md5(str);
+}
+function jazzcashHash(fields: Record<string, string>, integritySalt: string): string {
+  const values = Object.keys(fields).filter((k) => k !== "pp_SecureHash" && fields[k] !== "")
+    .sort().map((k) => fields[k]);
+  return createHmac("sha256", integritySalt).update([integritySalt, ...values].join("&")).digest("hex");
+}
+function pktStamp(offsetMs = 0): string {
+  const d = new Date(Date.now() + offsetMs + 5 * 3600000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
+}
+/** Convert USD panel amount into the gateway currency. Non-USD needs the
+ *  owner's fxRate (gateway-currency units per 1 USD) — never guess a rate. */
+function gatewayAmount(cfg: Record<string, string>, amountUsd: number, currency: string): number | null {
+  if (currency === "USD") return amountUsd;
+  const fx = Number(cfg.fxRate);
+  return Number.isFinite(fx) && fx > 0 ? Math.round(amountUsd * fx * 100) / 100 : null;
+}
+const callbackUrlFor = (req: NextRequest, tenant: Row, method: Row) =>
+  `${originFromReq(req)}/api/gateway/callback/${s(method.gateway)}?panel=${s(tenant.slug)}&method=${encodeURIComponent(s(method.name))}`;
+const webhookUrlFor = (req: NextRequest, tenant: Row, method: Row) =>
+  `${originFromReq(req)}/api/webhooks/${s(method.gateway)}?panel=${s(tenant.slug)}&method=${encodeURIComponent(s(method.name))}`;
+
+export async function createGatewayCheckout(req: NextRequest, tenant: Row, user: Row, method: Row, paymentId: string, amount: number): Promise<GatewayCheckout> {
   const cfg = gatewayConfig(method);
   const gateway = s(method.gateway);
   const origin = originFromReq(req);
   const successUrl = `${origin}/panel/${s(tenant.slug)}?payment=success`;
   const cancelUrl = `${origin}/panel/${s(tenant.slug)}?payment=cancelled`;
+  const instantMsg = "Opening secure checkout. Balance credits automatically after the gateway confirms payment.";
+  const manualFallback = (why: string): GatewayCheckout => ({
+    manual: true,
+    instructions: `${why} Pay using the details shown for ${s(method.name)}, then submit your transaction ID / proof here — admin approves manually.`,
+    message: "Payment submitted for manual approval.",
+  });
   if (gateway === "stripe") {
     if (!cfg.secretKey) throw new HttpError(400, "Stripe secret key is not saved. Admin: Payment Methods → Stripe → paste secret key.");
     const form = new URLSearchParams({
@@ -1936,7 +2195,7 @@ export async function createGatewayCheckout(req: NextRequest, tenant: Row, user:
     const data = await res.json().catch(() => ({})) as Record<string, unknown>;
     if (!res.ok || !data.url) throw new HttpError(502, `Stripe checkout failed: ${s((data.error as Record<string, unknown>)?.message) || res.status}`);
     await query("UPDATE payments SET external_id=$1 WHERE id=$2", [s(data.id), paymentId]);
-    return s(data.url);
+    return { url: s(data.url), message: instantMsg };
   }
   if (gateway === "paypal") {
     if (!cfg.clientId || !cfg.clientSecret) throw new HttpError(400, "PayPal client ID/secret are not saved. Admin: Payment Methods → PayPal → paste keys.");
@@ -1954,7 +2213,7 @@ export async function createGatewayCheckout(req: NextRequest, tenant: Row, user:
     const approve = links.find((l) => l.rel === "approve")?.href;
     if (!res.ok || !approve) throw new HttpError(502, "PayPal order creation failed. Check keys and mode (sandbox/live).");
     await query("UPDATE payments SET external_id=$1 WHERE id=$2", [s(data.id), paymentId]);
-    return s(approve);
+    return { url: s(approve), message: instantMsg };
   }
   if (gateway === "crypto_gateway") {
     if (!cfg.apiKey) throw new HttpError(400, "Crypto gateway API key is not saved. Admin: Payment Methods → Crypto gateway → paste NOWPayments API key.");
@@ -1962,16 +2221,124 @@ export async function createGatewayCheckout(req: NextRequest, tenant: Row, user:
       method: "POST", headers: { "x-api-key": cfg.apiKey, "content-type": "application/json" },
       body: JSON.stringify({ price_amount: amount, price_currency: "usd", order_id: paymentId,
         order_description: `Add funds — ${s(tenant.name)}`,
-        ipn_callback_url: `${origin}/api/webhooks/crypto_gateway?panel=${s(tenant.slug)}&method=${encodeURIComponent(s(method.name))}`,
+        ipn_callback_url: webhookUrlFor(req, tenant, method),
         success_url: successUrl, cancel_url: cancelUrl }),
       signal: AbortSignal.timeout(15000),
     });
     const data = await res.json().catch(() => ({})) as Record<string, unknown>;
     if (!res.ok || !data.invoice_url) throw new HttpError(502, "Crypto invoice creation failed. Check the NOWPayments API key.");
     await query("UPDATE payments SET external_id=$1 WHERE id=$2", [s(data.id), paymentId]);
-    return s(data.invoice_url);
+    return { url: s(data.invoice_url), message: instantMsg };
   }
-  throw new HttpError(400, "This payment method is manual. Submit proof instead.");
+  if (gateway === "razorpay") {
+    const keyId = cfg.keyId || cfg.publicKey;
+    if (!keyId || !cfg.secretKey) throw new HttpError(400, "Razorpay key ID / key secret are not saved. Admin: Payment Methods → Razorpay → paste keys.");
+    const currency = (cfg.currency || "USD").trim().toUpperCase();
+    const converted = gatewayAmount(cfg, amount, currency);
+    if (converted == null) throw new HttpError(400, `Razorpay currency is ${currency} but no fxRate (${currency} per USD) is saved. Admin: set fxRate, or set currency to USD.`);
+    const res = await fetch("https://api.razorpay.com/v1/payment_links", {
+      method: "POST",
+      headers: { authorization: "Basic " + Buffer.from(`${keyId}:${cfg.secretKey}`).toString("base64"),
+        "content-type": "application/json" },
+      body: JSON.stringify({ amount: Math.round(converted * 100), currency,
+        description: `Add funds — ${s(tenant.name)}`, reference_id: paymentId,
+        callback_url: callbackUrlFor(req, tenant, method), callback_method: "get",
+        customer: { email: s(user.email), name: s(user.name) }, notify: { sms: false, email: false },
+        notes: { payment_id: paymentId, tenant_id: s(tenant.id) } }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+    if (!res.ok || !data.short_url) throw new HttpError(502, `Razorpay payment link failed: ${s((data.error as Record<string, unknown>)?.description) || res.status}`);
+    await query("UPDATE payments SET external_id=$1 WHERE id=$2", [s(data.id), paymentId]);
+    return { url: s(data.short_url), message: instantMsg };
+  }
+  if (gateway === "cryptomus") {
+    if (!cfg.merchantId || !cfg.apiKey) throw new HttpError(400, "Cryptomus merchant UUID / payment API key are not saved. Admin: Payment Methods → Cryptomus → paste keys.");
+    const bodyJson = JSON.stringify({ amount: amount.toFixed(2), currency: "USD", order_id: paymentId,
+      url_callback: webhookUrlFor(req, tenant, method), url_return: successUrl, url_success: successUrl });
+    const res = await fetch("https://api.cryptomus.com/v1/payment", {
+      method: "POST",
+      headers: { merchant: cfg.merchantId, sign: cryptomusSign(bodyJson, cfg.apiKey), "content-type": "application/json" },
+      body: bodyJson, signal: AbortSignal.timeout(15000),
+    });
+    const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+    const result = (data.result ?? {}) as Record<string, unknown>;
+    if (!res.ok || !result.url) throw new HttpError(502, `Cryptomus invoice failed: ${s(data.message) || res.status}. Check merchant UUID + payment API key.`);
+    await query("UPDATE payments SET external_id=$1 WHERE id=$2", [s(result.uuid), paymentId]);
+    return { url: s(result.url), message: instantMsg };
+  }
+  if (gateway === "jazzcash") {
+    const pkr = gatewayAmount(cfg, amount, "PKR");
+    if (!cfg.merchantId || !cfg.password || !cfg.integritySalt || pkr == null)
+      return manualFallback("JazzCash hosted checkout is not fully set up (merchantId, password, integritySalt and fxRate PKR-per-USD).");
+    const txnRef = "PF" + paymentId.slice(0, 18);
+    const fields: Record<string, string> = {
+      pp_Version: "1.1", pp_TxnType: "MWALLET", pp_Language: "EN",
+      pp_MerchantID: cfg.merchantId, pp_SubMerchantID: "", pp_Password: cfg.password,
+      pp_TxnRefNo: txnRef, pp_Amount: String(Math.round(pkr * 100)), pp_TxnCurrency: "PKR",
+      pp_TxnDateTime: pktStamp(), pp_BillReference: paymentId.slice(0, 20),
+      pp_Description: `Add funds ${s(tenant.name)}`.slice(0, 100),
+      pp_TxnExpiryDateTime: pktStamp(3600000), pp_ReturnURL: callbackUrlFor(req, tenant, method),
+      ppmpf_1: paymentId, ppmpf_2: "", ppmpf_3: "", ppmpf_4: "", ppmpf_5: "",
+    };
+    fields.pp_SecureHash = jazzcashHash(fields, cfg.integritySalt).toUpperCase();
+    await query("UPDATE payments SET external_id=$1 WHERE id=$2", [txnRef, paymentId]);
+    return { form: { action: cfg.checkoutUrl || (cfg.mode === "sandbox"
+        ? "https://sandbox.jazzcash.com.pk/CustomerPortal/transactionmanagement/merchantform/"
+        : "https://payments.jazzcash.com.pk/CustomerPortal/transactionmanagement/merchantform/"),
+      method: "POST", fields },
+      instructions: `You will pay PKR ${pkr.toFixed(2)} on JazzCash. Balance credits automatically after JazzCash confirms.`,
+      message: instantMsg };
+  }
+  if (gateway === "payfast") {
+    const zar = gatewayAmount(cfg, amount, "ZAR");
+    if (!cfg.merchantId || !cfg.merchantKey || zar == null)
+      return manualFallback("PayFast checkout is not fully set up (merchantId, merchantKey, passphrase and fxRate ZAR-per-USD).");
+    const ordered: [string, string][] = [
+      ["merchant_id", cfg.merchantId], ["merchant_key", cfg.merchantKey],
+      ["return_url", successUrl], ["cancel_url", cancelUrl],
+      ["notify_url", webhookUrlFor(req, tenant, method)],
+      ["email_address", s(user.email)], ["m_payment_id", paymentId],
+      ["amount", zar.toFixed(2)], ["item_name", `Add funds — ${s(tenant.name)}`.slice(0, 100)],
+    ];
+    const fields = Object.fromEntries(ordered);
+    fields.signature = payfastSignature(ordered, cfg.passphrase || "");
+    await query("UPDATE payments SET external_id=$1 WHERE id=$2", [paymentId, paymentId]);
+    return { form: { action: cfg.checkoutUrl || (cfg.mode === "sandbox"
+        ? "https://sandbox.payfast.co.za/eng/process" : "https://www.payfast.co.za/eng/process"),
+      method: "POST", fields },
+      instructions: `You will pay ZAR ${zar.toFixed(2)} on PayFast. Balance credits automatically after PayFast confirms.`,
+      message: instantMsg };
+  }
+  if (gateway === "easypaisa") {
+    const pkr = gatewayAmount(cfg, amount, "PKR");
+    if (!cfg.storeId || !cfg.hashKey || pkr == null)
+      return manualFallback("Easypaisa hosted checkout is not fully set up (storeId, hashKey and fxRate PKR-per-USD).");
+    const orderRef = paymentId.slice(0, 20);
+    const expiry = pktStamp(3600000);
+    const postBack = callbackUrlFor(req, tenant, method);
+    // Easypaisa hosted checkout hash: AES-128-ECB over the sorted params
+    // string with the merchant hash key, base64-encoded.
+    const plain = `amount=${pkr.toFixed(1)}&autoRedirect=1&expiryDate=${expiry}&orderRefNum=${orderRef}&paymentMethod=MA_PAYMENT_METHOD&postBackURL=${postBack}&storeId=${cfg.storeId}`;
+    let encrypted = "";
+    try {
+      const keyBuf = Buffer.from(cfg.hashKey, "utf8");
+      const cipher = createCipheriv("aes-128-ecb", keyBuf.subarray(0, 16), null);
+      encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]).toString("base64");
+    } catch { return manualFallback("Easypaisa hash key could not be used (it must be a 16-character key)."); }
+    await query("UPDATE payments SET external_id=$1 WHERE id=$2", [orderRef, paymentId]);
+    return { form: { action: cfg.checkoutUrl || (cfg.mode === "sandbox"
+        ? "https://easypaystg.easypaisa.com.pk/easypay/Index.jsf"
+        : "https://easypay.easypaisa.com.pk/easypay/Index.jsf"),
+      method: "POST",
+      fields: { storeId: cfg.storeId, amount: pkr.toFixed(1), postBackURL: postBack,
+        orderRefNum: orderRef, expiryDate: expiry, autoRedirect: "1",
+        paymentMethod: "MA_PAYMENT_METHOD", encryptedHashRequest: encrypted } },
+      instructions: `You will pay PKR ${pkr.toFixed(2)} on Easypaisa. Easypaisa sends no signed confirmation, so admin verifies and approves after you return — keep your transaction ID.`,
+      message: "Opening Easypaisa checkout. Admin approves after verifying in the Easypaisa account." };
+  }
+  // custom + legacy gateway names: proof flow with the owner's instructions.
+  return manualFallback(s(method.instructions) || GATEWAYS[gateway]?.instructions || GATEWAYS.custom.instructions);
 }
 async function capturePayPalPayment(tenant: Row, payment: Row): Promise<Row> {
   const method = await one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tenant.id, payment.method]);
@@ -1986,75 +2353,252 @@ async function capturePayPalPayment(tenant: Row, payment: Row): Promise<Row> {
   if (!res.ok || data.status !== "COMPLETED") throw new HttpError(400, "PayPal payment is not completed yet. Finish checkout, then press Verify.");
   return approvePayment(s(tenant.id), s(payment.id));
 }
+/** Poll Razorpay / Cryptomus for a pending payment (customer pressed Verify). */
+async function verifyGatewayPayment(tenant: Row, payment: Row): Promise<boolean> {
+  const method = await one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tenant.id, payment.method]);
+  const cfg = gatewayConfig(method);
+  const gateway = s(payment.gateway);
+  if (gateway === "razorpay") {
+    const keyId = cfg.keyId || cfg.publicKey;
+    if (!keyId || !cfg.secretKey || !payment.external_id) return false;
+    const res = await fetch(`https://api.razorpay.com/v1/payment_links/${s(payment.external_id)}`, {
+      headers: { authorization: "Basic " + Buffer.from(`${keyId}:${cfg.secretKey}`).toString("base64") },
+      signal: AbortSignal.timeout(15000) });
+    const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+    if (res.ok && data.status === "paid" && s(data.reference_id) === s(payment.id)) {
+      await approvePayment(s(tenant.id), s(payment.id)); return true;
+    }
+    return false;
+  }
+  if (gateway === "cryptomus") {
+    if (!cfg.merchantId || !cfg.apiKey) return false;
+    const bodyJson = JSON.stringify({ order_id: s(payment.id) });
+    const res = await fetch("https://api.cryptomus.com/v1/payment/info", {
+      method: "POST",
+      headers: { merchant: cfg.merchantId, sign: cryptomusSign(bodyJson, cfg.apiKey), "content-type": "application/json" },
+      body: bodyJson, signal: AbortSignal.timeout(15000) });
+    const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+    const result = (data.result ?? {}) as Record<string, unknown>;
+    if (res.ok && ["paid", "paid_over"].includes(s(result.status))) {
+      await approvePayment(s(tenant.id), s(payment.id)); return true;
+    }
+    return false;
+  }
+  return false;
+}
 function safeEqualHex(a: string, b: string): boolean {
   try {
-    const ba = Buffer.from(a); const bb = Buffer.from(b);
+    const ba = Buffer.from(a.toLowerCase()); const bb = Buffer.from(b.toLowerCase());
     return ba.length === bb.length && timingSafeEqual(ba, bb);
   } catch { return false; }
+}
+async function gatewayMethodFor(tenant: Row, gateway: string, methodName: string): Promise<Row | null> {
+  return methodName
+    ? one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tenant.id, methodName])
+    : one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND gateway=$2 ORDER BY sort LIMIT 1", [tenant.id, gateway]);
+}
+/** Verify one gateway event (webhook or browser callback POST) and report
+ *  whether it proves payment. Throws HttpError on a bad signature. Amount
+ *  is checked against the stored payment where the gateway reports it. */
+async function processGatewayEvent(
+  gateway: string, tenant: Row, method: Row, raw: string, headers: Headers,
+): Promise<{ paid: boolean; paymentId: string; eventKey: string; note: string }> {
+  const cfg = gatewayConfig(method);
+  const isForm = (headers.get("content-type") || "").includes("form")
+    || ["payfast", "jazzcash", "easypaisa"].includes(gateway);
+  const form: Record<string, string> = {};
+  if (isForm) new URLSearchParams(raw).forEach((v, k) => { form[k] = v; });
+  let event: Record<string, unknown> = {};
+  if (!isForm) {
+    try { event = JSON.parse(raw) as Record<string, unknown>; }
+    catch { throw new HttpError(400, "Invalid JSON."); }
+  }
+  const amountMatches = async (paymentId: string, gatewayAmountUsd: number | null): Promise<boolean> => {
+    if (gatewayAmountUsd == null || !paymentId) return true;
+    const p = await one("SELECT amount FROM payments WHERE id=$1 AND tenant_id=$2", [paymentId, tenant.id]);
+    if (!p) return false;
+    return Math.abs(Number(p.amount) - gatewayAmountUsd) <= Math.max(0.02, Number(p.amount) * 0.02);
+  };
+  if (gateway === "stripe") {
+    if (!cfg.webhookSecret) throw new HttpError(400, "Stripe webhook secret not saved.");
+    const sig = headers.get("stripe-signature") || "";
+    const parts = Object.fromEntries(sig.split(",").map((x) => x.split("=") as [string, string]));
+    const expected = createHmac("sha256", cfg.webhookSecret).update(`${parts.t}.${raw}`).digest("hex");
+    if (!parts.t || !safeEqualHex(expected, parts.v1 || "")) throw new HttpError(401, "Bad Stripe signature.");
+    const obj = ((event.data as Record<string, unknown>)?.object ?? {}) as Record<string, unknown>;
+    const paymentId = s((obj.metadata as Record<string, unknown>)?.payment_id);
+    const paid = event.type === "checkout.session.completed" && obj.payment_status === "paid"
+      && await amountMatches(paymentId, Number(obj.amount_total) / 100);
+    return { paid, paymentId, eventKey: `stripe:${s(event.id)}`, note: s(event.type) };
+  }
+  if (gateway === "paypal") {
+    if (!cfg.webhookId) throw new HttpError(400, "PayPal webhook ID not saved.");
+    const base = cfg.mode === "sandbox" ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
+    const access = await paypalToken(cfg);
+    const verify = await fetch(`${base}/v1/notifications/verify-webhook-signature`, {
+      method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        transmission_id: headers.get("paypal-transmission-id"),
+        transmission_time: headers.get("paypal-transmission-time"),
+        cert_url: headers.get("paypal-cert-url"),
+        auth_algo: headers.get("paypal-auth-algo"),
+        transmission_sig: headers.get("paypal-transmission-sig"),
+        webhook_id: cfg.webhookId, webhook_event: event,
+      }), signal: AbortSignal.timeout(15000),
+    });
+    const verdict = await verify.json().catch(() => ({})) as Record<string, unknown>;
+    if (verdict.verification_status !== "SUCCESS") throw new HttpError(401, "Bad PayPal signature.");
+    const resource = (event.resource ?? {}) as Record<string, unknown>;
+    const paymentId = s(resource.custom_id) || s(resource.invoice_id);
+    return { paid: event.event_type === "PAYMENT.CAPTURE.COMPLETED", paymentId,
+      eventKey: `paypal:${s(event.id)}`, note: s(event.event_type) };
+  }
+  if (gateway === "crypto_gateway") {
+    if (!cfg.ipnSecret) throw new HttpError(400, "Crypto IPN secret not saved.");
+    const sorted = JSON.stringify(Object.fromEntries(Object.entries(event).sort(([a], [b]) => a.localeCompare(b))));
+    const expected = createHmac("sha512", cfg.ipnSecret).update(sorted).digest("hex");
+    if (!safeEqualHex(expected, headers.get("x-nowpayments-sig") || "")) throw new HttpError(401, "Bad crypto IPN signature.");
+    return { paid: ["finished", "confirmed"].includes(s(event.payment_status)),
+      paymentId: s(event.order_id), eventKey: `crypto:${s(event.payment_id)}:${s(event.payment_status)}`,
+      note: s(event.payment_status) };
+  }
+  if (gateway === "razorpay") {
+    if (!cfg.webhookSecret) throw new HttpError(400, "Razorpay webhook secret not saved.");
+    const expected = createHmac("sha256", cfg.webhookSecret).update(raw).digest("hex");
+    if (!safeEqualHex(expected, headers.get("x-razorpay-signature") || ""))
+      throw new HttpError(401, "Bad Razorpay signature.");
+    const payload = (event.payload ?? {}) as Record<string, unknown>;
+    const linkEntity = (((payload.payment_link as Record<string, unknown>)?.entity) ?? {}) as Record<string, unknown>;
+    const payEntity = (((payload.payment as Record<string, unknown>)?.entity) ?? {}) as Record<string, unknown>;
+    const notes = (payEntity.notes ?? linkEntity.notes ?? {}) as Record<string, unknown>;
+    const paymentId = s(linkEntity.reference_id) || s(notes.payment_id);
+    const currency = (cfg.currency || "USD").trim().toUpperCase();
+    const fx = currency === "USD" ? 1 : Number(cfg.fxRate) || 0;
+    const paidUsd = fx > 0 && payEntity.amount != null ? Number(payEntity.amount) / 100 / fx : null;
+    const paid = ["payment_link.paid", "payment.captured"].includes(s(event.event))
+      && await amountMatches(paymentId, paidUsd);
+    return { paid, paymentId, eventKey: `razorpay:${s(payEntity.id) || s(linkEntity.id)}:${s(event.event)}`,
+      note: s(event.event) };
+  }
+  if (gateway === "cryptomus") {
+    if (!cfg.apiKey) throw new HttpError(400, "Cryptomus payment API key not saved.");
+    const { sign, ...rest } = event as Record<string, unknown> & { sign?: string };
+    const expected = cryptomusSign(JSON.stringify(rest), cfg.apiKey);
+    if (!sign || !safeEqualHex(expected, s(sign))) throw new HttpError(401, "Bad Cryptomus signature.");
+    const paymentId = s(event.order_id);
+    const paid = ["paid", "paid_over"].includes(s(event.status))
+      && await amountMatches(paymentId, event.amount != null ? Number(event.amount) : null);
+    return { paid, paymentId, eventKey: `cryptomus:${s(event.uuid)}:${s(event.status)}`, note: s(event.status) };
+  }
+  if (gateway === "payfast") {
+    const entries = [...new URLSearchParams(raw).entries()];
+    const posted = Object.fromEntries(entries);
+    const signature = posted.signature || "";
+    const signedFields = entries.filter(([k]) => k !== "signature") as [string, string][];
+    const expected = payfastSignature(signedFields, cfg.passphrase || "");
+    if (!signature || !safeEqualHex(expected, signature)) throw new HttpError(401, "Bad PayFast signature.");
+    const paymentId = posted.m_payment_id || "";
+    const fx = Number(cfg.fxRate) || 0;
+    const paidUsd = fx > 0 && posted.amount_gross ? Number(posted.amount_gross) / fx : null;
+    const paid = posted.payment_status === "COMPLETE" && await amountMatches(paymentId, paidUsd);
+    return { paid, paymentId, eventKey: `payfast:${posted.pf_payment_id || paymentId}:${posted.payment_status}`,
+      note: posted.payment_status || "" };
+  }
+  if (gateway === "jazzcash") {
+    if (!cfg.integritySalt) throw new HttpError(400, "JazzCash integrity salt not saved.");
+    const expected = jazzcashHash(form, cfg.integritySalt);
+    if (!form.pp_SecureHash || !safeEqualHex(expected, form.pp_SecureHash))
+      throw new HttpError(401, "Bad JazzCash signature.");
+    let paymentId = form.ppmpf_1 || "";
+    if (!paymentId && form.pp_TxnRefNo) {
+      const p = await one("SELECT id FROM payments WHERE tenant_id=$1 AND external_id=$2", [tenant.id, form.pp_TxnRefNo]);
+      paymentId = s(p?.id);
+    }
+    const fx = Number(cfg.fxRate) || 0;
+    const paidUsd = fx > 0 && form.pp_Amount ? Number(form.pp_Amount) / 100 / fx : null;
+    const paid = form.pp_ResponseCode === "000" && await amountMatches(paymentId, paidUsd);
+    return { paid, paymentId, eventKey: `jazzcash:${form.pp_TxnRefNo}:${form.pp_ResponseCode}`,
+      note: form.pp_ResponseMessage || form.pp_ResponseCode || "" };
+  }
+  if (gateway === "easypaisa") {
+    // Easypaisa returns no signature we can verify server-side; record the
+    // return and leave approval to the admin (honest pending state).
+    const ref = form.orderRefNum || form.order_ref_num || "";
+    const p = ref ? await one("SELECT id FROM payments WHERE tenant_id=$1 AND external_id=$2", [tenant.id, ref]) : null;
+    return { paid: false, paymentId: s(p?.id), eventKey: `easypaisa:${ref}:${form.status || form.transactionStatus || "return"}`,
+      note: "Easypaisa return received; admin verification required (no signed callback)." };
+  }
+  throw new HttpError(404, "Unknown gateway.");
+}
+async function applyGatewayEvent(tenant: Row, gateway: string, result: { paid: boolean; paymentId: string; eventKey: string; note: string }, raw: string): Promise<boolean> {
+  await query("INSERT INTO webhook_events(id,tenant_id,source,event_key,payload,status) VALUES($1,$2,$3,$4,$5,'received') ON CONFLICT(event_key) DO NOTHING",
+    [id(), tenant.id, gateway, result.eventKey, raw.slice(0, 4000)]);
+  if (!result.paid || !result.paymentId) return false;
+  const payment = await one("SELECT * FROM payments WHERE id=$1 AND tenant_id=$2", [result.paymentId, tenant.id]);
+  if (!payment || s(payment.gateway) !== gateway) return false;
+  await approvePayment(s(tenant.id), result.paymentId); // idempotent: credits exactly once
+  await query("UPDATE webhook_events SET status='processed' WHERE event_key=$1", [result.eventKey]);
+  return true;
 }
 async function gatewayWebhook(req: NextRequest, gateway: string) {
   try {
     const url = new URL(req.url);
     const tenant = await tenantBySlug(url.searchParams.get("panel") || "");
-    const methodName = url.searchParams.get("method") || "";
-    const method = methodName
-      ? await one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND name=$2", [tenant.id, methodName])
-      : await one("SELECT * FROM payment_methods WHERE tenant_id=$1 AND gateway=$2 ORDER BY sort LIMIT 1", [tenant.id, gateway]);
+    const method = await gatewayMethodFor(tenant, gateway, url.searchParams.get("method") || "");
     if (!method) return json({ error: "Payment method not found." }, 404);
-    const cfg = gatewayConfig(method);
     const raw = await req.text();
-    let event: Record<string, unknown> = {};
-    try { event = JSON.parse(raw) as Record<string, unknown>; } catch { return json({ error: "Invalid JSON." }, 400); }
-    let paymentId = ""; let paid = false; let eventKey = "";
-    if (gateway === "stripe") {
-      if (!cfg.webhookSecret) return json({ error: "Stripe webhook secret not saved." }, 400);
-      const sig = req.headers.get("stripe-signature") || "";
-      const parts = Object.fromEntries(sig.split(",").map((x) => x.split("=") as [string, string]));
-      const expected = createHmac("sha256", cfg.webhookSecret).update(`${parts.t}.${raw}`).digest("hex");
-      if (!parts.t || !safeEqualHex(expected, parts.v1 || "")) return json({ error: "Bad Stripe signature." }, 401);
-      const obj = ((event.data as Record<string, unknown>)?.object ?? {}) as Record<string, unknown>;
-      paymentId = s((obj.metadata as Record<string, unknown>)?.payment_id);
-      paid = event.type === "checkout.session.completed" && obj.payment_status === "paid";
-      eventKey = `stripe:${s(event.id)}`;
-    } else if (gateway === "paypal") {
-      if (!cfg.webhookId) return json({ error: "PayPal webhook ID not saved." }, 400);
-      const base = cfg.mode === "sandbox" ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
-      const access = await paypalToken(cfg);
-      const verify = await fetch(`${base}/v1/notifications/verify-webhook-signature`, {
-        method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          transmission_id: req.headers.get("paypal-transmission-id"),
-          transmission_time: req.headers.get("paypal-transmission-time"),
-          cert_url: req.headers.get("paypal-cert-url"),
-          auth_algo: req.headers.get("paypal-auth-algo"),
-          transmission_sig: req.headers.get("paypal-transmission-sig"),
-          webhook_id: cfg.webhookId, webhook_event: event,
-        }), signal: AbortSignal.timeout(15000),
-      });
-      const verdict = await verify.json().catch(() => ({})) as Record<string, unknown>;
-      if (verdict.verification_status !== "SUCCESS") return json({ error: "Bad PayPal signature." }, 401);
-      const resource = (event.resource ?? {}) as Record<string, unknown>;
-      paymentId = s(resource.custom_id) || s(resource.invoice_id);
-      paid = event.event_type === "PAYMENT.CAPTURE.COMPLETED";
-      eventKey = `paypal:${s(event.id)}`;
-    } else if (gateway === "crypto_gateway") {
-      if (!cfg.ipnSecret) return json({ error: "Crypto IPN secret not saved." }, 400);
-      const sorted = JSON.stringify(Object.fromEntries(Object.entries(event).sort(([a], [b]) => a.localeCompare(b))));
-      const expected = createHmac("sha512", cfg.ipnSecret).update(sorted).digest("hex");
-      if (!safeEqualHex(expected, req.headers.get("x-nowpayments-sig") || "")) return json({ error: "Bad crypto IPN signature." }, 401);
-      paymentId = s(event.order_id);
-      paid = ["finished", "confirmed"].includes(s(event.payment_status));
-      eventKey = `crypto:${s(event.payment_id)}:${s(event.payment_status)}`;
-    } else return json({ error: "Unknown gateway." }, 404);
-    await query("INSERT INTO webhook_events(id,tenant_id,source,event_key,payload,status) VALUES($1,$2,$3,$4,$5,'received') ON CONFLICT(event_key) DO NOTHING",
-      [id(), tenant.id, gateway, eventKey, raw.slice(0, 4000)]);
-    if (paid && paymentId) {
-      const payment = await one("SELECT * FROM payments WHERE id=$1 AND tenant_id=$2", [paymentId, tenant.id]);
-      if (payment) await approvePayment(s(tenant.id), paymentId);
-      await query("UPDATE webhook_events SET status='processed' WHERE event_key=$1", [eventKey]);
-    }
-    return json({ received: true });
+    const result = await processGatewayEvent(gateway, tenant, method, raw, req.headers);
+    const credited = await applyGatewayEvent(tenant, gateway, result, raw);
+    return json({ received: true, credited, note: result.note });
   } catch (e) { return errorJson(e); }
+}
+/** Browser return URL: /api/gateway/callback/<gateway>?panel=slug&method=name
+ *  Razorpay GET signature is verified here; form gateways POST here (or to
+ *  the webhook URL — both work). Always lands the customer back on the panel. */
+async function gatewayCallback(req: NextRequest, gateway: string) {
+  const url = new URL(req.url);
+  const slug = url.searchParams.get("panel") || "";
+  const back = (state: string) => NextResponse.redirect(
+    `${originFromReq(req)}/panel/${slug}?payment=${state}`, 303);
+  try {
+    const tenant = await tenantBySlug(slug);
+    const method = await gatewayMethodFor(tenant, gateway, url.searchParams.get("method") || "");
+    if (!method) return back("unknown-method");
+    if (req.method === "GET") {
+      if (gateway === "razorpay") {
+        const cfg = gatewayConfig(method);
+        const linkId = url.searchParams.get("razorpay_payment_link_id") || "";
+        const referenceId = url.searchParams.get("razorpay_payment_link_reference_id") || "";
+        const status = url.searchParams.get("razorpay_payment_link_status") || "";
+        const paymentRef = url.searchParams.get("razorpay_payment_id") || "";
+        const signature = url.searchParams.get("razorpay_signature") || "";
+        if (cfg.secretKey && linkId && referenceId && signature) {
+          const expected = createHmac("sha256", cfg.secretKey)
+            .update(`${linkId}|${referenceId}|${status}|${paymentRef}`).digest("hex");
+          if (!safeEqualHex(expected, signature)) return back("verification-failed");
+          if (status === "paid") {
+            const credited = await applyGatewayEvent(tenant, gateway,
+              { paid: true, paymentId: referenceId, eventKey: `razorpay-callback:${paymentRef}`, note: status },
+              url.search.slice(1));
+            return back(credited ? "success" : "pending");
+          }
+        }
+        return back(status === "paid" ? "pending" : "cancelled");
+      }
+      // Other gateways confirm server-to-server; the return just lands here.
+      return back("pending");
+    }
+    const raw = await req.text();
+    const result = await processGatewayEvent(gateway, tenant, method, raw, req.headers);
+    const credited = await applyGatewayEvent(tenant, gateway, result, raw);
+    if (["razorpay", "cryptomus", "stripe", "paypal", "crypto_gateway"].includes(gateway)
+      && (req.headers.get("content-type") || "").includes("json"))
+      return json({ received: true, credited, note: result.note });
+    return back(credited ? "success" : "pending");
+  } catch (e) {
+    if (e instanceof HttpError && slug) return back("verification-failed");
+    return errorJson(e);
+  }
 }
 
 // ---- Tenant Admin API (separate key, read + order control) ----

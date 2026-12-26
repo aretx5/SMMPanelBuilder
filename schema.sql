@@ -1,6 +1,5 @@
--- PanelForge SMM Panel Builder — idempotent schema (safe to re-run on existing Neon data)
--- Tables/columns also auto-create on first app load. Additive only: no destructive migrations.
--- Server-side tenant scoping is the primary isolation; RLS policies below are defence in depth.
+-- PanelForge SMM Panel Builder — complete idempotent schema v11 (safe to re-run, additive only)
+-- App also auto-creates/updates tables on first load.
 CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 1, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 1, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
 CREATE TABLE IF NOT EXISTS tenants (id text PRIMARY KEY, owner_user_id text NOT NULL, name text NOT NULL, slug text UNIQUE NOT NULL, theme text NOT NULL DEFAULT 'harbour', accent text NOT NULL DEFAULT '#0f766e', language text NOT NULL DEFAULT 'en', currency text NOT NULL DEFAULT 'USD', status text NOT NULL DEFAULT 'active', plan_id text NOT NULL DEFAULT 'free', platform_balance numeric(18,6) NOT NULL DEFAULT 0, custom_domain text, domain_status text NOT NULL DEFAULT 'none', domain_token text, announcement text NOT NULL DEFAULT '', payment_details text NOT NULL DEFAULT '', whatsapp text NOT NULL DEFAULT '', telegram text NOT NULL DEFAULT '', markup_pct numeric(10,4) NOT NULL DEFAULT 30, created_at timestamptz NOT NULL DEFAULT now());
@@ -182,6 +181,25 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
 -- v10 Library: uploaded-image names + persisted service icon choice
 ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT '';
 ALTER TABLE services ADD COLUMN IF NOT EXISTS icon text NOT NULL DEFAULT 'star';
+-- v11 premium / paid announcements / payment proof flags / ticket live-chat (additive)
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS premium_until timestamptz;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS announcement_expires_at timestamptz;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS announcement_id text;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS ip_blacklist_json text NOT NULL DEFAULT '[]';
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS require_txn_id boolean NOT NULL DEFAULT false;
+ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS require_proof boolean NOT NULL DEFAULT false;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS txn_id text NOT NULL DEFAULT '';
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS solved_at timestamptz;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS last_message_at timestamptz;
+CREATE TABLE IF NOT EXISTS announcements (id text PRIMARY KEY, tenant_id text NOT NULL, title text NOT NULL, body text NOT NULL DEFAULT '', kind text NOT NULL DEFAULT 'notification', expires_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS announcement_dismissals (user_id text NOT NULL, announcement_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(user_id, announcement_id));
+CREATE INDEX IF NOT EXISTS idx_announcements_tenant ON announcements(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tickets_tenant_lastmsg ON tickets(tenant_id, last_message_at DESC);
+UPDATE tickets SET last_message_at=updated_at WHERE last_message_at IS NULL;
+INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('free','Free','free',0,0,1,'1 panel, subdomain, all themes, manual payments, 1000 services, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0;
+INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('premium','Premium','monthly',0.99,0,3,'Unlimited services, custom branding (logo/favicon/share image), IP blacklist, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0;
+UPDATE plans SET commission_pct=0;
+UPDATE tenants SET commission_pct_override=0 WHERE commission_pct_override IS NOT NULL;
 -- Row-level security policies for a least-privilege (non-owner) app role.
 -- The app also enforces tenant_id in every query. To enforce RLS in production,
 -- create a non-owner role, grant it DML on these tables, connect with it, and run:
@@ -201,4 +219,4 @@ DROP POLICY IF EXISTS tenant_isolation ON tickets;
 CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
 
 CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,10) ON CONFLICT(id) DO UPDATE SET version=10;
+INSERT INTO pf_schema_meta(id,version) VALUES(1,11) ON CONFLICT(id) DO UPDATE SET version=11;

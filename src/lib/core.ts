@@ -8,6 +8,70 @@ export class HttpError extends Error { constructor(public status: number, messag
 export const s = (v: unknown) => (v == null ? "" : String(v));
 export const cleanEmail = (e: unknown) => s(e).trim().toLowerCase();
 
+// ---- v11 premium / pricing (platform wallet charges, USD) ----
+export const FREE_SERVICE_LIMIT = 1000;
+export const PREMIUM_PRICE_USD = 0.99; // per 30 days
+export const PREMIUM_DAYS = 30;
+export const ANNOUNCE_PRICES = { notification: 0.19, banner: 0.49, both: 0.68 } as const;
+export type AnnounceKind = keyof typeof ANNOUNCE_PRICES;
+/** Premium = plan_id 'premium' (owner-granted, no expiry) OR an unexpired
+ *  premium_until bought with the platform wallet. Branding + IP blacklist
+ *  derive from this; there is no separate branding_enabled column. */
+export function isPremium(tenant: Row | null | undefined, now = new Date()): boolean {
+  if (!tenant) return false;
+  if (s(tenant.plan_id) === "premium") return true;
+  const until = tenant.premium_until ? new Date(s(tenant.premium_until)) : null;
+  return Boolean(until && !Number.isNaN(until.getTime()) && until > now);
+}
+export function parseIpBlacklist(raw: unknown): string[] {
+  let list: unknown = raw;
+  if (typeof raw === "string") { try { list = JSON.parse(raw || "[]"); } catch { list = raw.split(/[,\n]/); } }
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.map((x) => s(x).trim()).filter(Boolean))].slice(0, 500);
+}
+function ipv4ToInt(ip: string): number | null {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  let n = 0;
+  for (const p of parts) { const v = Number(p); if (!Number.isInteger(v) || v < 0 || v > 255) return null; n = n * 256 + v; }
+  return n;
+}
+/** Blacklist entries: 2-letter country code (PK), exact IP, IPv4 CIDR
+ *  (203.0.113.0/24), or trailing-* prefix (203.0.113.*). */
+export function isBlacklisted(list: string[], country: string, ip: string): boolean {
+  const cc = country.trim().toUpperCase(); const addr = ip.trim().toLowerCase();
+  for (const raw of list) {
+    const entry = raw.trim();
+    if (/^[A-Za-z]{2}$/.test(entry)) { if (cc && entry.toUpperCase() === cc) return true; continue; }
+    const e = entry.toLowerCase();
+    if (addr && e === addr) return true;
+    if (addr && e.endsWith("*") && addr.startsWith(e.slice(0, -1))) return true;
+    if (addr && e.includes("/")) {
+      const [base, bitsRaw] = e.split("/"); const bits = Number(bitsRaw);
+      const a = ipv4ToInt(addr); const b = ipv4ToInt(base);
+      if (a != null && b != null && Number.isInteger(bits) && bits >= 0 && bits <= 32) {
+        const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+        if (((a >>> 0) & mask) === ((b >>> 0) & mask)) return true;
+      }
+    }
+  }
+  return false;
+}
+export function assertNotBlacklisted(tenant: Row, country: string, ip: string): void {
+  if (!isPremium(tenant)) return; // feature is premium-only; stale lists never lock a free panel
+  if (isBlacklisted(parseIpBlacklist(tenant.ip_blacklist_json), country, ip))
+    throw new HttpError(403, "This panel is not available in your region.");
+}
+/** Free panels hold at most FREE_SERVICE_LIMIT services (all rows). Throws a
+ *  clear upgrade error; premium is unlimited. */
+export async function assertServiceCapacity(tenant: Row, adding: number, q: QueryFn = query): Promise<void> {
+  if (adding <= 0 || isPremium(tenant)) return;
+  const row = (await q("SELECT count(*)::int AS c FROM services WHERE tenant_id=$1", [tenant.id]))[0];
+  const current = Number(row?.c ?? 0);
+  if (current + adding > FREE_SERVICE_LIMIT)
+    throw new HttpError(403, `Free panels can have up to ${FREE_SERVICE_LIMIT} services (you have ${current}). Upgrade to Premium ($${PREMIUM_PRICE_USD}/30 days) for unlimited services, or delete some services first.`);
+}
+
 // ---- Service settings + custom registration fields (v5) ----
 // Canonical service_settings shape (aliases accepted on save, normalised here):
 // { dripFeedEnabled, multipleOrderEnabled, apiEnabled, showApiPage,
@@ -401,7 +465,16 @@ export const baseDomain = () => (process.env.NEXT_PUBLIC_BASE_DOMAIN || "").trim
 export const publicTenant = (t: Row) => ({
   id: t.id, name: t.name, slug: t.slug, theme: t.theme, accent: t.accent, language: t.language,
   currency: t.currency, status: t.status, plan_id: t.plan_id, custom_domain: t.custom_domain,
-  domain_status: t.domain_status, announcement: t.announcement, payment_details: t.payment_details,
+  domain_status: t.domain_status,
+  // Expired paid banners stop showing everywhere (admin sets a new one via announce/settings).
+  announcement: t.announcement_expires_at && new Date(s(t.announcement_expires_at)) <= new Date() ? "" : t.announcement,
+  announcement_expires_at: t.announcement_expires_at ?? null, announcement_id: t.announcement_id ?? null,
+  is_premium: isPremium(t), premium_until: t.premium_until ?? null,
+  branding_enabled: isPremium(t), premium_price_usd: PREMIUM_PRICE_USD,
+  service_limit: isPremium(t) ? null : FREE_SERVICE_LIMIT, free_service_limit: FREE_SERVICE_LIMIT,
+  ip_blacklist: parseIpBlacklist(t.ip_blacklist_json),
+  announce_prices: { ...ANNOUNCE_PRICES },
+  payment_details: t.payment_details,
   whatsapp: t.whatsapp, telegram: t.telegram, markup_pct: t.markup_pct, platform_balance: t.platform_balance,
   owner_user_id: t.owner_user_id, created_at: t.created_at,
   landing_layout: s(t.landing_layout) || themeBySlug(s(t.theme)).landing,
@@ -444,11 +517,28 @@ export async function logOrderEvent(tenantId: string, orderId: string, event: st
   await q("INSERT INTO order_events(id,tenant_id,order_id,event,detail,actor_id) VALUES($1,$2,$3,$4,$5,$6)",
     [id(), tenantId, orderId, event, detail.slice(0, 500), actorId]).catch(() => {});
 }
-export async function commissionPctFor(tenantId: string, q: QueryFn = query): Promise<number> {
-  const row = (await q(`SELECT t.commission_pct_override, p.commission_pct FROM tenants t
-    LEFT JOIN plans p ON p.id=t.plan_id WHERE t.id=$1`, [tenantId]))[0] ?? null;
-  if (!row) return 0;
-  return row.commission_pct_override != null ? Number(row.commission_pct_override) : Number(row.commission_pct ?? 0);
+/** Commission is ZERO for every plan (free + premium). Columns stay for
+ *  history/reporting; nothing is ever deducted on completed orders. */
+export async function commissionPctFor(_tenantId: string, _q: QueryFn = query): Promise<number> {
+  return 0;
+}
+/** Atomically debit the tenant platform wallet. Insufficient -> 402, no
+ *  partial state. Caller may pass its own tx query fn to compose. */
+export async function debitPlatformWallet(
+  q: QueryFn, tenantId: string, amountUsd: number, type: string, reference: string, reason: string,
+): Promise<{ balance: string; charged: number }> {
+  const amountMicro = toMicro(amountUsd.toFixed(6));
+  const rows = await q("SELECT platform_balance FROM tenants WHERE id=$1 FOR UPDATE", [tenantId]);
+  if (!rows.length) throw new HttpError(404, "Panel not found.");
+  const before = toMicro(s(rows[0].platform_balance));
+  if (before < amountMicro)
+    throw new HttpError(402, `Platform wallet balance is $${fromMicro(before)} — this costs $${amountUsd.toFixed(2)}. Top up My Wallet first, then try again. Nothing was charged or sent.`);
+  const after = before - amountMicro;
+  await q("UPDATE tenants SET platform_balance=$1 WHERE id=$2", [fromMicro(after), tenantId]);
+  await q(`INSERT INTO platform_transactions(id,tenant_id,amount,balance_before,balance_after,type,reference,reason)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [id(), tenantId, fromMicro(-amountMicro), fromMicro(before), fromMicro(after), type, reference, reason]);
+  return { balance: fromMicro(after), charged: amountUsd };
 }
 export async function platformWalletState(tenant: Row, q: QueryFn = query) {
   const fee = Number(await platformSetting("activation_fee", "10", q));
@@ -471,6 +561,57 @@ async function assertCanAcceptOrder(tenant: Row, estimatedChargeMicro: bigint, q
   // wallet balance. Commission (if any) is recorded on completion only.
   return platformWalletState(tenant, q);
 }
+/** Paid announcement. kind: notification ($0.19, in-app to all active
+ *  customers), banner ($0.49, panel banner for `days`), both ($0.68).
+ *  Charged atomically from the platform wallet; insufficient -> 402 and
+ *  nothing is sent. days 0 = banner until replaced (no expiry). */
+export async function sendAnnouncement(tenant: Row, input: {
+  title: string; body: string; kind: string; days?: number;
+}): Promise<{ announcementId: string; sent: number; charged: number; balance: string; kind: AnnounceKind; expiresAt: string | null }> {
+  const title = input.title.trim().slice(0, 160); const body = input.body.trim().slice(0, 2000);
+  if (!title || !body) throw new HttpError(400, "Announcement title and message required.");
+  const kind = (["notification", "banner", "both"].includes(input.kind) ? input.kind : "") as AnnounceKind | "";
+  if (!kind) throw new HttpError(400, "Pick notification ($0.19), banner ($0.49) or both ($0.68).");
+  const days = Math.floor(Number(input.days ?? 7));
+  if (!Number.isFinite(days) || days < 0 || days > 30) throw new HttpError(400, "Banner days must be between 0 and 30 (0 = until you replace it).");
+  const price = ANNOUNCE_PRICES[kind];
+  const announcementId = id();
+  const expiresAt = kind === "notification" || days === 0 ? null
+    : new Date(Date.now() + days * 86400000).toISOString();
+  return tx(async (q) => {
+    const { balance, charged } = await debitPlatformWallet(q, s(tenant.id), price, "announcement",
+      `announce:${announcementId}`, `${kind} announcement: ${title}`);
+    await q("INSERT INTO announcements(id,tenant_id,title,body,kind,expires_at) VALUES($1,$2,$3,$4,$5,$6)",
+      [announcementId, tenant.id, title, body, kind === "both" ? "banner" : kind, expiresAt]);
+    let sent = 0;
+    if (kind === "notification" || kind === "both") {
+      const customers = await q("SELECT id FROM users WHERE tenant_id=$1 AND role='customer' AND status='active'", [tenant.id]);
+      for (const c of customers) {
+        await q("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,$4,$5)",
+          [id(), tenant.id, c.id, title, body]);
+      }
+      sent = customers.length;
+    }
+    if (kind === "banner" || kind === "both") {
+      await q("UPDATE tenants SET announcement=$1,announcement_expires_at=$2,announcement_id=$3 WHERE id=$4",
+        [`${title}: ${body}`, expiresAt, announcementId, tenant.id]);
+    }
+    return { announcementId, sent, charged, balance, kind, expiresAt };
+  });
+}
+/** Buy/extend Premium: $0.99 per 30 days from the platform wallet. Extends
+ *  from the later of now / current premium_until. Sets plan_id='premium'. */
+export async function buyPremium(tenant: Row): Promise<{ charged: number; balance: string; premiumUntil: string }> {
+  return tx(async (q) => {
+    const { balance, charged } = await debitPlatformWallet(q, s(tenant.id), PREMIUM_PRICE_USD, "premium",
+      `premium:${id()}`, `Premium ${PREMIUM_DAYS} days`);
+    const rows = await q(`UPDATE tenants SET plan_id='premium',
+        premium_until=GREATEST(now(), coalesce(premium_until, now())) + ($1 || ' days')::interval
+      WHERE id=$2 RETURNING premium_until`, [PREMIUM_DAYS, tenant.id]);
+    return { charged, balance, premiumUntil: s(rows[0]?.premium_until) };
+  });
+}
+
 /** Payment methods are NEVER seeded: a new panel starts with none and the
  *  tenant adds their own manually (Admin -> Payment Methods). Existing
  *  tenants' methods are returned untouched. */
@@ -685,36 +826,10 @@ export async function completeOrder(tenantId: string, orderId: string): Promise<
     return o;
   }
   const o = rows[0];
-  await logOrderEvent(tenantId, orderId, "completed", "Order marked completed; commission applies now.");
-  await applyCommission(o);
+  await logOrderEvent(tenantId, orderId, "completed", "Order marked completed. No commission is charged.");
   await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Order completed',$4)", [id(), tenantId, o.user_id, s(o.service_name)]);
   return o;
 }
-async function applyCommission(order: Row) {
-  const tenant = await one("SELECT * FROM tenants WHERE id=$1", [order.tenant_id]);
-  const pct = await commissionPctFor(s(order.tenant_id));
-  if (!tenant || pct <= 0) return;
-  const amountMicro = (toMicro(s(order.charge)) * BigInt(Math.round(pct * 100))) / 10000n;
-  if (amountMicro <= 0n) return;
-  await tx(async (q) => {
-    const ref = `commission:${s(order.id)}`;
-    if ((await q("SELECT id FROM platform_transactions WHERE reference=$1", [ref])).length) return;
-    const t = (await q("SELECT platform_balance FROM tenants WHERE id=$1 FOR UPDATE", [order.tenant_id]))[0];
-    const before = toMicro(s(t.platform_balance)); const after = before - amountMicro;
-    await q("UPDATE tenants SET platform_balance=$1 WHERE id=$2", [fromMicro(after), order.tenant_id]);
-    await q(`INSERT INTO platform_transactions(id,tenant_id,amount,balance_before,balance_after,type,reference,reason)
-      VALUES($1,$2,$3,$4,$5,'commission',$6,$7)`,
-      [id(), order.tenant_id, fromMicro(-amountMicro), fromMicro(before), fromMicro(after), ref, `${pct}% commission on completed order`]);
-    await q("UPDATE orders SET commission_amount=$1 WHERE id=$2", [fromMicro(amountMicro), order.id]);
-    await logOrderEvent(s(order.tenant_id), s(order.id), "commission", `${pct}% = $${fromMicro(amountMicro)} deducted from platform wallet`, null, q);
-    const threshold = Number(tenant.low_balance_threshold ?? 2);
-    if (Number(fromMicro(after)) < threshold && tenant.owner_user_id) {
-      await notify(q, s(order.tenant_id), s(tenant.owner_user_id), "Platform wallet low",
-        `Balance is $${fromMicro(after)}. Top up My Wallet / Commission before it cannot cover commission; new orders pause then.`);
-    }
-  });
-}
-
 // ---- Payments (manual proof + approve; credit exactly once) ----
 export async function approvePayment(tenantId: string, paymentId: string): Promise<Row> {
   return tx(async (q) => {
@@ -949,6 +1064,13 @@ export async function importProviderServices(tenant: Row, providerId: string, ma
     query("SELECT id,name FROM categories WHERE tenant_id=$1", [tenant.id]),
     query("SELECT id,provider_service_id,rate_per_1000,cost_per_1000 FROM services WHERE tenant_id=$1 AND provider_id=$2", [tenant.id, providerId]),
   ]);
+  // Free-plan service limit: re-import updates never count, only NEW rows do.
+  // Reject the whole import (no partial catalogue) with an upgrade message.
+  if (!isPremium(tenant)) {
+    const have = new Set(existingSvcs.map((x) => s(x.provider_service_id)));
+    const freshIds = new Set(valid.map((raw) => s(raw.service)).filter((pid) => !have.has(pid)));
+    await assertServiceCapacity(tenant, freshIds.size);
+  }
   const catByName = new Map(existingCats.map((c) => [s(c.name), s(c.id)]));
   const newCatNames = [...new Set(valid.map((raw) => s(raw.category) || "Imported"))]
     .filter((name) => !catByName.has(name));
@@ -1120,10 +1242,46 @@ export function gatewayConfig(method: Row | null | undefined): Record<string, st
   try { return JSON.parse(decryptSecret(s(method.config_enc))) as Record<string, string>; }
   catch { return {}; }
 }
+/** Supported gateways. `instant` = hosted checkout with automatic credit on
+ *  verified callback/webhook. Others collect proof for admin approval unless
+ *  signed-form keys are saved (jazzcash/payfast/easypaisa). */
+export const GATEWAYS: Record<string, { label: string; instant: boolean; instructions: string; configKeys: string[] }> = {
+  manual: { label: "Manual (bank / wallet transfer)", instant: false, configKeys: [],
+    instructions: "Customer pays to the account details you show, then submits transaction ID / proof if you require it. You approve in Transactions." },
+  custom: { label: "Custom / other", instant: false, configKeys: [],
+    instructions: "Show your own payment details + instructions. Customer submits transaction ID / proof if you require it; you approve manually." },
+  stripe: { label: "Stripe (card)", instant: true, configKeys: ["secretKey", "webhookSecret"],
+    instructions: "Paste your Stripe secret key (sk_live_…) and webhook signing secret. Customers pay by card; balance credits automatically." },
+  paypal: { label: "PayPal", instant: true, configKeys: ["clientId", "clientSecret", "webhookId", "mode"],
+    instructions: "Paste PayPal REST client ID + secret (and webhook ID). Customers approve on PayPal; balance credits automatically." },
+  crypto_gateway: { label: "Crypto (NOWPayments)", instant: true, configKeys: ["apiKey", "ipnSecret"],
+    instructions: "Paste your NOWPayments API key + IPN secret. Customers pay crypto on the invoice page; balance credits automatically." },
+  cryptomus: { label: "Cryptomus (crypto)", instant: true, configKeys: ["merchantId", "apiKey"],
+    instructions: "Paste your Cryptomus merchant UUID (merchantId) + payment API key. Customers pay crypto; balance credits automatically on the signed callback." },
+  razorpay: { label: "Razorpay", instant: true, configKeys: ["keyId", "secretKey", "webhookSecret", "currency"],
+    instructions: "Paste Razorpay key ID + key secret (webhook secret recommended). A payment link opens for the customer; balance credits automatically. Currency defaults to USD — set currency (e.g. INR) + fxRate if you price in another currency." },
+  easypaisa: { label: "Easypaisa", instant: false, configKeys: ["storeId", "hashKey", "fxRate"],
+    instructions: "Show your Easypaisa number in details for manual proof approval, or save storeId + hashKey + fxRate (PKR per USD) to send customers to Easypaisa hosted checkout. Easypaisa returns no signed callback, so hosted payments still need your approval after checking your Easypaisa account." },
+  jazzcash: { label: "JazzCash", instant: false, configKeys: ["merchantId", "password", "integritySalt", "fxRate", "mode"],
+    instructions: "Show your JazzCash number in details for manual proof approval, or save merchantId + password + integritySalt + fxRate (PKR per USD) for signed JazzCash hosted checkout with automatic credit on the verified return." },
+  payfast: { label: "PayFast", instant: false, configKeys: ["merchantId", "merchantKey", "passphrase", "fxRate", "mode"],
+    instructions: "Save merchantId + merchantKey + passphrase + fxRate (ZAR per USD) for signed PayFast checkout; balance credits on the verified ITN callback. Without keys, customers submit proof for manual approval." },
+};
+export const GATEWAY_IDS = [...Object.keys(GATEWAYS),
+  // Legacy values already saved on some panels keep working as manual proof.
+  "paystack", "flutterwave", "mercadopago", "coinbase", "binance_pay", "perfectmoney",
+  "payeer", "skrill", "neteller", "cashapp", "venmo", "zelle", "wise", "upi", "bkash", "nagad"];
 export const publicPaymentMethod = (m: Row) => {
   const cfg = gatewayConfig(m);
   const { config_enc: _drop, ...rest } = m;
-  return { ...rest, gateway_configured: Object.keys(cfg).length > 0,
+  const gw = GATEWAYS[s(m.gateway || "manual")];
+  return { ...rest,
+    require_txn_id: Boolean(m.require_txn_id), requireTxnId: Boolean(m.require_txn_id),
+    require_proof: Boolean(m.require_proof), requireProof: Boolean(m.require_proof),
+    gateway_label: gw?.label || s(m.gateway || "manual"), gateway_instant: Boolean(gw?.instant),
+    gateway_instructions: gw?.instructions || GATEWAYS.custom.instructions,
+    gateway_config_keys: gw?.configKeys || [],
+    gateway_configured: Object.keys(cfg).length > 0,
     gateway_mode: cfg.mode || "live", has_webhook_secret: Boolean(cfg.webhookSecret || cfg.ipnSecret) };
 };
 
@@ -1167,7 +1325,7 @@ export async function createChildPanel(opts: {
        parent.landing_layout || "", name, `Grow your accounts with ${name}`,
        "Followers, likes and views at honest prices. Register, add funds, and order in minutes.",
        parent.faq_json || "[]", `Welcome to ${name}.`, parent.id,
-       Number(parent.child_panel_commission_pct ?? 5), markup]);
+       0, markup]); // commission is zero on every panel
     await q("INSERT INTO child_panel_purchases(id,parent_tenant_id,buyer_user_id,child_tenant_id,price,reference) VALUES($1,$2,$3,$4,$5,$6)",
       [id(), parent.id, buyer.id, childId, price, reference]);
     const cats = await q("SELECT * FROM categories WHERE tenant_id=$1 ORDER BY sort,name", [parent.id]);

@@ -6,6 +6,12 @@ import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Em
 import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 
+const isPremiumPanel = (t: R) => (t?.is_premium === true || t?.is_premium === 1 || t?.is_premium === "true")
+  && !(t?.premium_until && new Date(String(t.premium_until)).getTime() <= Date.now());
+const FREE_FEATURES = ["Up to 1,000 services", "Fast support", "“Built on SmmBuild” watermark"];
+const PREMIUM_FEATURES = ["Unlimited services", "No branding / watermark", "Edit branding (logo, logo text, favicon, OG image)",
+  "IP / country blacklist", "Priority support"];
+
 function PasswordField({ label, value, onChange, autoComplete, hint }: {
   label: string; value: string; onChange: (v: string) => void; autoComplete: string; hint?: string;
 }) {
@@ -234,7 +240,9 @@ export function Dashboard() {
         <div className="grid grid-2">
           {panels.slice(page * 10, page * 10 + 10).map((p) => (
             <article key={p.id} className="card">
-              <div className="spread"><h2 style={{ fontSize: "1.35rem" }}>{p.name}</h2></div>
+              <div className="spread"><h2 style={{ fontSize: "1.35rem" }}>{p.name}</h2>
+                <span className={`chip ${isPremiumPanel(p) ? "chip-ok" : ""}`}>{isPremiumPanel(p)
+                  ? `Premium${p.premium_until ? ` until ${dateStr(p.premium_until)}` : ""}` : "Free plan"}</span></div>
               <p className="muted small" style={{ margin: "6px 0" }}>
                 Address: <strong>{p.address}</strong>
                 {!p.base_domain && !p.custom_domain && <> · <Link href={`/panel/${p.slug}`}>preview link</Link> until domain attaches</>}
@@ -245,7 +253,7 @@ export function Dashboard() {
               </p>
               <div className="grid grid-2" style={{ gap: 8, marginTop: 12 }}>
                 {[
-                  [Boolean(p.wallet?.activated), "Activate wallet", "wallet"],
+                  [Number(p.platform_balance ?? 0) > 0, "Top up platform wallet", "wallet"],
                   [Number(p.checklist?.providers ?? 0) > 0, "Connect provider", "providers"],
                   [Number(p.checklist?.services ?? 0) > 0, "Services live", "services"],
                   [Number(p.checklist?.payment_methods ?? 0) > 0, "Payment details", "payments"],
@@ -273,23 +281,19 @@ export function Dashboard() {
   );
 }
 function Billing({ panels, data: me }: { panels: R[]; data: R }) {
-  const { data } = useLoad("/api/plans");
   const [topupPage, setTopupPage] = useState(0);
-  const [planPage, setPlanPage] = useState(0);
   const topups: R[] = me.topups ?? [];
-  const plans: R[] = data?.plans ?? [];
   return (<div className="grid" style={{ gap: 16 }}>
     <div className="card">
       <h2 style={{ fontSize: "1.3rem", marginBottom: 10 }}>How billing works</h2>
       <ul className="muted" style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 6 }}>
-        <li>Free create, live instantly. No trial, no activation fee.</li>
-        <li>Commission (default 5%, or your plan/custom rate) deducts only when an order completes, with a ledger entry.</li>
-        <li>Low wallet warning shows in admin; new orders pause when the wallet cannot cover estimated commission.</li>
-        <li>Top up in panel admin → My Wallet / Commission with payment proof; owner approval credits exactly once.</li>
-        <li>Monthly plans are applied by the owner after payment confirmation.</li>
+        <li>Free create, live instantly. No trial, no activation fee, no commission on orders.</li>
+        <li>Premium is $0.99 / 30 days, charged from your platform wallet.</li>
+        <li>Announcements charge the wallet too: notification $0.19 · banner $0.49 · both $0.68.</li>
+        <li>Top up in panel admin → Profile / Wallet with payment proof; owner approval credits exactly once.</li>
       </ul>
-      {panels.map((p) => <p key={p.id} className="tnum" style={{ margin: "12px 0 0" }}><strong>{p.name}</strong> — wallet {money(p.platform_balance)}
-        {" "}<Link className="btn btn-sm" href={`/panel/${p.slug}/admin?tab=wallet`}>Top up</Link></p>)}
+      {panels.map((p) => <p key={p.id} className="tnum" style={{ margin: "12px 0 0" }}><strong>{p.name}</strong> — {isPremiumPanel(p) ? "Premium" : "Free"} · wallet {money(p.platform_balance)}
+        {" "}<Link className="btn btn-sm" href={`/panel/${p.slug}/admin?tab=wallet`}>{isPremiumPanel(p) ? "Wallet / renew Premium" : "Top up / Buy Premium"}</Link></p>)}
       {topups.length > 0 && <div style={{ marginTop: 16 }}>
         <strong className="small">Your top-ups</strong>
         {topups.slice(topupPage * 10, topupPage * 10 + 10).map((tp: R) => <div key={tp.id} className="spread small" style={{ padding: "7px 0", borderBottom: "1px solid var(--line)" }}>
@@ -297,15 +301,18 @@ function Billing({ panels, data: me }: { panels: R[]; data: R }) {
         <Pager page={topupPage} setPage={setTopupPage} total={topups.length} />
       </div>}
     </div>
-    <div className="grid grid-3">
-      {plans.slice(planPage * 10, planPage * 10 + 10).map((p: R) => (
-        <article key={p.id} className="card"><h3 style={{ fontSize: "1.2rem" }}>{p.name}</h3>
-          <p className="stat-num" style={{ margin: "8px 0" }}>{Number(p.price_usd) === 0 ? "Free" : `${money(p.price_usd)}/mo`}</p>
-          <p className="muted small">{p.features}</p>
-          <Link className="btn btn-sm" href={`/contact`}>Request {p.name}</Link></article>
+    <div className="grid grid-2">
+      {([["Free", "$0", FREE_FEATURES], ["Premium", "$0.99 / 30 days", PREMIUM_FEATURES]] as [string, string, string[]][]).map(([name, price, features]) => (
+        <article key={name} className="card"><h3 style={{ fontSize: "1.2rem" }}>{name}</h3>
+          <p className="stat-num" style={{ margin: "8px 0" }}>{price}</p>
+          <ul className="muted small" style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 6 }}>
+            {features.map((f) => <li key={f}>{f}</li>)}
+          </ul>
+          {name === "Premium" && panels[0] &&
+            <Link className="btn btn-primary btn-sm" style={{ marginTop: 12 }} href={`/panel/${panels[0].slug}/admin?tab=wallet`}>Buy Premium</Link>}
+        </article>
       ))}
     </div>
-    <Pager page={planPage} setPage={setPlanPage} total={plans.length} />
   </div>);
 }
 
@@ -324,12 +331,12 @@ export function Owner() {
     try { const r = await action(body); ok(message); await reload(); return r; } catch (e) { err(e); }
   };
   return (
-    <Shell title="Owner panel" subtitle="Every tenant, panel and rupee of commission — with an audit trail."
+    <Shell title="Owner panel" subtitle="Every tenant, panel, wallet and Premium plan — with an audit trail."
       nav={[{ key: "overview", label: "Overview", icon: <LayoutDashboard size={18} aria-hidden /> },
             { key: "tenants", label: "Tenants", icon: <Users size={18} aria-hidden /> },
             { key: "topups", label: "Top-ups", icon: <Wallet size={18} aria-hidden /> },
             { key: "top-providers", label: "Top Providers", icon: <Trophy size={18} aria-hidden /> },
-            { key: "plans", label: "Plans & Commission", icon: <CreditCard size={18} aria-hidden /> },
+            { key: "plans", label: "Plans", icon: <CreditCard size={18} aria-hidden /> },
             { key: "broadcast", label: "Broadcast", icon: <Megaphone size={18} aria-hidden /> },
             { key: "abuse", label: "Abuse", icon: <Ban size={18} aria-hidden /> },
             { key: "audit", label: "Audit log", icon: <ScrollText size={18} aria-hidden /> }]}
@@ -339,7 +346,8 @@ export function Owner() {
       {tab === "overview" && <>
         <div className="grid grid-4">
           {[["Panels", stats.panels], ["Tenants", stats.tenants], ["Customers", stats.customers], ["Orders", stats.orders],
-            ["Completed volume", money(stats.volume)], ["Commission earned", money(stats.commission)]].map(([k, v]) => (
+            ["Completed volume", money(stats.volume)],
+            ["Premium panels", (data.tenants ?? []).filter((t: R) => isPremiumPanel(t)).length]].map(([k, v]) => (
             <div key={String(k)} className="card"><div className="small muted">{k}</div><div className="stat-num">{String(v ?? 0)}</div></div>
           ))}
         </div>
@@ -366,30 +374,30 @@ export function Owner() {
           </div>;
         })()}
         <div className="card" style={{ marginTop: 16 }}>
-          <div className="spread"><h2 style={{ fontSize: "1.25rem" }}>GMV &amp; commission (90 days)</h2>
+          <div className="spread"><h2 style={{ fontSize: "1.25rem" }}>GMV (90 days)</h2>
             <span className="row">
               <span className="chip">{(data.topups ?? []).filter((x: R) => x.status === "pending").length} pending top-ups</span>
               <button className="btn btn-sm" onClick={() => downloadCsv("platform-daily.csv",
-                [["day", "orders", "gmv", "commission"], ...(data.daily ?? []).map((d: R) => [String(d.day).slice(0, 10), d.orders, d.gmv, d.commission])])}>Export CSV</button>
+                [["day", "orders", "gmv"], ...(data.daily ?? []).map((d: R) => [String(d.day).slice(0, 10), d.orders, d.gmv])])}>Export CSV</button>
             </span></div>
           {(data.daily ?? []).length === 0 ? <Empty title="No completed orders yet." /> : <>
             <div className="bar-row" role="img" aria-label="Daily GMV chart">
               {data.daily.map((d: R) => {
                 const max = Math.max(1, ...data.daily.map((x: R) => Number(x.gmv)));
                 return <div key={String(d.day)} className="bar" style={{ height: `${Math.max(4, Number(d.gmv) / max * 100)}%` }}
-                  title={`${String(d.day).slice(0, 10)}: GMV ${money(d.gmv)}, commission ${money(d.commission)}, ${d.orders} orders`} />;
+                  title={`${String(d.day).slice(0, 10)}: GMV ${money(d.gmv)}, ${d.orders} orders`} />;
               })}
             </div>
             <p className="small muted tnum" style={{ marginTop: 10 }}>
               GMV {money((data.daily ?? []).reduce((a: number, d: R) => a + Number(d.gmv), 0))} ·
-              Commission {money((data.daily ?? []).reduce((a: number, d: R) => a + Number(d.commission), 0))}
+              Orders {(data.daily ?? []).reduce((a: number, d: R) => a + Number(d.orders), 0)}
             </p>
           </>}
         </div>
         <PlatformSettings data={data} run={run} />
         <div className="card" style={{ marginTop: 16 }}>
           <h2 style={{ fontSize: "1.25rem", marginBottom: 10 }}>Recent platform transactions</h2>
-          {(data.platformTx ?? []).length === 0 ? <Empty title="No commission or adjustments yet." /> : (
+          {(data.platformTx ?? []).length === 0 ? <Empty title="No wallet charges or adjustments yet." /> : (
             <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Type</th><th>Amount</th><th>Balance after</th><th>Reason</th></tr></thead>
               <tbody>{data.platformTx.slice(txPage * 10, txPage * 10 + 10).map((t: R) => <tr key={t.id}><td>{dateStr(t.created_at)}</td><td>{t.type}</td><td className="tnum">{money(t.amount)}</td><td className="tnum">{money(t.balance_after)}</td><td>{t.reason}</td></tr>)}</tbody></table></div>)}
           <Pager page={txPage} setPage={setTxPage} total={(data.platformTx ?? []).length} />
@@ -414,14 +422,15 @@ export function Owner() {
 }
 function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string) => Promise<R | undefined> }) {
   const [amount, setAmount] = useState(""); const [reason, setReason] = useState(""); const [limit, setLimit] = useState(String(t.panel_limit ?? 1));
-  const [commission, setCommission] = useState(t.commission_pct_override == null ? "" : String(t.commission_pct_override));
   return (
     <article className="card">
       <div className="spread">
         <div><h3 style={{ fontSize: "1.2rem" }}>{t.name} <span className="muted small">{t.address}</span></h3>
           <p className="small muted" style={{ margin: "4px 0 0" }}>Owner {t.owner_email} · Wallet <span className="tnum">{money(t.platform_balance)}</span>
           {t.wallet?.lowBalance && <strong style={{ color: "var(--red)" }}> · LOW</strong>}
-          {t.custom_domain && <> · {t.custom_domain} ({t.domain_status})</>}</p></div>
+          {t.custom_domain && <> · {t.custom_domain} ({t.domain_status})</>}
+          {" "}<span className={`chip ${isPremiumPanel(t) ? "chip-ok" : ""}`}>{isPremiumPanel(t)
+            ? `Premium${t.premium_until ? ` until ${dateStr(t.premium_until)}` : ""}` : "Free plan"}</span></p></div>
       </div>
       <div className="row" style={{ marginTop: 14 }}>
         <button className="btn btn-sm" onClick={async () => {
@@ -450,11 +459,6 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
         <div style={{ alignSelf: "end", marginBottom: 14 }}><button className="btn" onClick={() => run({ action: "o.tenant-balance", tenantId: t.id, amount, reason }, "Platform balance adjusted.")}>Apply adjustment</button></div>
       </div>
       <div className="row">
-        <label className="small">Custom commission % (blank = plan){" "}
-          <input className="input" style={{ width: 100, minHeight: 36, display: "inline-block" }} name="commission" inputMode="decimal" value={commission} onChange={(e) => setCommission(e.target.value)} placeholder="5…" /></label>
-        <button className="btn btn-sm" onClick={() => run({ action: "o.tenant-commission", tenantId: t.id, commissionPct: commission }, "Custom commission saved.")}>Save commission</button>
-      </div>
-      <div className="row">
         <label className="small">Panel limit for owner{" "}
           <input className="input" style={{ width: 90, minHeight: 36, display: "inline-block" }} name="limit" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} /></label>
         <button className="btn btn-sm" onClick={() => run({ action: "o.panel-limit", tenantId: t.id, limit: Number(limit) }, "Panel limit updated.")}>Save limit</button>
@@ -464,24 +468,23 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
   );
 }
 function PlanEditor({ plans, run }: { plans: R[]; run: (b: R, m: string) => Promise<R | undefined> }) {
-  const [form, setForm] = useState({ id: "", name: "", kind: "monthly", price: "", commission: "", panelLimit: "1", features: "" });
+  const [form, setForm] = useState({ id: "", name: "", kind: "monthly", price: "", panelLimit: "1", features: "" });
   const [page, setPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
     <div className="grid grid-3">{plans.slice(page * 10, page * 10 + 10).map((p) => (
       <article key={p.id} className="card"><h3 style={{ fontSize: "1.15rem" }}>{p.name} <span className="muted small">({p.id})</span></h3>
-        <p className="muted small">{money(p.price_usd)}/mo · {Number(p.commission_pct)}% commission · {p.panel_limit} panel(s)<br />{p.features}</p>
-        <button className="btn btn-sm" onClick={() => setForm({ id: p.id, name: p.name, kind: p.kind, price: String(p.price_usd), commission: String(p.commission_pct), panelLimit: String(p.panel_limit), features: p.features })}>Edit</button>
+        <p className="muted small">{money(p.price_usd)}/mo · {p.panel_limit} panel(s)<br />{p.features}</p>
+        <button className="btn btn-sm" onClick={() => setForm({ id: p.id, name: p.name, kind: p.kind, price: String(p.price_usd), panelLimit: String(p.panel_limit), features: p.features })}>Edit</button>
       </article>))}</div>
     <Pager page={page} setPage={setPage} total={plans.length} />
-    <form className="card" onSubmit={(e) => { e.preventDefault(); run({ action: "o.plan-save", ...form, price: Number(form.price), commission: Number(form.commission), panelLimit: Number(form.panelLimit) }, "Plan saved."); }}>
+    <form className="card" onSubmit={(e) => { e.preventDefault(); run({ action: "o.plan-save", ...form, price: Number(form.price), commission: 0, panelLimit: Number(form.panelLimit) }, "Plan saved."); }}>
       <h3 style={{ fontSize: "1.2rem", marginBottom: 14 }}>{form.id ? `Edit plan ${form.id}` : "Add a plan"}</h3>
       <div className="grid grid-3">
         <Field label="Plan ID"><input className="input" name="id" value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} placeholder="growth…" required /></Field>
         <Field label="Name"><input className="input" name="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></Field>
         <Field label="Kind"><select className="input" name="kind" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-          <option value="free">Free</option><option value="monthly">Monthly</option><option value="commission">Commission</option></select></Field>
+          <option value="free">Free</option><option value="monthly">Monthly / Premium</option></select></Field>
         <Field label="Price USD / month"><input className="input" name="price" inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></Field>
-        <Field label="Commission %"><input className="input" name="commission" inputMode="decimal" value={form.commission} onChange={(e) => setForm({ ...form, commission: e.target.value })} /></Field>
         <Field label="Panel limit"><input className="input" name="panelLimit" inputMode="numeric" value={form.panelLimit} onChange={(e) => setForm({ ...form, panelLimit: e.target.value })} /></Field>
       </div>
       <Field label="Features (comma separated)"><input className="input" name="features" value={form.features} onChange={(e) => setForm({ ...form, features: e.target.value })} /></Field>
@@ -492,17 +495,13 @@ function PlanEditor({ plans, run }: { plans: R[]; run: (b: R, m: string) => Prom
 
 
 function PlatformSettings({ data, run }: { data: R; run: (b: R, m: string) => Promise<R | undefined> }) {
-  const [fee, setFee] = useState(String(data.activationFee ?? "10"));
-  const [trial, setTrial] = useState(String(data.trialOrderLimit ?? "10"));
   const [low, setLow] = useState(String(data.lowWalletThreshold ?? "2"));
   return (
     <div className="grid grid-2" style={{ marginTop: 16, alignItems: "start" }}>
-      <form className="card" onSubmit={(e) => { e.preventDefault(); run({ action: "o.platform-settings", activationFee: Number(fee), trialOrderLimit: Number(trial), lowWalletThreshold: Number(low) }, "Settings saved."); }}>
-        <h2 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Free selling &amp; commission</h2>
-        <p className="muted small">Panels are free and live instantly — no trial, no activation fee, orders never blocked. Commission default 5% on completed orders; per-tenant custom % overrides plan.</p>
-        <div className="grid grid-3">
-          <Field label="Activation fee (kept 0 = free)"><input className="input" name="fee" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} /></Field>
-          <Field label="Trial orders (unused — free selling)"><input className="input" name="trial" inputMode="numeric" value={trial} onChange={(e) => setTrial(e.target.value)} /></Field>
+      <form className="card" onSubmit={(e) => { e.preventDefault(); run({ action: "o.platform-settings", activationFee: 0, trialOrderLimit: 0, lowWalletThreshold: Number(low) }, "Settings saved."); }}>
+        <h2 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Free selling, Premium &amp; announcements</h2>
+        <p className="muted small">Panels are free and live instantly — no trial, no activation fee, no commission, orders never blocked. Premium is $0.99 / 30 days and announcements are $0.19 / $0.49 / $0.68, charged from the tenant platform wallet.</p>
+        <div className="grid grid-2">
           <Field label="Low wallet below (USD)"><input className="input" name="low" inputMode="decimal" value={low} onChange={(e) => setLow(e.target.value)} /></Field>
         </div>
         <button className="btn btn-primary">Save settings</button>
@@ -536,7 +535,7 @@ function OwnerTopups({ data, run }: { data: R; run: OwnerRun }) {
       <span className="row">{["pending", "approved", "rejected", "all"].map((f) => (
         <button key={f} className={`btn btn-sm${filter === f ? " btn-primary" : ""}`} onClick={() => { setFilter(f); setPage(0); }}>{f}</button>
       ))}</span></div>
-    <p className="muted small">Verify the proof against your account, then approve. Approval credits the tenant wallet exactly once and auto-activates at the fee.</p>
+    <p className="muted small">Verify the proof against your account, then approve. Approval credits the tenant wallet exactly once, ready for Premium and announcement charges.</p>
     {topups.length === 0 ? <Empty title="No top-ups here." /> : (
       <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Panel</th><th>Method / proof</th><th>Amount</th><th>Status</th><th></th></tr></thead>
         <tbody>{topups.slice(page * 10, page * 10 + 10).map((x) => <tr key={x.id}>

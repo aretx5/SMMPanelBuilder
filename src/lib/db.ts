@@ -73,9 +73,10 @@ export const one = async (sql: string, params?: unknown[]): Promise<Row | null> 
 
 async function seed(q: QueryFn): Promise<void> {
   const plans: [string, string, string, string, string, number, string][] = [
-    ["free", "Free", "free", "0", "5", 1, "1 panel, subdomain, all themes, manual payments, 5% commission on completed orders"],
-    ["growth", "Growth", "monthly", "19", "0", 3, "3 panels, custom domain, 0% commission, priority support"],
-    ["scale", "Scale", "monthly", "49", "0", 10, "10 panels, custom domains, 0% commission, API + webhooks"],
+    ["free", "Free", "free", "0", "0", 1, "Up to 1000 services, fast customer support, live chat, all payment gateways, no commission, Built on SmmBuild watermark"],
+    ["premium", "Premium", "monthly", "0.99", "0", 1, "Unlimited services, no branding or watermark, edit branding/logo, IP/country blacklist, priority support"],
+    ["growth", "Growth", "monthly", "19", "0", 3, "3 panels, custom domain, no commission, priority support"],
+    ["scale", "Scale", "monthly", "49", "0", 10, "10 panels, custom domains, no commission, API + webhooks"],
   ];
   for (const p of plans) await q("INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING", p);
   const existing = await q("SELECT id FROM users LIMIT 1");
@@ -98,7 +99,7 @@ async function seed(q: QueryFn): Promise<void> {
       guest_order_enabled,child_panel_enabled,child_panel_price,referral_bonus_pct)
     VALUES($1,$2,'DemoBoost','demo','harbour','#0f766e','Welcome to DemoBoost. Orders usually start within a few minutes.','',40,
       'classic','DemoBoost','Grow your accounts with DemoBoost','Followers, likes and views at honest prices. Register, add funds, and order in minutes.',
-      '[{"q":"How do I add funds?","a":"Register, open Add funds, pay and submit your transaction ID."},{"q":"What if my order does not complete?","a":"Canceled or partial orders refund to your wallet."}]',
+      '[{"q":"How do I add funds?","a":"Register, open Add funds, pay with any enabled payment method."},{"q":"What if my order does not complete?","a":"Canceled or partial orders refund to your wallet."}]',
       now(),25,true,true,25,5)`, [tenantId, tenantUserId]);
   await q("INSERT INTO users(id,email,scope_key,tenant_id,name,password_hash,role,referral_code,currency) VALUES($1,'customer@demo.local',$2,$2,'Demo Customer',$3,'customer','CUST0001','USD')", [customerId, tenantId, hashPassword("Customer123!")]);
   await q("INSERT INTO wallets(user_id,tenant_id,balance) VALUES($1,$2,25)", [customerId, tenantId]);

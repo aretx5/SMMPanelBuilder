@@ -10,7 +10,9 @@ import {
   normalizeServiceSettings, normalizeRegistrationFields, validateCustomFields, ensureSystemPages,
   discountTierPct, effectiveRate,
   normalizeProviderUrl, importProviderServices,
+  isPremium, FREE_SERVICE_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, isBlacklisted, parseIpBlacklist,
 } from "../src/lib/core";
+import { createHash, createHmac } from "node:crypto";
 import { parseTenantHost, panelAddress } from "../src/lib/host";
 import { THEMES, LANDING_LAYOUTS } from "../src/lib/themes";
 import { id, newTotpSecret, verifyTotp, encryptSecret, currentTotp, sha256 } from "../src/lib/crypto";
@@ -76,7 +78,7 @@ async function main() {
   check("free order charged once ($6-$1=$5)", Number(await walletBalance(s(custA.user.id))) === 5);
   await query("UPDATE tenants SET activated_at=now(), platform_balance=10 WHERE id=$1", [tenantA.id]);
   const walletState = await platformWalletState(await tenantBySlug(s(panelA.slug)));
-  check("wallet state free/activated", walletState.activated && Number(walletState.balance) === 10 && walletState.commissionPct === 5);
+  check("wallet state free/activated, commission 0%", walletState.activated && Number(walletState.balance) === 10 && walletState.commissionPct === 0);
 
   // Idempotency: same key twice = one order, one charge
   const o1 = await placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `idem-${suffix}` });
@@ -107,12 +109,12 @@ async function main() {
   await approvePayment(s(tenantA.id), payId);
   check("payment credited exactly once ($5+$7=$12)", Number(await walletBalance(s(custA.user.id))) === 12);
 
-  // Commission: completing a $1 order on free plan deducts 5% from platform balance, once
+  // Commission is ZERO: completing orders never deducts from platform balance
   const o3 = await placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `comm-${suffix}` });
   await completeOrder(s(tenantA.id), s(o3.id));
   await completeOrder(s(tenantA.id), s(o3.id));
   const tAfter = await tenantBySlug(s(panelA.slug));
-  check("5% commission applied exactly once ($10-$0.05)", Math.abs(Number(tAfter.platform_balance) - 9.95) < 0.000001);
+  check("zero commission: platform balance untouched ($10)", Math.abs(Number(tAfter.platform_balance) - 10) < 0.000001);
 
   // Provider SSRF guard
   await assert.rejects(
@@ -249,15 +251,16 @@ async function main() {
   await query("UPDATE users SET discount_pct=0 WHERE id=$1", [custA.user.id]);
   await completeOrder(s(tenantA.id), s(oDisc.id));
   const commRow = await one("SELECT commission_amount FROM orders WHERE id=$1", [oDisc.id]);
-  check("custom commission 10% of $0.50 = $0.05 stored", Math.abs(Number(commRow?.commission_amount) - 0.05) < 0.000001);
+  check("commission_amount stays 0 even with old override set", Math.abs(Number(commRow?.commission_amount)) < 0.000001);
   await query("UPDATE tenants SET commission_pct_override=NULL WHERE id=$1", [tenantA.id]);
   const oRefund = await placeOrder({ tenant: tenantA, userId: s(custA.user.id), serviceId: svcId, link: "https://x.com/a", quantity: 1000, idempotencyKey: `refund-reason-${suffix}` });
   await refundOrder(s(tenantA.id), s(oRefund.id), "partial", 400, "Provider delivered 600 only");
   const refundRow = await one("SELECT refund_reason,status FROM orders WHERE id=$1", [oRefund.id]);
   check("partial refund stores reason", refundRow?.status === "partial" && String(refundRow?.refund_reason).includes("600"));
   const events = await query("SELECT event FROM order_events WHERE order_id=$1", [oDisc.id]);
-  check("order events logged (created/completed/commission)",
-    ["created", "completed", "commission"].every((e) => events.some((x) => x.event === e)));
+  check("order events logged (created/completed, no commission)",
+    ["created", "completed"].every((e) => events.some((x) => x.event === e)) &&
+    !events.some((x) => x.event === "commission"));
 
   // ---- Checklist: payment fee + deposit promo + referral, exactly once ----
   await query("UPDATE tenants SET referral_bonus_pct=10 WHERE id=$1", [tenantA.id]);
@@ -631,6 +634,322 @@ async function main() {
   const gone = await one("SELECT id FROM media_assets WHERE id=$1", [mediaId]);
   check("media force delete removes library row", delForce.status === 200 && delForce.data.ok === true && !gone);
   check("media delete unknown id 404", (await act({ action: "a.media-delete", mediaId })).status === 404);
+
+
+  // ---- v11: premium, paid announcements, limits, branding, blacklist ----
+  check("v11 prices", PREMIUM_PRICE_USD === 0.99 && ANNOUNCE_PRICES.notification === 0.19 &&
+    ANNOUNCE_PRICES.banner === 0.49 && ANNOUNCE_PRICES.both === 0.68 && FREE_SERVICE_LIMIT === 1000);
+  check("isPremium plan/until/expired", isPremium({ plan_id: "premium" }) &&
+    isPremium({ plan_id: "free", premium_until: new Date(Date.now() + 86400000).toISOString() }) &&
+    !isPremium({ plan_id: "free", premium_until: new Date(Date.now() - 1000).toISOString() }) &&
+    !isPremium({ plan_id: "free" }));
+  check("blacklist country/ip/cidr/prefix", isBlacklisted(["PK"], "pk", "") &&
+    isBlacklisted(["203.0.113.0/24"], "", "203.0.113.9") &&
+    isBlacklisted(["203.0.113.*"], "", "203.0.113.9") &&
+    !isBlacklisted(["PK", "203.0.113.0/24"], "US", "198.51.100.9") &&
+    JSON.stringify(parseIpBlacklist('["PK","PK"]')) === '["PK"]');
+  const v11cols = await one(`SELECT
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_name='tenants' AND column_name IN ('premium_until','announcement_expires_at','announcement_id','ip_blacklist_json')) AS tenant_cols,
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_name='payment_methods' AND column_name IN ('require_txn_id','require_proof')) AS method_cols,
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_name='payments' AND column_name='txn_id') AS txn_col,
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_name='tickets' AND column_name IN ('solved_at','last_message_at')) AS ticket_cols,
+    (SELECT count(*)::int FROM information_schema.tables WHERE table_name IN ('announcements','announcement_dismissals')) AS ann_tables`);
+  check("v11 schema objects exist", Number(v11cols?.tenant_cols) === 4 && Number(v11cols?.method_cols) === 2 &&
+    Number(v11cols?.txn_col) === 1 && Number(v11cols?.ticket_cols) === 2 && Number(v11cols?.ann_tables) === 2);
+  const premiumPlan = await one("SELECT * FROM plans WHERE id='premium'");
+  const freePlan = await one("SELECT * FROM plans WHERE id='free'");
+  check("plans seeded premium $0.99, commission 0", Number(premiumPlan?.price_usd) === 0.99 &&
+    Number(premiumPlan?.commission_pct) === 0 && Number(freePlan?.commission_pct) === 0);
+  // New panel: no payment methods by default
+  const freshOwner = await signupPlatform(`fresh-${suffix}@test.local`, "Fresh", "Password123!");
+  const freshPanel = await createPanel((await one("SELECT * FROM users WHERE id=$1", [freshOwner.user.id]))!,
+    { name: "Fresh Panel", slug: `fresh-panel-${suffix}` });
+  check("new panel starts with zero payment methods",
+    (await ensurePaymentMethods(await tenantBySlug(s(freshPanel.slug)))).length === 0);
+  check("publicTenant premium fields on free panel", freshPanel.is_premium === false &&
+    freshPanel.service_limit === 1000 && freshPanel.branding_enabled === false);
+
+  // Branding + blacklist are premium-only on free panel A
+  check("free branding logo change 403", (await act({ action: "a.appearance",
+    logoUrl: "/api/media/abc", logoText: "Panel A" })).status === 403);
+  check("free branding logo text change 403", (await act({ action: "a.settings",
+    logoText: "New Brand" })).status === 403);
+  check("free ip-blacklist 403", (await act({ action: "a.ip-blacklist", list: ["PK"] })).status === 403);
+
+  // Service limit: fill panel A to 1000, next save + import rejected
+  const svcNow = await one("SELECT count(*)::int AS c FROM services WHERE tenant_id=$1", [tenantA.id]);
+  const filler = 1000 - Number(svcNow?.c ?? 0);
+  if (filler > 0) await query(`INSERT INTO services(id,tenant_id,name,rate_per_1000)
+    SELECT md5(random()::text || g::text), $1, 'Filler ' || g, 1 FROM generate_series(1,$2) g`, [tenantA.id, filler]);
+  const overLimit = await act({ action: "a.service-save", name: "One Too Many", rate: 1, min: 10, max: 1000 });
+  check("free service limit 1000 enforced with upgrade error", overLimit.status === 403 &&
+    /1000|Premium/.test(String(overLimit.data.error)));
+  const limitProviderId = id();
+  await query("INSERT INTO providers(id,tenant_id,name,url,key_enc) VALUES($1,$2,'LimitMock','https://provider.example/api/v2',$3)",
+    [limitProviderId, tenantA.id, encryptSecret("mock-key")]);
+  globalThis.fetch = (async () => new Response(JSON.stringify([
+    { service: "999999", name: "Brand New", category: "Cat", rate: "1.00", min: "10", max: "1000" },
+  ]), { status: 200, headers: { "content-type": "application/json" } })) as never;
+  try {
+    const limitTenant = await tenantBySlug(s(panelA.slug));
+    await assert.rejects(() => importProviderServices(limitTenant, limitProviderId, 30),
+      /1000|Premium/);
+    check("provider import over free limit rejected whole", true);
+  } finally { globalThis.fetch = realFetch; }
+  await query("DELETE FROM services WHERE tenant_id=$1 AND name LIKE 'Filler %'", [tenantA.id]);
+
+  // Paid announcements: insufficient -> 402, nothing sent
+  await query("UPDATE tenants SET platform_balance=0.10 WHERE id=$1", [tenantA.id]);
+  const notifBefore = await one("SELECT count(*)::int AS c FROM notifications WHERE tenant_id=$1", [tenantA.id]);
+  const annPoor = await act({ action: "a.announce", title: "Sale", body: "Big sale", kind: "notification" });
+  const notifAfterPoor = await one("SELECT count(*)::int AS c FROM notifications WHERE tenant_id=$1", [tenantA.id]);
+  check("announce insufficient wallet 402, nothing sent", annPoor.status === 402 &&
+    Number(notifAfterPoor?.c) === Number(notifBefore?.c));
+  await query("UPDATE tenants SET platform_balance=5 WHERE id=$1", [tenantA.id]);
+  const annNotif = await act({ action: "a.announce", title: "Hello", body: "News for you", kind: "notification" });
+  check("announce notification charges $0.19", annNotif.status === 200 &&
+    annNotif.data.charged === 0.19 && Math.abs(Number(annNotif.data.balance) - 4.81) < 0.000001 &&
+    Number(annNotif.data.sent) >= 1);
+  const annBoth = await act({ action: "a.announce", title: "Banner Sale", body: "50% off", kind: "both", days: 3 });
+  const tenantAnn = await tenantBySlug(s(panelA.slug));
+  check("announce both charges $0.68 + banner+expiry set", annBoth.status === 200 &&
+    annBoth.data.charged === 0.68 && Math.abs(Number(annBoth.data.balance) - 4.13) < 0.000001 &&
+    String(tenantAnn.announcement).includes("Banner Sale") && Boolean(tenantAnn.announcement_expires_at) &&
+    Boolean(tenantAnn.announcement_id));
+  const annTx = await one("SELECT count(*)::int AS c FROM platform_transactions WHERE tenant_id=$1 AND type='announcement'", [tenantA.id]);
+  check("announcement platform_transactions recorded", Number(annTx?.c) === 2);
+  const pubAnn = await getApi(["panel", s(panelA.slug)]);
+  check("public tenant announcement id/expiry/prices", pubAnn.data.tenant.announcement_id === tenantAnn.announcement_id &&
+    Boolean(pubAnn.data.tenant.announcement_expires_at) && pubAnn.data.tenant.announce_prices.both === 0.68);
+
+  // Premium buy: insufficient -> 402, then $0.99/30d success
+  await query("UPDATE tenants SET platform_balance=0.50, plan_id='free', premium_until=NULL WHERE id=$1", [tenantA.id]);
+  const premPoor = await act({ action: "a.premium-buy" });
+  check("premium-buy insufficient 402 mentions $0.99", premPoor.status === 402 &&
+    String(premPoor.data.error).includes("0.99"));
+  await query("UPDATE tenants SET platform_balance=5 WHERE id=$1", [tenantA.id]);
+  const premBuy = await act({ action: "a.premium-buy" });
+  const tenantPrem = await tenantBySlug(s(panelA.slug));
+  check("premium-buy $0.99 sets plan+until", premBuy.status === 200 && premBuy.data.charged === 0.99 &&
+    Math.abs(Number(premBuy.data.balance) - 4.01) < 0.000001 && tenantPrem.plan_id === "premium" &&
+    new Date(String(tenantPrem.premium_until)).getTime() > Date.now() + 29 * 86400000);
+  check("premium branding allowed", (await act({ action: "a.appearance",
+    logoUrl: "/api/media/abc", logoText: "Panel A" })).status === 200);
+  const overPremium = await act({ action: "a.service-save", name: "Premium Extra", rate: 1, min: 10, max: 1000 });
+  check("premium service save unlimited path ok", overPremium.status === 200);
+
+  // IP blacklist enforcement (premium)
+  const blSave = await act({ action: "a.ip-blacklist", list: ["PK", "203.0.113.0/24"] });
+  check("premium ip-blacklist saves", blSave.status === 200 &&
+    JSON.stringify(blSave.data.ipBlacklist) === JSON.stringify(["PK", "203.0.113.0/24"]));
+  const blockedPanel = await apiGet(new NextRequest(`https://example.com/api/panel/${panelA.slug}`,
+    { headers: { "x-vercel-ip-country": "PK" } }),
+    { params: Promise.resolve({ path: ["panel", s(panelA.slug)] }) });
+  check("blacklisted country panel GET 403", blockedPanel.status === 403);
+  const blockedSignup = await apiPost(new NextRequest("https://example.com/api/auth/signup-customer", {
+    method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" },
+    body: JSON.stringify({ slug: panelA.slug, email: `bl-${suffix}@test.local`, name: "BL", password: "Password123!" }) }),
+    { params: Promise.resolve({ path: ["auth", "signup-customer"] }) });
+  check("blacklisted IP signup 403", blockedSignup.status === 403);
+  const allowedPanel = await apiGet(new NextRequest(`https://example.com/api/panel/${panelA.slug}`,
+    { headers: { "x-vercel-ip-country": "US" } }),
+    { params: Promise.resolve({ path: ["panel", s(panelA.slug)] }) });
+  check("non-blacklisted country panel GET ok", allowedPanel.status === 200);
+  await act({ action: "a.ip-blacklist", list: [] });
+
+  // Owner can set premium / revoke via o.tenant-plan
+  const ownerLogin = await login(null, "owner@panelforge.local", "Owner123!", "");
+  const ownerAct = async (body: Record<string, unknown>) => {
+    const res = await apiPost(new NextRequest("http://localhost/api/action", { method: "POST",
+      headers: { "content-type": "application/json", cookie: `pf_session=${ownerLogin.session}` },
+      body: JSON.stringify(body) }), { params: Promise.resolve({ path: ["action"] }) });
+    return { status: res.status, data: await res.json() as Record<string, any> };
+  };
+  const ownerPrem = await ownerAct({ action: "o.tenant-plan", tenantId: tenantB.id, planId: "premium" });
+  check("owner o.tenant-plan premium", ownerPrem.status === 200 && ownerPrem.data.isPremium === true &&
+    isPremium(await tenantBySlug(s(panelB.slug))));
+  const ownerFree = await ownerAct({ action: "o.tenant-plan", tenantId: tenantB.id, planId: "free" });
+  check("owner o.tenant-plan free revokes premium", ownerFree.status === 200 &&
+    ownerFree.data.isPremium === false && !isPremium(await tenantBySlug(s(panelB.slug))));
+
+  // ---- v11 payments: require txn/proof, gateway save contract ----
+  const easySave = await act({ action: "a.payment-method-save", name: "Easypaisa Manual", gateway: "easypaisa",
+    details: "Easypaisa 0300-0000000", instructions: "Send then submit txn id",
+    requireTxnId: true, requireProof: false, status: "active" });
+  check("payment-method-save returns callbackUrl+instructions+flags", easySave.status === 200 &&
+    String(easySave.data.callbackUrl).includes("/api/gateway/callback/easypaisa") &&
+    String(easySave.data.instructions).includes("Easypaisa") &&
+    easySave.data.method.require_txn_id === true && easySave.data.method.require_proof === false);
+  const noTxn = await custAct({ action: "c.add-funds", method: "Easypaisa Manual", amount: 5 });
+  check("add-funds missing required txnId rejected", noTxn.status === 400 &&
+    /transaction ID/i.test(String(noTxn.data.error)));
+  const withTxn = await custAct({ action: "c.add-funds", method: "Easypaisa Manual", amount: 5, txnId: "TXN-12345" });
+  const txnRow = withTxn.data.paymentId
+    ? await one("SELECT txn_id,status,gateway FROM payments WHERE id=$1", [withTxn.data.paymentId]) : null;
+  check("add-funds with txnId pending + stored (proof optional)", withTxn.status === 200 &&
+    txnRow?.txn_id === "TXN-12345" && txnRow?.status === "pending" && txnRow?.gateway === "easypaisa");
+  const proofSave = await act({ action: "a.payment-method-save", name: "Bank Proof", gateway: "manual",
+    details: "IBAN PK00", requireTxnId: false, requireProof: true, status: "active" });
+  check("manual method save ok, no callbackUrl", proofSave.status === 200 && proofSave.data.callbackUrl === null);
+  check("add-funds missing required proof rejected",
+    (await custAct({ action: "c.add-funds", method: "Bank Proof", amount: 5 })).status === 400);
+  check("add-funds inactive/unknown method rejected",
+    (await custAct({ action: "c.add-funds", method: "No Such Method", amount: 5, proof: "x1234" })).status === 400);
+  const adminV11 = await getApi(["admin", s(panelA.slug)], a.session);
+  check("admin data ticketStats/gateways/announcements", adminV11.status === 200 &&
+    typeof adminV11.data.ticketStats.total === "number" &&
+    (adminV11.data.gateways as Record<string, unknown>[]).some((g) => g.id === "jazzcash") &&
+    (adminV11.data.announcements as unknown[]).length >= 2 &&
+    adminV11.data.tenant.is_premium === true);
+
+  // ---- v11 gateway callbacks credit exactly once ----
+  const postRaw = async (path: string[], rawBody: string, headers: Record<string, string>) => {
+    const res = await apiPost(new NextRequest(`https://example.com/api/${path.join("/")}`, {
+      method: "POST", headers, body: rawBody }), { params: Promise.resolve({ path }) });
+    return { status: res.status, location: res.headers.get("location") || "",
+      data: await res.json().catch(() => ({})) as Record<string, any> };
+  };
+  const mkPayment = async (method: string, gateway: string, amount: number) => {
+    const pid2 = id();
+    await query(`INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,gateway)
+      VALUES($1,$2,$3,$4,$5,'',$6,$7)`, [pid2, tenantA.id, custA.user.id, method, amount, `pay:${pid2}`, gateway]);
+    return pid2;
+  };
+  // Razorpay webhook HMAC
+  await act({ action: "a.payment-method-save", name: "Razorpay Test", gateway: "razorpay",
+    keyId: "rzp_test_x", secretKey: "rzp-secret", webhookSecret: "rzp-hook", status: "active" });
+  const rzPay = await mkPayment("Razorpay Test", "razorpay", 5);
+  const rzBody = JSON.stringify({ event: "payment_link.paid", payload: {
+    payment_link: { entity: { id: "plink_1", reference_id: rzPay } },
+    payment: { entity: { id: "pay_1", amount: 500, notes: { payment_id: rzPay } } } } });
+  const rzSig = createHmac("sha256", "rzp-hook").update(rzBody).digest("hex");
+  const balBeforeRz = Number(await walletBalance(s(custA.user.id)));
+  const rzHook = await postRaw(["webhooks", "razorpay"],
+    rzBody, { "content-type": "application/json", "x-razorpay-signature": rzSig });
+  // panel/method travel in query string in production; emulate via callback path params below instead
+  check("razorpay webhook bad panel rejected safely", rzHook.status !== 200 || rzHook.data.credited !== true);
+  const rzHook2 = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/webhooks/razorpay?panel=${panelA.slug}&method=${encodeURIComponent("Razorpay Test")}`, {
+        method: "POST", headers: { "content-type": "application/json", "x-razorpay-signature": rzSig }, body: rzBody }),
+      { params: Promise.resolve({ path: ["webhooks", "razorpay"] }) });
+    return { status: res.status, data: await res.json() as Record<string, any> };
+  })();
+  check("razorpay webhook credits once", rzHook2.status === 200 && rzHook2.data.credited === true &&
+    Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforeRz + 5)) < 0.000001);
+  const rzBad = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/webhooks/razorpay?panel=${panelA.slug}&method=${encodeURIComponent("Razorpay Test")}`, {
+        method: "POST", headers: { "content-type": "application/json", "x-razorpay-signature": "deadbeef" }, body: rzBody }),
+      { params: Promise.resolve({ path: ["webhooks", "razorpay"] }) });
+    return res.status;
+  })();
+  check("razorpay bad signature 401, no double credit", rzBad === 401 &&
+    Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforeRz + 5)) < 0.000001);
+  // Cryptomus md5 sign
+  await act({ action: "a.payment-method-save", name: "Cryptomus Test", gateway: "cryptomus",
+    merchantId: "uuid-1", apiKey: "cm-key", status: "active" });
+  const cmPay = await mkPayment("Cryptomus Test", "cryptomus", 5);
+  const cmObj: Record<string, unknown> = { uuid: "cm-uuid-1", order_id: cmPay, amount: "5.00", status: "paid" };
+  cmObj.sign = createHash("md5").update(Buffer.from(JSON.stringify(cmObj)).toString("base64") + "cm-key").digest("hex");
+  const balBeforeCm = Number(await walletBalance(s(custA.user.id)));
+  const cmRes = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/webhooks/cryptomus?panel=${panelA.slug}&method=${encodeURIComponent("Cryptomus Test")}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(cmObj) }),
+      { params: Promise.resolve({ path: ["webhooks", "cryptomus"] }) });
+    return { status: res.status, data: await res.json() as Record<string, any> };
+  })();
+  check("cryptomus webhook credits once", cmRes.status === 200 && cmRes.data.credited === true &&
+    Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforeCm + 5)) < 0.000001);
+  // PayFast ITN signature (fxRate 18 ZAR/USD, $10 = ZAR 180)
+  await act({ action: "a.payment-method-save", name: "PayFast Test", gateway: "payfast",
+    merchantId: "10000100", merchantKey: "pf-key", passphrase: "pf-pass", fxRate: "18", status: "active" });
+  const pfPay = await mkPayment("PayFast Test", "payfast", 10);
+  const pfFields: [string, string][] = [["m_payment_id", pfPay], ["pf_payment_id", "12345"],
+    ["payment_status", "COMPLETE"], ["amount_gross", "180.00"]];
+  const pfSig = createHash("md5").update(
+    pfFields.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&") + "&passphrase=pf-pass").digest("hex");
+  const balBeforePf = Number(await walletBalance(s(custA.user.id)));
+  const pfRes = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/webhooks/payfast?panel=${panelA.slug}&method=${encodeURIComponent("PayFast Test")}`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams([...pfFields, ["signature", pfSig]]).toString() }),
+      { params: Promise.resolve({ path: ["webhooks", "payfast"] }) });
+    return { status: res.status, data: await res.json() as Record<string, any> };
+  })();
+  check("payfast ITN credits once", pfRes.status === 200 && pfRes.data.credited === true &&
+    Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforePf + 10)) < 0.000001);
+  // JazzCash signed return (fxRate 280 PKR/USD, $10 = PKR 2800 = 280000 paisa)
+  await act({ action: "a.payment-method-save", name: "JazzCash Test", gateway: "jazzcash",
+    merchantId: "MC123", password: "jc-pass", integritySalt: "jc-salt", fxRate: "280", status: "active" });
+  const jcPay = await mkPayment("JazzCash Test", "jazzcash", 10);
+  const jcFields: Record<string, string> = { pp_ResponseCode: "000", pp_Amount: "280000",
+    pp_TxnRefNo: "PF" + jcPay.slice(0, 18), ppmpf_1: jcPay, pp_ResponseMessage: "Success" };
+  jcFields.pp_SecureHash = createHmac("sha256", "jc-salt")
+    .update(["jc-salt", ...Object.keys(jcFields).sort().map((k) => jcFields[k])].join("&"))
+    .digest("hex").toUpperCase();
+  const balBeforeJc = Number(await walletBalance(s(custA.user.id)));
+  const jcRes = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/gateway/callback/jazzcash?panel=${panelA.slug}&method=${encodeURIComponent("JazzCash Test")}`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(jcFields).toString() }),
+      { params: Promise.resolve({ path: ["gateway", "callback", "jazzcash"] }) });
+    return { status: res.status, location: res.headers.get("location") || "" };
+  })();
+  check("jazzcash callback credits + redirects success", jcRes.status === 303 &&
+    jcRes.location.includes("payment=success") &&
+    Math.abs(Number(await walletBalance(s(custA.user.id))) - (balBeforeJc + 10)) < 0.000001);
+  // Easypaisa return: recorded, NOT auto-credited (no signed callback)
+  const epPay = await mkPayment("Easypaisa Manual", "easypaisa", 5);
+  await query("UPDATE payments SET external_id=$1 WHERE id=$2", [epPay.slice(0, 20), epPay]);
+  const balBeforeEp = Number(await walletBalance(s(custA.user.id)));
+  const epRes = await (async () => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/gateway/callback/easypaisa?panel=${panelA.slug}&method=${encodeURIComponent("Easypaisa Manual")}`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ orderRefNum: epPay.slice(0, 20), status: "SUCCESS" }).toString() }),
+      { params: Promise.resolve({ path: ["gateway", "callback", "easypaisa"] }) });
+    return { status: res.status, location: res.headers.get("location") || "" };
+  })();
+  const epRow = await one("SELECT status FROM payments WHERE id=$1", [epPay]);
+  check("easypaisa return stays pending for admin approval", epRes.location.includes("payment=pending") &&
+    epRow?.status === "pending" &&
+    Math.abs(Number(await walletBalance(s(custA.user.id))) - balBeforeEp) < 0.000001);
+
+  // ---- v11 tickets live-chat + polling + profile name ----
+  const ticketNew = await custAct({ action: "c.ticket", subject: "Need help", message: "Order stuck" });
+  check("c.ticket returns ticketId", ticketNew.status === 200 && Boolean(ticketNew.data.ticketId));
+  const solved = await act({ action: "a.ticket-solved", ticketId: ticketNew.data.ticketId });
+  check("a.ticket-solved + stats recovered", solved.status === 200 && solved.data.status === "solved" &&
+    Number(solved.data.ticketStats.recovered) >= 1 && Boolean(solved.data.ticket.solved_at));
+  const custReply = await custAct({ action: "c.ticket-reply", ticketId: ticketNew.data.ticketId, message: "Still stuck" });
+  const ticketRow = await one("SELECT status,last_message_at FROM tickets WHERE id=$1", [ticketNew.data.ticketId]);
+  check("customer reply reopens solved ticket + last_message_at", custReply.status === 200 &&
+    ticketRow?.status === "open" && Boolean(ticketRow?.last_message_at));
+  const adminReply = await act({ action: "a.ticket-reply", ticketId: ticketNew.data.ticketId, message: "Checking now" });
+  check("a.ticket-reply answered", adminReply.status === 200 && adminReply.data.status === "answered");
+  const reopened = await act({ action: "a.ticket-reopen", ticketId: ticketNew.data.ticketId });
+  check("a.ticket-reopen", reopened.status === 200 && reopened.data.status === "open" &&
+    Number(reopened.data.ticketStats.pending) >= 1);
+  const aPoll = await act({ action: "a.poll" });
+  check("a.poll shape", aPoll.status === 200 && typeof aPoll.data.unreadNotifications === "number" &&
+    typeof aPoll.data.pendingPayments === "number" && Boolean(aPoll.data.latestTicketMessageId) &&
+    aPoll.data.isPremium === true && typeof aPoll.data.ticketStats.total === "number");
+  const cPoll = await custAct({ action: "c.poll" });
+  check("c.poll shape", cPoll.status === 200 && typeof cPoll.data.unreadNotifications === "number" &&
+    Boolean(cPoll.data.latestTicketMessageId) && typeof cPoll.data.balance === "string" &&
+    cPoll.data.announcementId === tenantAnn.announcement_id);
+  const dismiss = await custAct({ action: "c.announcement-dismiss" });
+  const custDataDismiss = await getApi(["customer", s(panelA.slug)], cust9.session);
+  check("announcement dismiss persisted", dismiss.status === 200 &&
+    custDataDismiss.data.announcementDismissed === true);
+  const nameEdit = await custAct({ action: "c.profile", name: "V9 Final" });
+  const nameRow = await one("SELECT name,currency FROM users WHERE id=$1", [cust9.user.id]);
+  check("c.profile name-only edit keeps currency", nameEdit.status === 200 &&
+    nameRow?.name === "V9 Final" && nameRow?.currency === "PKR");
 
   console.log(`\n${passed}/${passed} tests passed`);
 }
