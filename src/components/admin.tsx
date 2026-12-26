@@ -933,7 +933,7 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
       </div>
       <p className="small muted" style={{ margin: 0 }}>{LANGUAGES.length} languages · {CURRENCY_OPTIONS.length} currencies with live rates. Wallet accounting stays in USD; customers can pick their own display currency in Account.</p>
     </Collapsible>
-    <div className="save-bar"><BusyBtn busy={busy} busyLabel="Saving…">Save general settings</BusyBtn></div>
+    <div className="save-bar"><BusyBtn busy={busy} busyLabel="Processing Request">Save general settings</BusyBtn></div>
   </form>
   <RegistrationFields data={data} run={run} err={err} />
   </div>);
@@ -1089,7 +1089,7 @@ function Announcements({ data, run, err, ok }: { data: R; run: Run; err: (e: unk
         <input type="checkbox" checked={form.setBanner} onChange={(e) => setForm({ ...form, setBanner: e.target.checked })} />
         Also show as banner on landing page
       </label>
-      <BusyBtn busy={busy === "announce"} busyLabel="Sending…">Send to all customers</BusyBtn>
+      <BusyBtn busy={busy === "announce"} busyLabel="Processing Request">Send to all customers</BusyBtn>
       {t.announcement && <div className="toast" style={{ marginTop: 16 }}><strong>Current banner:</strong> {t.announcement}</div>}
     </form>
     </Collapsible>
@@ -1115,7 +1115,7 @@ function Announcements({ data, run, err, ok }: { data: R; run: Run; err: (e: unk
       {popup.title && <div className="card card-flat" style={{ padding: 16, marginBottom: 16 }}>
         <div className="small muted">Preview</div><strong>{popup.title}</strong>
         <p className="muted small" style={{ margin: "5px 0 0" }}>{popup.body}</p></div>}
-      <BusyBtn busy={busy === "popup"} busyLabel="Saving…">Save pop-up</BusyBtn>
+      <BusyBtn busy={busy === "popup"} busyLabel="Processing Request">Save pop-up</BusyBtn>
     </form>
     </Collapsible>
   </div>);
@@ -1137,7 +1137,7 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true);
     try {
-      await run({ action: "a.appearance", ...form, faq }, "Appearance saved. Reloading so the new layout applies…");
+      await run({ action: "a.appearance", ...form, faq }, "Appearance saved.");
       setTimeout(() => location.reload(), 700);
     } catch (ex) { err(ex); setBusy(false); }
   };
@@ -1236,7 +1236,7 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
       </div>
       </div>
     </Collapsible>
-    <div className="save-bar"><BusyBtn busy={busy} busyLabel="Applying theme…">Save appearance</BusyBtn></div>
+    <div className="save-bar"><BusyBtn busy={busy} busyLabel="Processing Request">Save appearance</BusyBtn></div>
   </form>);
 }
 
@@ -1387,9 +1387,9 @@ function Integrations({ data, run, err }: { data: R; run: Run; err: (e: unknown)
     {active && <Modal title={active.name} onClose={() => setOpen("")}
       footer={<>
         <button type="button" className="btn" onClick={() => setOpen("")}>Cancel</button>
-        {active.testKind && <BusyBtn busy={busy === active.testKind} busyLabel="Testing…"
+        {active.testKind && <BusyBtn busy={busy === active.testKind} busyLabel="Processing Request"
           className="btn" onClick={() => test(active.testKind!)}>Test</BusyBtn>}
-        <BusyBtn busy={busy === "save"} busyLabel="Saving…" onClick={() => save(active.keys)}>Save {active.name}</BusyBtn>
+        <BusyBtn busy={busy === "save"} busyLabel="Processing Request" onClick={() => save(active.keys)}>Save {active.name}</BusyBtn>
       </>}>
       <p className="muted small" style={{ margin: 0 }}>{active.purpose}. {active.help}</p>
       {active.fields}
@@ -1433,12 +1433,12 @@ function Domain({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) =
       <div className="row">
         <input className="input" style={{ maxWidth: 340 }} name="domain" spellCheck={false} value={domain}
           onChange={(e) => setDomain(e.target.value)} placeholder="yourpanel.com…" aria-label="Custom domain" />
-        <BusyBtn busy={busy === "add"} busyLabel="Checking…" onClick={async () => {
+        <BusyBtn busy={busy === "add"} busyLabel="Processing Request" onClick={async () => {
           setBusy("add");
           try { const r = await run({ action: "a.domain-add", domain }); setDns(r.dns); ok(r.message); }
           catch (e) { err(e); } finally { setBusy(""); }
         }}>Add domain</BusyBtn>
-        {t.custom_domain && <BusyBtn busy={busy === "verify"} busyLabel="Verifying DNS…" onClick={async () => {
+        {t.custom_domain && <BusyBtn busy={busy === "verify"} busyLabel="Processing Request" onClick={async () => {
           setBusy("verify");
           try { const r = await run({ action: "a.domain-verify" }); setDns(r.dns); ok(r.message); }
           catch (e) { err(e); } finally { setBusy(""); }
@@ -1914,7 +1914,7 @@ function ServicesSettings({ data, run, err }: { data: R; run: Run; err: (e: unkn
       </Field>
       <p className="small muted" style={{ margin: 0 }}>Display only — order charges are calculated the same either way.</p>
     </Collapsible>
-    <div className="save-bar"><BusyBtn busy={busy} busyLabel="Saving…">Save services settings</BusyBtn></div>
+    <div className="save-bar"><BusyBtn busy={busy} busyLabel="Processing Request">Save services settings</BusyBtn></div>
   </form>);
 }
 
@@ -2183,7 +2183,7 @@ function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e
             {["Easypaisa", "JazzCash", "Bank transfer", "Crypto (manual)"].map((m) => <option key={m}>{m}</option>)}</select></Field>
         </div>
         <Field label="Transaction ID / proof"><input className="input" name="proof" required value={form.proof} onChange={(e) => setForm({ ...form, proof: e.target.value })} placeholder="TID, sender number, PKR amount…" /></Field>
-        <BusyBtn busy={busy} busyLabel="Submitting…">Submit top-up proof</BusyBtn>
+        <BusyBtn busy={busy} busyLabel="Processing Request">Submit top-up proof</BusyBtn>
         {(data.topups ?? []).length > 0 && <div style={{ marginTop: 16 }}>
           <strong className="small">Your top-ups</strong>
           {(data.topups as R[]).slice(topPage * 10, topPage * 10 + 10).map((tp: R) => <div key={tp.id} className="spread small" style={{ padding: "7px 0", borderBottom: "1px solid var(--line)" }}>

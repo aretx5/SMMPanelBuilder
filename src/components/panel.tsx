@@ -16,10 +16,8 @@ export function Panel({ slug, initialName }: { slug: string; initialName?: strin
   if (pub.error) return <main className="wrap section"><div className="toast toast-err">{pub.error}</div><Link className="btn" href="/">Back to PanelForge</Link></main>;
   if (!pub.data) return (
     <main className="boot" aria-live="polite">
-      <span className="boot-ring" aria-hidden />
-      <p className="boot-name">{initialName || "Loading panel"}</p>
-      <p className="boot-sub">Opening your panel…</p>
-      <div className="boot-bar" aria-hidden><i /></div>
+      <span className="pf-dot-loader" aria-hidden><i /><i /><i /><i /><i /><i /><i /><i /></span>
+      <p className="boot-sub">Processing Request</p>
     </main>
   );
   const tenant = pub.data.tenant;
@@ -233,7 +231,7 @@ function AuthForm({ slug, tenant, compact = false }: { slug: string; tenant: R; 
           </Field>);
       })}
       {mode === "signup" && !compact && <Field label="Referral / coupon friend code (optional)"><input className="input" name="ref" spellCheck={false} value={form.ref} onChange={(e) => setForm({ ...form, ref: e.target.value })} /></Field>}
-      <BusyBtn busy={busy} busyLabel={mode === "signup" ? "Creating account…" : "Logging in…"} className="btn btn-primary btn-lg">
+      <BusyBtn busy={busy} busyLabel="Processing Request" className="btn btn-primary btn-lg">
         {mode === "signup" ? <>Create my account <ArrowRight size={17} aria-hidden /></> : "Log in"}
       </BusyBtn>
       <p className="small muted" style={{ marginTop: 14, textAlign: "center" }}>
@@ -1100,7 +1098,7 @@ function DripFeed({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => 
           {svc && perRun < Number(svc.min_qty) && <div className="small" style={{ color: "var(--red)", marginTop: 6 }}>Each run must be at least {svc.min_qty}. Increase total or reduce runs.</div>}
           <div className="small muted" style={{ marginTop: 6 }}>Balance {money(data.balance)}. If a run cannot be paid, the drip-feed pauses and notifies you.</div>
         </div>
-        <BusyBtn busy={busy} busyLabel="Starting drip-feed…">Start drip-feed</BusyBtn>
+        <BusyBtn busy={busy} busyLabel="Processing Request">Start drip-feed</BusyBtn>
       </>}
     </form>
     <div className="card">
@@ -1209,7 +1207,7 @@ function GuestOrder({ slug, tenant, services, paymentMethods }: { slug: string; 
         {method?.instructions && <div className="small muted" style={{ marginTop: 6 }}>{method.instructions}</div>}
       </div>
       <Field label="Transaction ID / proof"><input className="input" name="proof" required value={form.proof} onChange={(e) => setForm({ ...form, proof: e.target.value })} placeholder="TID, sender number, PKR amount…" /></Field>
-      <BusyBtn busy={busy} busyLabel="Creating fast order…">Submit fast order · {money(charge)}</BusyBtn>
+      <BusyBtn busy={busy} busyLabel="Processing Request">Submit fast order · {money(charge)}</BusyBtn>
     </>}
   </form>);
 }
@@ -1264,7 +1262,7 @@ function ChildPanelTab({ data, run, err, ok }: { data: R; run: (b: R, m?: string
           <Field label="Subdomain"><input className="input" name="childSlug" spellCheck={false} required value={form.childSlug}
             onChange={(e) => setForm({ ...form, childSlug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })} placeholder="myshop…" /></Field>
         </div>
-        <BusyBtn busy={busy} busyLabel="Creating child panel…">Buy child panel</BusyBtn>
+        <BusyBtn busy={busy} busyLabel="Processing Request">Buy child panel</BusyBtn>
       </form>
     ) : (
       <div className="card"><Empty title="Child panels are not enabled on this panel."

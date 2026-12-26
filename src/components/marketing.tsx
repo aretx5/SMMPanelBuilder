@@ -86,7 +86,6 @@ export function Home() {
       <section className="pf6-hero">
         <div className="wrap-wide pf6-hero-grid">
           <div className="pf6-hero-copy">
-            <span className="pf6-eyebrow"><Zap size={14} aria-hidden /> No coding · Your panel ready in minutes</span>
             <h1>Launch your own <span className="pf6-grad">SMM panel</span> and start selling today.</h1>
             <p className="pf6-lead">Pick a name, choose a layout theme, connect a provider and open for business on your own subdomain. Customers, wallet, drip-feed, promocodes, payments and support are built in — you set the prices and collect the money.</p>
             <div className="pf6-cta-row">
@@ -517,7 +516,7 @@ export function Contact() {
         <Field label="Email"><input className="input" name="email" type="email" autoComplete="email" spellCheck={false} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required /></Field>
         <Field label="Subject"><input className="input" name="subject" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} placeholder="Example: domain help, provider issue…" /></Field>
         <Field label="Message"><textarea className="input" name="message" value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} required /></Field>
-        <BusyBtn busy={busy} busyLabel="Sending…">Send message</BusyBtn>
+        <BusyBtn busy={busy} busyLabel="Processing Request">Send message</BusyBtn>
       </form>
     </div>
   </div></main><Footer /></>);

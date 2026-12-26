@@ -600,3 +600,40 @@ h1,h2,h3{font-weight:800;letter-spacing:-.02em}
 .pf6-skel-short{width:72%}
 .pf6-skel-btn{width:46%;height:34px;border-radius:11px;margin-top:4px}
 @media(prefers-reduced-motion:reduce){.pf6-live i,.pf6-boot-ring::before,.pf6-skel{animation:none}}
+
+/* auth only + processing loader (Anas) */
+.pf6-auth{min-height:100dvh;display:grid;place-items:center;padding:24px 0}
+.pf6-auth-wrap{width:min(480px,100%)}
+.pf6-auth-card{grid-template-columns:1fr!important}
+.pf6-auth-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:26px}
+.pf6-auth-form{padding:34px 32px}
+@media(max-width:560px){.pf6-auth{padding:14px 0}.pf6-auth-form{padding:26px 22px}}
+.pf-processing{display:inline-flex;align-items:center;gap:9px}
+.pf-loading-only{display:grid;place-items:center;gap:14px;padding:48px 0;font-weight:700;color:var(--muted)}
+.pf-dot-loader,.pf-dot-spinner{position:relative;display:inline-block;flex:none;animation:spin .9s linear infinite}
+.pf-dot-loader{width:54px;height:54px}
+.pf-dot-loader-lg{width:64px;height:64px}
+.pf-dot-spinner{width:18px;height:18px}
+.pf-dot-loader i,.pf-dot-spinner i{position:absolute;left:50%;top:50%;border-radius:50%;background:currentColor}
+.pf-dot-loader i{width:8px;height:8px;margin:-4px}
+.pf-dot-spinner i{width:3.5px;height:3.5px;margin:-1.75px}
+.pf-dot-loader i:nth-child(1){transform:rotate(0deg) translateY(-23px);opacity:1}
+.pf-dot-loader i:nth-child(2){transform:rotate(45deg) translateY(-23px);opacity:.85}
+.pf-dot-loader i:nth-child(3){transform:rotate(90deg) translateY(-23px);opacity:.7}
+.pf-dot-loader i:nth-child(4){transform:rotate(135deg) translateY(-23px);opacity:.55}
+.pf-dot-loader i:nth-child(5){transform:rotate(180deg) translateY(-23px);opacity:.42}
+.pf-dot-loader i:nth-child(6){transform:rotate(225deg) translateY(-23px);opacity:.3}
+.pf-dot-loader i:nth-child(7){transform:rotate(270deg) translateY(-23px);opacity:.2}
+.pf-dot-loader i:nth-child(8){transform:rotate(315deg) translateY(-23px);opacity:.12}
+.pf-dot-loader-lg i{transform-origin:center}
+.pf-dot-spinner i:nth-child(1){transform:rotate(0deg) translateY(-7px);opacity:1}
+.pf-dot-spinner i:nth-child(2){transform:rotate(45deg) translateY(-7px);opacity:.85}
+.pf-dot-spinner i:nth-child(3){transform:rotate(90deg) translateY(-7px);opacity:.7}
+.pf-dot-spinner i:nth-child(4){transform:rotate(135deg) translateY(-7px);opacity:.55}
+.pf-dot-spinner i:nth-child(5){transform:rotate(180deg) translateY(-7px);opacity:.42}
+.pf-dot-spinner i:nth-child(6){transform:rotate(225deg) translateY(-7px);opacity:.3}
+.pf-dot-spinner i:nth-child(7){transform:rotate(270deg) translateY(-7px);opacity:.2}
+.pf-dot-spinner i:nth-child(8){transform:rotate(315deg) translateY(-7px);opacity:.12}
+.pf6-boot .pf-dot-loader{color:#2dd4bf}
+.pf6-boot-sub{font-size:1rem}
+@media(prefers-reduced-motion:reduce){.pf-dot-loader,.pf-dot-spinner{animation-duration:2.4s}}

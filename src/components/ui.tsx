@@ -32,12 +32,13 @@ export function useMsg() {
   const node = msg ? <div className={`toast toast-${msg.kind}`} role="status" aria-live="polite">{msg.text}</div> : null;
   return { msg, ok, err, node, clear: () => setMsg(null) };
 }
-export const Spinner = () => <span className="spinner" aria-hidden />;
-export function BusyBtn({ busy, busyLabel, children, className = "btn btn-primary", type, onClick }: {
+export const Spinner = () => <span className="pf-dot-spinner" aria-hidden><i /><i /><i /><i /><i /><i /><i /><i /></span>;
+export const Processing = () => <span className="pf-processing" role="status" aria-live="polite"><Spinner /> Processing Request</span>;
+export function BusyBtn({ busy, busyLabel: _busyLabel, children, className = "btn btn-primary", type, onClick }: {
   busy: boolean; busyLabel: string; children: React.ReactNode; className?: string; type?: "submit" | "button";
   onClick?: () => void | Promise<void>;
 }) {
-  return <button type={type ?? (onClick ? "button" : undefined)} className={className} disabled={busy} aria-busy={busy} onClick={onClick}>{busy ? <><Spinner /> {busyLabel}</> : children}</button>;
+  return <button type={type ?? (onClick ? "button" : undefined)} className={className} disabled={busy} aria-busy={busy} onClick={onClick}>{busy ? <Processing /> : children}</button>;
 }
 export function ThemeToggle() {
   const [dark, setDark] = useState(() => typeof document !== "undefined" && document.documentElement.dataset.theme === "dark");
@@ -88,7 +89,7 @@ export function ImageUpload({ slug, value, onChange, label = "Upload image" }: {
   const [busy, setBusy] = useState(false); const [errText, setErrText] = useState("");
   return <div className="row">
     {value ? <img src={value} alt="" className="pay-logo" /> : null}
-    <label className="btn btn-sm" style={{ cursor: "pointer" }}>{busy ? "Uploading…" : label}
+    <label className="btn btn-sm" style={{ cursor: "pointer" }}>{busy ? <Processing /> : label}
       <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif" hidden onChange={async (e) => {
         const file = e.target.files?.[0]; if (!file) return;
         if (file.size > 512 * 1024) { setErrText("Image must be under 512 KB."); return; }
@@ -171,16 +172,11 @@ export function StatusChip({ status }: { status: string }) {
 export function Empty({ title, body }: { title: string; body?: string }) {
   return <div className="empty"><strong style={{ color: "var(--ink)" }}>{title}</strong>{body && <p style={{ margin: "6px 0 0" }}>{body}</p>}</div>;
 }
-export function Loading({ label = "Loading…" }: { label?: string }) {
+export function Loading(_props: { label?: string } = {}) {
   return (
-    <div aria-live="polite" aria-label={label}>
-      <div style={{ display: "grid", placeItems: "center", gap: 12, padding: "34px 0 22px" }}>
-        <span className="boot-ring" aria-hidden />
-        <span className="muted" style={{ fontWeight: 700 }}>{label}</span>
-      </div>
-      <div className="grid grid-4" style={{ marginBottom: 16 }}>{[1, 2, 3, 4].map((i) => <div key={i} className="skeleton" style={{ height: 92 }} />)}</div>
-      <div className="skeleton" style={{ height: 180, marginBottom: 12 }} />
-      <div className="skeleton" style={{ height: 120 }} />
+    <div className="pf-loading-only">
+      <span className="pf-dot-loader" aria-hidden><i /><i /><i /><i /><i /><i /><i /><i /></span>
+      <span>Processing Request</span>
     </div>
   );
 }

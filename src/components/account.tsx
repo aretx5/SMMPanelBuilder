@@ -1,25 +1,11 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { LayoutDashboard, Plus, Store, ShieldCheck, Users, CreditCard, ScrollText, ExternalLink, Settings2, Wallet, Trophy, Megaphone, Ban, Eye, EyeOff, Check } from "lucide-react";
-import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, BusyBtn, CopyBtn, SocialBadge, Logo, Collapsible, PageHead, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, type R } from "./ui";
+import { LayoutDashboard, Plus, Store, ShieldCheck, Users, CreditCard, ScrollText, ExternalLink, Settings2, Wallet, Trophy, Megaphone, Ban, Eye, EyeOff } from "lucide-react";
+import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, BusyBtn, CopyBtn, Logo, ThemeToggle, Spinner, Collapsible, PageHead, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, type R } from "./ui";
 import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 
-function AuthSide({ title, body }: { title: string; body: string }) {
-  return <div className="auth-side pf6-auth-side">
-    <Logo />
-    <div><span className="pf6-eyebrow">PanelForge</span><h2 style={{ marginTop: 12 }}>{title}</h2><p className="muted" style={{ marginTop: 8 }}>{body}</p></div>
-    <div style={{ display: "grid", gap: 10 }}>
-      {["Free to start — no trial, no activation fee", "Easypaisa, JazzCash, bank & gateway payments", "Your customers, prices and brand stay yours"].map((x) => (
-        <span key={x} className="tick"><Check size={17} aria-hidden /> {x}</span>
-      ))}
-    </div>
-    <div className="pf6-auth-socials" aria-hidden>
-      {["YouTube", "TikTok", "Instagram", "Telegram", "Facebook", "WhatsApp", "Spotify", "Discord"].map((x) => <SocialBadge key={x} name={x} size={38} />)}
-    </div>
-  </div>;
-}
 function PasswordField({ label, value, onChange, autoComplete, hint }: {
   label: string; value: string; onChange: (v: string) => void; autoComplete: string; hint?: string;
 }) {
@@ -37,9 +23,9 @@ export function Login() {
   const [form, setForm] = useState({ email: "", password: "", totpCode: "" });
   const [busy, setBusy] = useState(false);
   const { data } = useLoad("/api/me");
-  return (<><Header /><main className="pf6-auth"><div className="auth-wrap pf6-auth-wrap"><div className="auth-card pf6-auth-card">
-    <AuthSide title="Welcome back to your panel business" body="Orders, wallet, providers and customers — everything where you left it." />
+  return (<main className="pf6-auth"><div className="auth-wrap pf6-auth-wrap"><div className="auth-card pf6-auth-card">
     <div className="auth-form pf6-auth-form">
+    <div className="pf6-auth-top"><Logo /><ThemeToggle /></div>
     <h1 style={{ fontSize: "2rem", marginBottom: 8 }}>Log in</h1>
     <p className="muted">Panel owners log in here. Customers log in on their panel&apos;s own page.</p>
     {node}
@@ -52,20 +38,20 @@ export function Login() {
       <Field label="Email"><input className="input pf6-input" type="email" name="email" autoComplete="email" spellCheck={false} required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
       <PasswordField label="Password" autoComplete="current-password" value={form.password} onChange={(v) => setForm({ ...form, password: v })} />
       <Field label="Authenticator code (only if 2FA is on)"><input className="input pf6-input" name="totpCode" inputMode="numeric" autoComplete="one-time-code" value={form.totpCode} onChange={(e) => setForm({ ...form, totpCode: e.target.value })} placeholder="123456…" /></Field>
-      <button className="pf6-btn pf6-btn-primary pf6-auth-btn" disabled={busy}>{busy ? "Logging in…" : "Log in"}</button>
-      <p className="small muted" style={{ marginTop: 14 }}>Forgot your password? <Link href="/contact">Contact support</Link> and we will reset it after verifying your email.</p>
+      <button className="pf6-btn pf6-btn-primary pf6-auth-btn" disabled={busy}>{busy ? <><Spinner /> Processing Request</> : "Log in"}</button>
+      <p className="small muted" style={{ marginTop: 14 }}>Forgot your password? <Link href="/forgot-password"><strong>Reset it here</strong></Link>.</p>
       <p className="small muted">No account yet? <Link href="/signup"><strong>Create your panel free</strong></Link></p>
     </form>
-    </div></div></div></main><Footer /></>);
+    </div></div></div></main>);
 }
 
 export function Signup() {
   const { err, node } = useMsg();
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [busy, setBusy] = useState(false);
-  return (<><Header /><main className="pf6-auth"><div className="auth-wrap pf6-auth-wrap"><div className="auth-card pf6-auth-card">
-    <AuthSide title="Your own SMM panel, ready in minutes" body="Pick a name and theme, connect a provider, and start selling under your own brand." />
+  return (<main className="pf6-auth"><div className="auth-wrap pf6-auth-wrap"><div className="auth-card pf6-auth-card">
     <div className="auth-form pf6-auth-form">
+    <div className="pf6-auth-top"><Logo /><ThemeToggle /></div>
     <h1 style={{ fontSize: "2rem", marginBottom: 8 }}>Create your account</h1>
     <p className="muted">One account, then the wizard builds your panel in about a minute.</p>
     {node}
@@ -80,10 +66,21 @@ export function Signup() {
       <Field label="Your name"><input className="input pf6-input" name="name" autoComplete="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Example: Ahmed Raza…" /></Field>
       <Field label="Email"><input className="input pf6-input" type="email" name="email" autoComplete="email" spellCheck={false} required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
       <PasswordField label="Password" hint="At least 8 characters." autoComplete="new-password" value={form.password} onChange={(v) => setForm({ ...form, password: v })} />
-      <button className="pf6-btn pf6-btn-primary pf6-auth-btn" disabled={busy}>{busy ? "Creating account…" : "Create account & build panel"}</button>
+      <button className="pf6-btn pf6-btn-primary pf6-auth-btn" disabled={busy}>{busy ? <><Spinner /> Processing Request</> : "Create account & build panel"}</button>
       <p className="small muted" style={{ marginTop: 14 }}>Already have an account? <Link href="/login"><strong>Log in</strong></Link>. By signing up you accept the <Link href="/legal/terms">Terms</Link> and <Link href="/legal/privacy">Privacy policy</Link>.</p>
     </form>
-    </div></div></div></main><Footer /></>);
+    </div></div></div></main>);
+}
+
+export function ForgotPassword() {
+  return (<main className="pf6-auth"><div className="auth-wrap pf6-auth-wrap"><div className="auth-card pf6-auth-card">
+    <div className="auth-form pf6-auth-form">
+    <div className="pf6-auth-top"><Logo /><ThemeToggle /></div>
+    <h1 style={{ fontSize: "2rem", marginBottom: 8 }}>Forgot password</h1>
+    <p className="muted">Contact support with your account email and we will reset your password after verifying it.</p>
+    <Link className="pf6-btn pf6-btn-primary pf6-auth-btn" href="/contact" style={{ display: "grid", placeItems: "center", textDecoration: "none" }}>Contact support</Link>
+    <p className="small muted" style={{ marginTop: 14 }}>Remembered it? <Link href="/login"><strong>Log in</strong></Link></p>
+    </div></div></div></main>);
 }
 
 export function CreatePanel() {
@@ -602,7 +599,7 @@ function OwnerBroadcast({ run }: { run: OwnerRun }) {
       <option value="tenants">Tenant owners</option><option value="customers">All customers</option></select></Field>
     <Field label="Title"><input className="input" name="title" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
     <Field label="Message"><textarea className="input" name="body" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} /></Field>
-    <BusyBtn busy={busy} busyLabel="Sending…">Send broadcast</BusyBtn>
+    <BusyBtn busy={busy} busyLabel="Processing Request">Send broadcast</BusyBtn>
   </form>);
 }
 
