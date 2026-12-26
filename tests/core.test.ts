@@ -15,6 +15,7 @@ import { parseTenantHost, panelAddress } from "../src/lib/host";
 import { THEMES, LANDING_LAYOUTS } from "../src/lib/themes";
 import { id, newTotpSecret, verifyTotp, encryptSecret, currentTotp, sha256 } from "../src/lib/crypto";
 import { formatDisplayMoney, currencySymbol, displayToUsd } from "../src/lib/money";
+import { SCHEMA_VERSION } from "../src/lib/schema";
 import { NextRequest } from "next/server";
 import { GET as apiGet, POST as apiPost } from "../src/app/api/[...path]/route";
 
@@ -598,6 +599,17 @@ async function main() {
     pwOk.status === 200 && pwOk.data.revokedSessions === 2 && Number(sessLeft?.c) === 1);
   const relogin = await login(s(panelA.slug), `v14-${suffix}@test.local`, "NewPassword123!", "");
   check("login works with new email + new password", Boolean(relogin.session));
+
+  // Regression (live 500, 26 Dec): schema v9 shipped but db.ts migration gate
+  // stayed at 8, so live Neon never got user_service_prices/last_seen_at and
+  // /api/admin/<slug> 500'd. Marker must reach SCHEMA_VERSION after init.
+  const meta = await one("SELECT version FROM pf_schema_meta WHERE id=1");
+  check("schema marker reaches SCHEMA_VERSION", Number(meta?.version) === SCHEMA_VERSION);
+  const v9cols = await one(`SELECT
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_name='users' AND column_name='last_seen_at') AS last_seen,
+    (SELECT count(*)::int FROM information_schema.tables WHERE table_name='user_service_prices') AS custom_prices`);
+  check("v9 objects exist (last_seen_at + user_service_prices)",
+    Number(v9cols?.last_seen) === 1 && Number(v9cols?.custom_prices) === 1);
 
   console.log(`\n${passed}/${passed} tests passed`);
 }

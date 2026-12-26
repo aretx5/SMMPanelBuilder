@@ -357,10 +357,16 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         await audit(s(adminUser.id), s(tenant.id), "owner.admin_access", s(tenant.slug));
       }
       const [customers, providers, services, categories, orders, payments, coupons, tickets, stats, daily, methods, dripOrders] = await Promise.all([
+        // Graceful if a deploy briefly runs ahead of its migration: last_seen
+        // is cosmetic, it must never blank the whole admin page.
         query(`SELECT u.id,u.email,u.name,u.status,u.created_at,u.referral_code,u.discount_pct,u.totp_enabled,u.custom_fields_json,u.last_seen_at,u.last_seen_at AS last_seen,w.balance,
           (SELECT count(*)::int FROM orders o WHERE o.user_id=u.id) AS orders_count,
           (SELECT coalesce(sum(charge),0) FROM orders o WHERE o.user_id=u.id AND o.status<>'canceled') AS spent
-          FROM users u LEFT JOIN wallets w ON w.user_id=u.id WHERE u.tenant_id=$1 ORDER BY u.created_at DESC LIMIT 500`, [tenant.id]),
+          FROM users u LEFT JOIN wallets w ON w.user_id=u.id WHERE u.tenant_id=$1 ORDER BY u.created_at DESC LIMIT 500`, [tenant.id])
+          .catch(() => query(`SELECT u.id,u.email,u.name,u.status,u.created_at,u.referral_code,u.discount_pct,u.totp_enabled,u.custom_fields_json,NULL::timestamptz AS last_seen_at,NULL::timestamptz AS last_seen,w.balance,
+          (SELECT count(*)::int FROM orders o WHERE o.user_id=u.id) AS orders_count,
+          (SELECT coalesce(sum(charge),0) FROM orders o WHERE o.user_id=u.id AND o.status<>'canceled') AS spent
+          FROM users u LEFT JOIN wallets w ON w.user_id=u.id WHERE u.tenant_id=$1 ORDER BY u.created_at DESC LIMIT 500`, [tenant.id])),
         query("SELECT id,tenant_id,name,url,balance,currency,status,last_checked_at,created_at,priority,low_balance_threshold,last_error FROM providers WHERE tenant_id=$1 ORDER BY priority,created_at", [tenant.id]),
         query("SELECT sv.*,c.name AS category FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 ORDER BY c.name,sv.name LIMIT 1000", [tenant.id]),
         query("SELECT * FROM categories WHERE tenant_id=$1 ORDER BY sort,name", [tenant.id]),

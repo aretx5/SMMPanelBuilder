@@ -1,4 +1,4 @@
-import { SCHEMA_SQL } from "./schema";
+import { SCHEMA_SQL, SCHEMA_VERSION } from "./schema";
 import { hashPassword, id } from "./crypto";
 
 export type Row = Record<string, unknown>;
@@ -47,14 +47,14 @@ async function init(): Promise<void> {
   let current = false;
   try {
     const rows = await state.query!("SELECT version FROM pf_schema_meta WHERE id=1");
-    current = Number(rows[0]?.version ?? 0) >= 8;
+    current = Number(rows[0]?.version ?? 0) >= SCHEMA_VERSION;
   } catch { current = false; }
   if (!current) {
     for (const stmt of SCHEMA_SQL.split(";\n").map((s) => s.trim()).filter(Boolean)) {
       await state.query!(stmt);
     }
     await state.query!("CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL)");
-    await state.query!("INSERT INTO pf_schema_meta(id,version) VALUES(1,8) ON CONFLICT(id) DO UPDATE SET version=8");
+    await state.query!("INSERT INTO pf_schema_meta(id,version) VALUES(1,$1) ON CONFLICT(id) DO UPDATE SET version=$1", [SCHEMA_VERSION]);
   }
   await seed(state.query!);
 }
