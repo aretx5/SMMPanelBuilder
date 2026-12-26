@@ -112,7 +112,7 @@ export function Header() {
   const { data } = useLoad("/api/me");
   const [open, setOpen] = useState(false);
   const user = data?.user;
-  const links = [["Features", "/features"], ["Themes", "/themes"], ["Pricing", "/pricing"], ["Demo panel", "/panel/demo"], ["Docs", "/docs"], ["FAQ", "/faq"]];
+  const links = [["Features", "/features"], ["Themes", "/themes"], ["Providers", "/providers"], ["Pricing", "/pricing"], ["Demo panel", "/panel/demo"], ["Docs", "/docs"], ["FAQ", "/faq"]];
   return (
     <header className="header">
       <div className="wrap-wide header-in">
@@ -241,9 +241,9 @@ export function ThemePreview({ theme, name = "Your Panel", dark = false, compact
   );
 }
 export type NavItem = { key: string; label: string; icon: React.ReactNode; group?: string; badge?: number };
-export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight, tenant, balance, logoutSlug }: {
+export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight, subHeader, tenant, balance, logoutSlug }: {
   title: string; subtitle?: string; nav: NavItem[]; tab: string; setTab: (k: string) => void;
-  children: React.ReactNode; headerRight?: React.ReactNode; tenant?: R; balance?: string; logoutSlug?: string;
+  children: React.ReactNode; headerRight?: React.ReactNode; subHeader?: React.ReactNode; tenant?: R; balance?: string; logoutSlug?: string;
 }) {
   // Sidebar stays closed by default on PC and phone; the 3-line button toggles it.
   const [drawer, setDrawer] = useState(false);
@@ -287,18 +287,21 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
         {foot}
       </aside>
       <main className="main">
-        <div className="topbar"><div className="topbar-in">
-          <button className="btn btn-sm menu-btn" aria-label={sideOpen || drawer ? "Close menu" : "Open menu"}
-            aria-expanded={sideOpen || drawer} onClick={toggleMenu}><Menu size={17} aria-hidden /></button>
-          <div style={{ minWidth: 0 }}>
-            <h1 style={{ fontSize: "1.45rem" }}>{title}</h1>
-            {subtitle && <p className="muted small subtitle-hide" style={{ margin: "2px 0 0" }}>{subtitle}</p>}
+        <div className="topbar">
+          <div className="topbar-in">
+            <button className="btn btn-sm menu-btn" aria-label={sideOpen || drawer ? "Close menu" : "Open menu"}
+              aria-expanded={sideOpen || drawer} onClick={toggleMenu}><Menu size={17} aria-hidden /></button>
+            <div className="topbar-title">
+              <h1>{title}</h1>
+              {subtitle && <p className="muted small subtitle-hide">{subtitle}</p>}
+            </div>
+            <div className="header-actions">
+              {balance !== undefined && <span className="balance-pill"><Wallet size={16} aria-hidden /> {balance}</span>}
+              {headerRight}<ThemeToggle />
+            </div>
           </div>
-          <div style={{ marginInlineStart: "auto" }} className="header-actions">
-            {balance !== undefined && <span className="balance-pill"><Wallet size={16} aria-hidden /> {balance}</span>}
-            {headerRight}<ThemeToggle />
-          </div>
-        </div></div>
+          {subHeader && <div className="topbar-sub"><div className="topbar-sub-in">{subHeader}</div></div>}
+        </div>
         <div className="main-inner">
           {children}
         </div>

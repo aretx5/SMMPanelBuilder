@@ -69,7 +69,8 @@ export function Admin({ slug }: { slug: string }) {
       <Shell title={`${tenant.name} admin`} tenant={tenant}
         subtitle={`${tenant.address} · Free · Platform wallet (USD) ${money(tenant.platform_balance)}`}
         nav={nav} tab={tab} setTab={setTab}
-        headerRight={<>{["settings","appearance","integrations","notifications","language","domain","managers","support-faq","services-settings"].includes(tab) && <AdminSearch go={setTab} />}<Link className="btn btn-sm" href={`/panel/${slug}`}><ExternalLink size={15} aria-hidden /> View panel</Link></>}>
+        subHeader={["settings","appearance","integrations","notifications","language","domain","managers","support-faq","services-settings"].includes(tab) ? <AdminSearch go={setTab} /> : undefined}
+        headerRight={<Link className="btn btn-sm hdr-btn" href={`/panel/${slug}`} aria-label="View live panel"><ExternalLink size={15} aria-hidden /><span className="hdr-label">View panel</span></Link>}>
         <ImpersonationBanner info={data.impersonation} />
         {node}
         {tab === "dashboard" && <Dashboard data={data} go={setTab} />}
@@ -1188,6 +1189,31 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
             <span className="small muted">{th.layout === "topbar" ? "Top bar layout" : th.layout === "rail" ? "Icon rail layout" : "Sidebar layout"} · {th.density} spacing</span>{form.theme === th.slug && <span className="chip chip-on" style={{ marginLeft: 8 }}>Applied</span>}
           </button>
         ))}
+      </div>
+      <div className="row" style={{ marginTop: 18 }}>
+        <button type="button" className="btn btn-sm" onClick={() => {
+          const blob = new Blob([JSON.stringify({ kind: "panelforge-theme", version: 1, ...form, faq }, null, 2)], { type: "application/json" });
+          const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+          a.download = `${slug}-theme-backup.json`; a.click(); URL.revokeObjectURL(a.href);
+        }}>Export theme backup</button>
+        <label className="btn btn-sm" style={{ cursor: "pointer" }}>Import theme backup
+          <input type="file" accept="application/json,.json" hidden onChange={async (e) => {
+            const f = e.target.files?.[0]; e.target.value = ""; if (!f) return;
+            try {
+              const j = JSON.parse(await f.text());
+              if (j.kind !== "panelforge-theme") throw new Error("That file is not a PanelForge theme backup.");
+              const pick = (k: string, dflt: string) => typeof j[k] === "string" ? j[k] : dflt;
+              setForm({ theme: pick("theme", form.theme), accent: pick("accent", form.accent),
+                landingLayout: pick("landingLayout", form.landingLayout), logoText: pick("logoText", ""),
+                heroTitle: pick("heroTitle", ""), heroSubtitle: pick("heroSubtitle", ""), logoUrl: pick("logoUrl", ""),
+                seoTitle: pick("seoTitle", ""), seoDescription: pick("seoDescription", ""), seoKeywords: pick("seoKeywords", ""),
+                ogImageUrl: pick("ogImageUrl", ""), faviconUrl: pick("faviconUrl", "") });
+              if (Array.isArray(j.faq)) setFaq(j.faq.filter((x: R) => x && typeof x.q === "string" && typeof x.a === "string"));
+              notify("Theme backup loaded — press Save to apply it.");
+            } catch (ex) { err(ex); }
+          }} />
+        </label>
+        <span className="small muted">Backup covers theme, colours, landing layout, branding, SEO and FAQ.</span>
       </div>
     </div>
     </Collapsible>

@@ -171,3 +171,57 @@ get trial allowance, not falsely activated. `schema.sql` regenerated
   (5-minute single-use login_challenges, schema v8).
 - 12 pre-built themes (6 new), customizable accent, sidebar colours applied.
 - Tests 113/113, build passes; lint 10 pre-existing errors unchanged.
+
+## V10 (26 Dec 2026 night, Anas phone screenshot + SocPanel comparison)
+
+### Header root cause + fix
+Screenshot (tenant admin Managers, dark, phone): hamburger alone, "View panel"
+cut at right edge, "Search settings…" indented and running past the edge.
+Root cause: AdminSearch lived inside `.header-actions` with
+`flex:1 1 100%` (v5 mobile CSS) while v9 made the mobile topbar
+`flex-wrap:nowrap` — menu + title + search + View panel + theme exceeded the
+viewport and `overflow-x:clip` on body cut the right side instead of wrapping.
+Fix (shared Shell): one compact row — hamburger, truncating title
+(flex:1, min-width:0, ellipsis), icon actions; header buttons are icon-only
+on phone (label returns ≥701px, aria-label kept, unread badge on Alerts);
+search moved to its own full-width row below the header (`subHeader` prop),
+same padding as header, only on settings-type tabs. Public/panel headers
+audited: logo truncates, actions flex-none. Bottom-nav labels ellipsis.
+
+### SocPanel comparison (public pages only, 26 Dec 2026)
+Sources: socpanel.com, /smm-panel-script, /providers, /smm-panel-pakistan
+(public marketing; secondary competitor pages only where noted). Own words,
+no copied text/assets.
+
+| Section / feature | SocPanel position + look | PanelForge before | Implemented now / where |
+|---|---|---|---|
+| Pricing model | Homepage pricing block: $10 first deposit activates, 5% completed orders, no monthly fee | No activation, 5% completed | Kept (better wedge); copy already matches code. Flag: Anas to confirm he does NOT want $10 activation |
+| Customer login/signup | Each panel has own login/signup forms/pages; header Log in/Register | Inline form on landing only; header buttons scrolled to #join | **New separate pages** `/panel/[slug]/login` + `/signup`: panel header, Log in/Sign up tabs, centered card, 2FA second screen, redirect to panel; landing header buttons now go there |
+| Direct providers | Flagship ranked public directory (50 providers, currency, categories) | Top Providers only inside admin | **New public `/providers`** ranked directory from owner-managed top_providers + how-connecting steps; nav link added; honest empty state until owner lists verified providers |
+| Regional pages | Country pages (Pakistan): local payments, margin examples, 3 steps, local FAQ | None | **New `/smm-panel-pakistan`**: Easypaisa/JazzCash, 3 steps, profit table (example labelled), FAQ |
+| Themes / preview | FAQ text only: colours/themes/text, HTML editor, 10 landing pages; no public gallery found | 12 themes, gallery with desktop/mobile + light/dark preview, admin Design preview | Ahead publicly; **added theme backup export/import** (JSON) in Admin → Design |
+| Landing layouts | 10 landing pages claimed | 6 landing layouts | Still fewer; flag |
+| Payments | 200+ systems headline | Stripe/PayPal/NOWPayments + manual Easypaisa/JazzCash/bank/crypto, per-method fee/bonus/countries | Count not matchable; compete on named local methods. Flag |
+| Languages | 20+ localisations headline | 33 listed, translation incomplete | Count ahead, depth behind; flag |
+| Orders | Drip-feed tile; mass/subscriptions secondary; provider switching card | Drip, mass, subscriptions, resend/change-provider, log | Parity |
+| Per-user pricing | Fixed special prices + % discounts marketed | % discount per user | Fixed per-user-per-service price missing — needs schema + money-path change, flagged, not done |
+| Child panels | Script-page card; price not public | Sell child panels, copied catalogue + markup | Parity; auto-forwarding to parent provider still missing (flag) |
+| API | User API + Admin API (FAQ) | API v2 + Admin API + webhooks named | Parity/ahead on specificity |
+| Promo/pop-ups | Homepage tiles | Promocodes full rules, pop-ups manager | Parity |
+| Tickets/stats/logs | Script-page card | Tickets, statistics, order/provider logs | Parity |
+| SEO/pages/blog | SEO settings, HTML page editor; no blog found | SEO fields, pages, blog | Ahead |
+| Domains | Own domain anytime, free subdomain (secondary) | Panel link today, custom domain flow, subdomain needs platform domain | Behind on free subdomain until owner domain attached |
+| Security | 2FA not found publicly | 2FA two-step, 7-day sessions | Ahead (claim as "not marketed publicly") |
+| Referral | Not found publicly | Affiliate/referral | Ahead |
+| Managers/staff | Not found publicly | Managers with permissions | Ahead |
+| PWA/app | Mobile-optimised claim; no PWA found | PWA shell | Ahead |
+| Support/docs | 24/7 + Telegram, gated; no public help centre found | Public docs/FAQ/blog | Ahead on public docs |
+| Scale proof | 307k panels / 359M orders claimed | Honest live stats | Cannot match numbers; do not fake |
+| Admin/customer sections | Admin not public; described sections users/orders/stats/tickets/providers | Grouped admin (Overview/Sales/Catalogue/Money/Support/Settings), customer menu New order→Settings, bottom bar | Kept; compact rows, 3-dot actions, popups, 10/page |
+
+### Still missing / flagged
+- $10 activation: NOT implemented (money logic; Anas decision).
+- Per-user fixed special prices; child-panel auto-forwarding; provider
+  auto-fallback (deliberately manual: auto-resend risks double orders).
+- 200+ gateways, 10 landing layouts, free subdomain, scale proof.
+- Real-phone visual check is Anas's; no live browser here.

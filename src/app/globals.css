@@ -761,3 +761,57 @@ img,svg,video{max-width:100%}
   body{font-size:16px}
 }
 .key-box .btn{width:100%}
+
+/* ===== v10 header root-cause fix (Anas phone screenshot 26 Dec) =====
+   Search was inside .header-actions with flex-basis:100% while the mobile
+   topbar was nowrap, so menu+title+search+View panel+theme exceeded the
+   viewport and body overflow-x:clip cut the right side. Now: one compact
+   row (menu, truncating title, icon actions) + search on its own full-width
+   row below, inside the same padding as the header. */
+.topbar-in{display:flex;align-items:center;gap:10px;flex-wrap:nowrap;width:100%;max-width:1280px;margin:0 auto;padding:10px 14px;box-sizing:border-box}
+.topbar-title{flex:1 1 auto;min-width:0}
+.topbar-title h1{margin:0;font-size:1.12rem!important;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:none}
+.topbar-title p{margin:2px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.header-actions{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:nowrap;margin-inline-start:auto;min-width:0}
+.header-actions .btn{flex:none;white-space:nowrap}
+.menu-btn{flex:none}
+.topbar-sub{border-top:1px solid var(--line)}
+.topbar-sub-in{width:100%;max-width:1280px;margin:0 auto;padding:10px 14px;box-sizing:border-box}
+.admin-search{position:relative;width:100%;max-width:520px}
+.admin-search input{width:100%;box-sizing:border-box;min-height:42px}
+.admin-search .search-results{inset-inline-start:0;inset-inline-end:auto;width:min(360px,100%)}
+.hdr-badge{display:none}
+@media(max-width:700px){
+  .topbar-in{padding:10px 12px;gap:8px}
+  .topbar-sub-in{padding:10px 12px}
+  .topbar-title h1{font-size:1.02rem!important}
+  .topbar .subtitle-hide{display:none}
+  /* icon-only header actions on phone: labels return on wider screens */
+  .hdr-label{display:none}
+  .hdr-btn{width:40px;height:40px;padding:0!important;display:inline-grid;place-items:center}
+  .header-actions .btn{height:40px}
+  .hdr-badge{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--red,#dc2626);color:#fff;font-size:.68rem;font-weight:800}
+  .balance-pill{max-width:30vw}
+  .admin-search{max-width:none}
+}
+@media(min-width:960px){.topbar-in,.topbar-sub-in{padding-inline:32px}}
+/* nothing may push the page sideways */
+.main{min-width:0}
+.main-inner{width:100%;box-sizing:border-box}
+.bottomnav{max-width:100vw;box-sizing:border-box}
+.bottomnav button{min-width:0}
+.bottomnav button span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.header-in{display:flex;align-items:center;gap:12px;min-width:0}
+.header-in .logo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.header-in .header-actions{margin-inline-start:auto}
+/* separate customer login/signup pages */
+.auth-page{display:grid;place-items:start center;padding:34px 14px 70px}
+.auth-page-card{width:100%;max-width:460px;min-width:0}
+.auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--surface2);border:1px solid var(--line);border-radius:14px;padding:6px;margin-bottom:16px}
+.auth-tabs a{display:grid;place-items:center;min-height:44px;border-radius:10px;font-weight:750;color:var(--muted);text-decoration:none}
+.auth-tabs a.on{background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
+.auth-page-card .card{width:100%;box-sizing:border-box}
+.provider-dir{display:grid;gap:12px}
+.provider-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.provider-rank{width:38px;height:38px;flex:none;display:grid;place-items:center;border-radius:12px;background:var(--ink);color:var(--paper);font-weight:850}
+.steps-list{margin:12px 0 0;padding-inline-start:22px;display:grid;gap:8px;color:var(--muted)}

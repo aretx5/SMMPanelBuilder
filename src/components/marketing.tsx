@@ -372,6 +372,94 @@ export function Themes() {
   </div></main><Footer /></>);
 }
 
+
+export function ProvidersDirectory() {
+  const { data, error } = useLoad("/api/platform-stats");
+  const list: R[] = data?.topProviders ?? [];
+  return (<><Header /><main>
+      <section className="section"><div className="wrap-wide">
+        <p className="eyebrow">Direct providers</p>
+        <h1 style={{ fontSize: "2.3rem", marginTop: 14 }}>Providers you can connect</h1>
+        <p className="sub" style={{ maxWidth: "66ch" }}>A panel is only as good as its suppliers. These are direct SMM providers our owners connect by API — pick one, paste its API key in your admin, import services and set your markup. You can also connect any other provider with a standard SMM API.</p>
+        {!data && !error && <p className="muted">Loading providers…</p>}
+        {error && <div className="toast toast-err">{error}</div>}
+        {data && list.length === 0 && (
+          <div className="card" style={{ marginTop: 24 }}>
+            <h2 style={{ fontSize: "1.3rem" }}>Directory opening soon</h2>
+            <p className="muted">We are verifying direct providers before listing them here. Meanwhile you can connect any provider with a standard SMM API from Admin → Providers, or start with the demo catalogue.</p>
+            <div className="row" style={{ marginTop: 14 }}>
+              <Link className="btn btn-primary" href="/signup">Create free panel</Link>
+              <Link className="btn" href="/panel/demo">View demo panel</Link>
+            </div>
+          </div>
+        )}
+        {list.length > 0 && (
+          <div className="provider-dir" style={{ marginTop: 24 }}>
+            {list.map((pr, i) => (
+              <article key={pr.id} className="card provider-row">
+                <span className="provider-rank">{i + 1}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <strong>{pr.name}</strong>
+                  {pr.category && <span className="chip" style={{ marginInlineStart: 8 }}>{pr.category}</span>}
+                  {pr.description && <p className="muted small" style={{ margin: "4px 0 0" }}>{pr.description}</p>}
+                </div>
+                <a className="btn btn-sm" href={pr.url} target="_blank" rel="noreferrer">Visit provider</a>
+              </article>
+            ))}
+          </div>
+        )}
+        <div className="card" style={{ marginTop: 26 }}>
+          <h2 style={{ fontSize: "1.3rem" }}>How connecting works</h2>
+          <ol className="steps-list">
+            <li>Create your free panel and open Admin → Providers.</li>
+            <li>Paste the provider API URL and key — keys are stored encrypted.</li>
+            <li>Import services, set your markup, and switch providers any time without downtime.</li>
+          </ol>
+        </div>
+      </div></section>
+    </main><Footer /></>);
+}
+
+export function Pakistan() {
+  return (<><Header /><main>
+    <section className="section"><div className="wrap-wide">
+      <p className="eyebrow">SMM panel in Pakistan</p>
+      <h1 style={{ fontSize: "2.4rem", marginTop: 14, maxWidth: "22ch" }}>Start your own SMM panel in Pakistan — Easypaisa &amp; JazzCash ready</h1>
+      <p className="sub" style={{ maxWidth: "66ch" }}>Create a branded panel free, connect a provider, and sell Instagram, TikTok and YouTube services to Pakistani customers. No activation fee — 5% commission only on completed orders, nothing in a month with no sales.</p>
+      <div className="row" style={{ marginTop: 20 }}>
+        <Link className="btn btn-primary btn-lg" href="/signup">Create free panel</Link>
+        <Link className="btn btn-lg" href="/panel/demo">View demo panel</Link>
+      </div>
+      <div className="grid grid-3" style={{ marginTop: 34 }}>
+        {([["1 · Create your panel", "Pick a name and theme. Your panel link, landing page and customer login/signup pages are ready in minutes — no coding, no hosting to buy."],
+          ["2 · Add services", "Connect a direct provider by API or start from the demo catalogue. Import services and set your own markup per service or per user."],
+          ["3 · Take payments", "Switch on Easypaisa, JazzCash, bank transfer or crypto. Customers pay you directly; add promo codes and pop-ups to grow."]] as const).map(([t, b]) => (
+          <article key={t} className="card"><h2 style={{ fontSize: "1.2rem" }}>{t}</h2><p className="muted" style={{ margin: 0 }}>{b}</p></article>
+        ))}
+      </div>
+      <div className="card" style={{ marginTop: 26 }}>
+        <h2 style={{ fontSize: "1.35rem" }}>How the profit works</h2>
+        <p className="muted">You buy at provider cost and sell at your price. Example only — real prices depend on your provider:</p>
+        <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Service (1,000)</th><th>Provider cost</th><th>Your price</th><th>Your profit</th></tr></thead>
+          <tbody>
+            <tr><td>Instagram followers</td><td className="tnum">Rs. 180</td><td className="tnum">Rs. 450</td><td className="tnum"><strong>Rs. 270</strong></td></tr>
+            <tr><td>TikTok views</td><td className="tnum">Rs. 60</td><td className="tnum">Rs. 200</td><td className="tnum"><strong>Rs. 140</strong></td></tr>
+            <tr><td>YouTube subscribers</td><td className="tnum">Rs. 900</td><td className="tnum">Rs. 2,200</td><td className="tnum"><strong>Rs. 1,300</strong></td></tr>
+          </tbody></table></div>
+        <p className="small muted" style={{ marginTop: 10 }}>PanelForge takes 5% of the completed order total. Prices can be shown to customers in PKR.</p>
+      </div>
+      <div className="grid grid-2" style={{ marginTop: 26, alignItems: "start" }}>
+        <div className="card"><h2 style={{ fontSize: "1.25rem" }}>Built for phone owners</h2>
+          <p className="muted" style={{ margin: 0 }}>Run everything from your phone: approve Easypaisa/JazzCash deposits, check orders, answer tickets and edit prices. Your customers get their own login and signup pages, drip-feed, mass orders and an API for resellers.</p></div>
+        <div className="card"><h2 style={{ fontSize: "1.25rem" }}>Questions</h2>
+          <p className="muted"><strong>Do I need a domain?</strong> No — start on your panel link, attach your own domain any time.</p>
+          <p className="muted"><strong>Is there an activation fee?</strong> No. Creating and selling is free; 5% only when an order completes.</p>
+          <p className="muted" style={{ margin: 0 }}><strong>Can I sell child panels?</strong> Yes — sell ready sub-panels with your catalogue copied at your markup.</p></div>
+      </div>
+    </div></section>
+  </main><Footer /></>);
+}
+
 export function Pricing() {
   const { data, error } = useLoad("/api/plans");
   const stats = useLoad("/api/platform-stats");

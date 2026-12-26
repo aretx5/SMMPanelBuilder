@@ -34,6 +34,47 @@ export function Panel({ slug, initialName }: { slug: string; initialName?: strin
   );
 }
 
+
+/** Separate customer login / signup page for a panel (SocPanel-style placement:
+    panel header on top, centered auth card, switch link below the form). */
+export function PanelAuthPage({ slug, mode }: { slug: string; mode: "login" | "signup" }) {
+  const pub = useLoad(`/api/panel/${slug}`);
+  if (pub.error) return <main className="wrap section"><div className="toast toast-err">{pub.error}</div><Link className="btn" href="/">Back to PanelForge</Link></main>;
+  if (!pub.data) return (
+    <main className="boot" aria-live="polite">
+      <span className="pf-dot-loader" aria-hidden><i /><i /><i /><i /><i /><i /><i /><i /></span>
+      <p className="boot-sub">Processing Request</p>
+    </main>
+  );
+  const tenant = pub.data.tenant;
+  return (
+    <div style={themeStyle(tenant)} dir={["ur", "ar"].includes(tenant.language) ? "rtl" : "ltr"}>
+      <header className="header"><div className="wrap-wide header-in">
+        <Logo name={tenant.logo_text || tenant.name} href={`/panel/${slug}`} mark={tenant.name} logoUrl={tenant.logo_url} />
+        <div className="header-actions">
+          <ThemeToggle />
+          {mode === "login"
+            ? <Link className="btn btn-sm btn-primary" href={`/panel/${slug}/signup`}>Register</Link>
+            : <Link className="btn btn-sm" href={`/panel/${slug}/login`}>Log in</Link>}
+        </div>
+      </div></header>
+      <main className="auth-page">
+        <div className="auth-page-card">
+          <div className="auth-tabs" role="tablist" aria-label="Account">
+            <Link role="tab" aria-selected={mode === "login"} className={mode === "login" ? "on" : ""} href={`/panel/${slug}/login`}>Log in</Link>
+            <Link role="tab" aria-selected={mode === "signup"} className={mode === "signup" ? "on" : ""} href={`/panel/${slug}/signup`}>Sign up</Link>
+          </div>
+          <AuthForm slug={slug} tenant={tenant} initialMode={mode} redirectTo={`/panel/${slug}`} />
+          <p className="small muted" style={{ textAlign: "center", marginTop: 16 }}>
+            <Link href={`/panel/${slug}`}>← Back to {tenant.name}</Link>
+            {" · "}{tenant.address}
+          </p>
+        </div>
+      </main>
+    </div>
+  );
+}
+
 // Tenant-supplied IDs are validated before they reach a script URL/snippet,
 // so a malformed value can never break out of its string context.
 const cleanId = (v: unknown, re: RegExp) => { const s = String(v ?? "").trim(); return re.test(s) ? s : ""; };
@@ -162,9 +203,9 @@ function Integrations({ tenant }: { tenant: R }) {
   </>);
 }
 
-function AuthForm({ slug, tenant, compact = false }: { slug: string; tenant: R; compact?: boolean }) {
+function AuthForm({ slug, tenant, compact = false, initialMode = "signup", redirectTo }: { slug: string; tenant: R; compact?: boolean; initialMode?: "login" | "signup"; redirectTo?: string }) {
   const { err, node } = useMsg();
-  const [mode, setMode] = useState<"login" | "signup">("signup");
+  const [mode, setMode] = useState<"login" | "signup">(initialMode);
   const [form, setForm] = useState({ name: "", email: "", password: "", ref: "", totpCode: "" });
   const [challenge, setChallenge] = useState("");
   const [customFields, setCustomFields] = useState<Record<string, string | boolean>>({});
@@ -174,13 +215,13 @@ function AuthForm({ slug, tenant, compact = false }: { slug: string; tenant: R; 
     <form className="card" id="join" onSubmit={async (e) => {
       e.preventDefault(); setBusy(true);
       try {
-        if (challenge) { await api("/api/auth/login", { slug, challenge, totpCode: form.totpCode }); location.reload(); return; }
+        if (challenge) { await api("/api/auth/login", { slug, challenge, totpCode: form.totpCode }); if (redirectTo) location.href = redirectTo; else location.reload(); return; }
         if (mode === "signup") await api("/api/auth/signup-customer", { slug, ...form, customFields });
         else {
           const r = await api("/api/auth/login", { slug, email: form.email, password: form.password });
           if (r.requires2fa) { setChallenge(r.challenge); setBusy(false); return; }
         }
-        location.reload();
+        if (redirectTo) location.href = redirectTo; else location.reload();
       } catch (ex) { err(ex); setBusy(false); }
     }}>
       <h2 style={{ fontSize: "1.4rem", marginBottom: 4 }}>{challenge ? "Two-factor authentication" : mode === "signup" ? `Join ${tenant.name}` : "Welcome back"}</h2>
@@ -379,8 +420,8 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
       </nav>
       <div style={{ marginInlineStart: "auto" }} className="row">
         <ThemeToggle />
-        <a className="btn btn-sm" href="#join">Log in</a>
-        <a className="btn btn-sm btn-primary" href="#join">Register</a>
+        <Link className="btn btn-sm" href={`/panel/${slug}/login`}>Log in</Link>
+        <Link className="btn btn-sm btn-primary" href={`/panel/${slug}/signup`}>Register</Link>
       </div>
     </div></header>
     <main>
@@ -558,8 +599,8 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
     <Shell title={tenant.name} subtitle={`Welcome, ${user.name} · ${tenant.address}`} tenant={tenant} logoutSlug={slug}
       balance={`${money(data.balance)}${converted ? ` ${converted}` : ""}`}
       nav={nav} tab={activeTab} setTab={setTab}
-      headerRight={<><button className="btn btn-sm btn-primary" onClick={() => setTab("funds")}><Wallet size={16} aria-hidden /> Add funds</button><button className="btn btn-sm" onClick={async () => { setTab("dashboard"); await run({ action: "c.notif-read" }); }}>
-        <Bell size={16} aria-hidden /> {unread > 0 ? `${unread} new` : "Alerts"}</button></>}>
+      headerRight={<><button className="btn btn-sm btn-primary hdr-btn" aria-label="Add funds" onClick={() => setTab("funds")}><Wallet size={16} aria-hidden /><span className="hdr-label">Add funds</span></button><button className="btn btn-sm" onClick={async () => { setTab("dashboard"); await run({ action: "c.notif-read" }); }}>
+        <Bell size={16} aria-hidden /><span className="hdr-label">{unread > 0 ? `${unread} new` : "Alerts"}</span>{unread > 0 && <span className="hdr-badge">{unread}</span>}</button></>}>
       <Integrations tenant={tenant} />
       <ImpersonationBanner info={data.impersonation} />
       <PopupModal popup={data.popup} slug={slug} storageKey={`pf-popup-${slug}-${data.popup?.title ?? ""}`} />

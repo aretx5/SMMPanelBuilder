@@ -227,7 +227,7 @@ export function Dashboard() {
       nav={[{ key: "panels", label: "My panels", icon: <LayoutDashboard size={18} aria-hidden /> },
             { key: "billing", label: "Plan & billing", icon: <CreditCard size={18} aria-hidden /> }]}
       tab={tab} setTab={setTab}
-      headerRight={<Link className="btn btn-primary btn-sm" href="/create-panel"><Plus size={16} aria-hidden /> New panel</Link>}>
+      headerRight={<Link className="btn btn-primary btn-sm hdr-btn" href="/create-panel" aria-label="New panel"><Plus size={16} aria-hidden /><span className="hdr-label">New panel</span></Link>}>
       <ImpersonationBanner info={data.impersonation} />
       {tab === "panels" && (<>
         {panels.length === 0 && <div className="card"><Empty title="No panel yet." body="Create your first panel — it takes about a minute." />

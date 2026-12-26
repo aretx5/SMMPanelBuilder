@@ -245,7 +245,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         (SELECT count(*)::int FROM users WHERE role='customer') AS customers,
         (SELECT count(*)::int FROM orders) AS orders,
         (SELECT count(*)::int FROM services WHERE status='active') AS services`);
-      return json({ stats: st, activationFee: await platformSetting("activation_fee", "10"), baseDomain: baseDomain() });
+      const topProviders = await query("SELECT id,name,url,description,category,sort FROM top_providers WHERE status='active' ORDER BY sort,name").catch(() => []);
+      return json({ stats: st, activationFee: await platformSetting("activation_fee", "10"), baseDomain: baseDomain(), topProviders: strip(topProviders) });
     }
     if (path === "plans") return json({ plans: strip(await query("SELECT * FROM plans ORDER BY price_usd")) });
     if (path === "slug-check") return json(await slugAvailable(url.searchParams.get("slug") || ""));
