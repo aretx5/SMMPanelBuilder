@@ -1863,75 +1863,79 @@ function GatewayOps({ data, act }: { data: R; act: (b: R, m: string) => Promise<
   const events: R[] = ops.events ?? [];
   const [page, setPage] = useState(0);
   const [filter, setFilter] = useState("all");
+  const [testing, setTesting] = useState("");
   const shown = events.filter((e) => filter === "all" || e.status === filter || e.direction === filter);
-  const cards: [string, string][] = [
-    ["API requests (24h)", String(stats.api_24h ?? 0)],
-    ["Webhooks / callbacks (24h)", String(stats.webhooks_24h ?? 0)],
-    ["Failed (24h)", String(stats.failed_24h ?? 0)],
-    ["Pending gateway payments", String(stats.pending_gateway ?? 0)],
-    ["Approved (24h)", String(stats.approved_24h ?? 0)],
-    ["Volume approved (24h)", money(stats.volume_24h ?? 0)],
+  const cards: [string, string, string][] = [
+    ["API requests", String(stats.api_24h ?? 0), "last 24 hours"],
+    ["Webhooks", String(stats.webhooks_24h ?? 0), "callbacks · 24h"],
+    ["Failed", String(stats.failed_24h ?? 0), "last 24 hours"],
+    ["Pending", String(stats.pending_gateway ?? 0), "gateway payments"],
+    ["Approved", String(stats.approved_24h ?? 0), "last 24 hours"],
+    ["Volume", money(stats.volume_24h ?? 0), "approved · 24h"],
   ];
-  return (<div className="card" aria-label="Payment gateway operations">
-    <div className="spread"><div>
-      <h2 style={{ fontSize: "1.25rem", margin: 0 }}>Gateway Operations</h2>
-      <p className="muted small" style={{ margin: "4px 0 0" }}>Real API requests, webhook events and failures from your gateways. Balance credits only after signature-verified payment, exactly once.</p>
-    </div><span className="chip chip-ok">Live log</span></div>
-    <div className="grid grid-3" style={{ marginTop: 12 }}>
-      {cards.map(([label, value]) => (
-        <div key={label} className="toast" style={{ margin: 0 }}>
-          <div className="small muted">{label}</div>
-          <strong className="tnum" style={{ fontSize: "1.3rem" }}>{value}</strong>
+  const methods = (data.paymentMethods ?? []).filter((m: R) => m.gateway && !["manual", "custom"].includes(String(m.gateway)));
+  return (<section className="card gw-ops" aria-label="Payment gateway operations">
+    <div className="gw-ops-head"><div>
+      <h2>Gateway Operations</h2>
+      <p className="muted small">Real API requests, webhooks and failures. Balance credits only after a verified payment, exactly once.</p>
+    </div><span className="chip chip-ok"><span className="gw-live-dot" aria-hidden />Live log</span></div>
+    <div className="gw-stats">
+      {cards.map(([label, value, sub]) => (
+        <div key={label} className={`gw-stat${label === "Failed" && Number(stats.failed_24h ?? 0) > 0 ? " gw-stat-bad" : ""}`}>
+          <span>{label}</span><strong className="tnum">{value}</strong><small>{sub}</small>
         </div>))}
     </div>
-    {(data.paymentMethods ?? []).filter((m: R) => m.gateway && !["manual", "custom"].includes(String(m.gateway))).length > 0 && (
-      <div style={{ marginTop: 14 }}>
-        <h3 style={{margin:"0 0 6px"}}>Connectivity</h3>
-        {(data.paymentMethods as R[]).filter((m) => m.gateway && !["manual", "custom"].includes(String(m.gateway))).map((m) => {
-          const last = events.find((e) => e.gateway === m.gateway && e.method_name === m.name);
-          return (<div key={m.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "9px 0" }}>
-            <span className="row" style={{ gap: 10, minWidth: 0 }}>
-              <PaymentLogo name={m.name} gateway={m.gateway} logoUrl={m.logo_url || ""} size={36} />
-              <span><strong>{m.name}</strong> <span className="chip">{gatewayInfo(String(m.gateway))?.label || m.gateway}</span>
-              <span className="chip" style={{ marginLeft: 6 }}>{m.gateway_mode || "live"}</span>
-              <span className="chip" style={{ marginLeft: 6 }}>{m.gateway_configured ? "keys saved" : "keys missing"}</span>
-              <span className="small muted" style={{ display: "block" }}>
-                {last ? `Last event ${dateStr(last.created_at)} · ${last.event_type} · ${last.status}` : "No gateway events yet."}
-              </span></span>
-            </span>
-            <button className="btn btn-sm" onClick={() => void act({ action: "a.gateway-test", methodId: m.id }, "Connection test finished.")}>
-              Test connection</button>
-          </div>); })}
-      </div>)}
-    <div className="spread" style={{ marginTop: 14 }}>
-      <h3 style={{margin:0}}>Event log</h3>
-      <select className="input" aria-label="Filter gateway events" style={{ maxWidth: 190 }} value={filter}
-        onChange={(e) => { setFilter(e.target.value); setPage(0); }}>
-        <option value="all">All events</option><option value="outbound">API requests</option>
-        <option value="inbound">Webhooks / callbacks</option><option value="failed">Failed</option>
-        <option value="credited">Credited</option>
-      </select>
+    {methods.length > 0 && (<div className="gw-block">
+      <h3>Connectivity</h3>
+      <div className="gw-conn-list">
+      {methods.map((m: R) => {
+        const last = events.find((e) => e.gateway === m.gateway && e.method_name === m.name);
+        const ok = m.gateway_configured && last?.status !== "failed";
+        return (<div key={m.id} className="gw-conn">
+          <PaymentLogo name={m.name} gateway={m.gateway} logoUrl={m.logo_url || ""} size={40} />
+          <div className="gw-conn-main">
+            <div className="gw-conn-title"><strong>{m.name}</strong>
+              <span className={`chip ${ok ? "chip-ok" : "chip-warn"}`}>{m.gateway_configured ? (last?.status === "failed" ? "check keys" : "connected") : "keys missing"}</span>
+              <span className="chip">{m.gateway_mode || "live"}</span></div>
+            <span className="small muted">{gatewayInfo(String(m.gateway))?.label || m.gateway}
+              {last ? ` · last ${dateStr(last.created_at)} · ${String(last.event_type).replace(/_/g, " ")} · ${last.status}` : " · no events yet"}</span>
+          </div>
+          <button className="btn btn-sm" disabled={testing === m.id}
+            onClick={async () => { setTesting(m.id); await act({ action: "a.gateway-test", methodId: m.id }, "Connection test finished."); setTesting(""); }}>
+            {testing === m.id ? <Processing /> : "Test"}</button>
+        </div>); })}
+      </div>
+    </div>)}
+    <div className="gw-block">
+      <div className="gw-log-head"><h3>Event log</h3>
+        <select className="input" aria-label="Filter gateway events" value={filter}
+          onChange={(e) => { setFilter(e.target.value); setPage(0); }}>
+          <option value="all">All events</option><option value="outbound">API requests</option>
+          <option value="inbound">Webhooks / callbacks</option><option value="failed">Failed</option>
+          <option value="credited">Credited</option>
+        </select></div>
+      {shown.length === 0
+        ? <Empty title="No gateway events yet." body="Create a checkout, receive a webhook, or run Test — real events appear here." />
+        : <div className="gw-events">{shown.slice(page * 10, page * 10 + 10).map((e) => (
+          <article key={e.id} className="gw-event">
+            <PaymentLogo name={e.method_name} gateway={e.gateway} size={34} />
+            <div className="gw-event-main">
+              <div className="gw-event-title">
+                <strong>{gatewayInfo(String(e.gateway))?.label || e.gateway}</strong>
+                <span className="small muted">{e.direction === "outbound" ? "→" : "←"} {String(e.event_type).replace(/_/g, " ")}</span>
+                <StatusChip status={e.status === "ok" || e.status === "credited" || e.status === "verified" ? "approved" : e.status === "failed" ? "rejected" : "pending"} />
+              </div>
+              <span className="small muted">{dateStr(e.created_at)}{e.method_name ? ` · ${e.method_name}` : ""}
+                {e.payment_id ? ` · payment ${shortId(e.payment_id)}` : ""}
+                {e.http_status ? ` · HTTP ${e.http_status}` : ""}{e.duration_ms != null ? ` · ${e.duration_ms}ms` : ""}</span>
+              {e.endpoint && <code className="gw-endpoint">{e.endpoint}</code>}
+              {e.detail && <span className="small muted gw-detail">{e.detail}</span>}
+            </div>
+          </article>))}
+        </div>}
+      <Pager page={page} setPage={setPage} total={shown.length} />
     </div>
-    {shown.length === 0
-      ? <Empty title="No gateway events yet." body="Create a checkout, receive a webhook, or run Test connection — real events will appear here with endpoint, status and duration." />
-      : <div className="tbl-wrap"><table className="tbl"><thead><tr>
-          <th>Time</th><th>Gateway</th><th>Event</th><th>Endpoint</th><th>Status</th><th>Detail</th>
-        </tr></thead><tbody>
-          {shown.slice(page * 10, page * 10 + 10).map((e) => (
-            <tr key={e.id}>
-              <td className="small">{dateStr(e.created_at)}</td>
-              <td><span className="row" style={{ gap: 7 }}><PaymentLogo name={e.method_name} gateway={e.gateway} size={26} />
-                <span>{gatewayInfo(String(e.gateway))?.label || e.gateway}<span className="small muted" style={{ display: "block" }}>{e.method_name}</span></span></span></td>
-              <td className="small">{e.direction === "outbound" ? "→" : "←"} {e.event_type}
-                {e.payment_id ? <span className="small muted" style={{ display: "block" }}>payment {shortId(e.payment_id)}</span> : null}</td>
-              <td className="small" style={{ overflowWrap: "anywhere" }}>{e.endpoint}{e.http_status ? ` · HTTP ${e.http_status}` : ""}{e.duration_ms != null ? ` · ${e.duration_ms}ms` : ""}</td>
-              <td><StatusChip status={e.status === "ok" || e.status === "credited" || e.status === "verified" ? "approved" : e.status === "failed" ? "rejected" : "pending"} />
-                <span className="small muted" style={{ display: "block" }}>{e.status}</span></td>
-              <td className="small muted" style={{ overflowWrap: "anywhere" }}>{e.detail}</td>
-            </tr>))}
-        </tbody></table></div>}
-    <Pager page={page} setPage={setPage} total={shown.length} />
-  </div>);
+  </section>);
 }
 
 function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
@@ -1950,6 +1954,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
   const gateway = form.gateway;
   const [page, setPage] = useState(0);
   const [gwSearch, setGwSearch] = useState("");
+  const [saving, setSaving] = useState(false);
   // Gateway catalogue comes from the server (official credential fields,
   // instructions, docs) so new gateways appear here automatically.
   const catalogue: R[] = (data.gateways?.length ? data.gateways : GATEWAYS.map((g) => ({ id: g.value, ...g })))
@@ -1996,6 +2001,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
     </div>) : (
     <form onSubmit={async (e) => {
       e.preventDefault();
+      setSaving(true);
       const r = await act({ action: "a.payment-method-save", ...form,
         minAmount: Number(form.minAmount), maxAmount: Number(form.maxAmount),
         bonusPct: Number(form.bonusPct), feePct: Number(form.feePct) },
@@ -2006,6 +2012,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
           notify(`Callback URL for your gateway dashboard:\n${url}`); }
         setForm(empty); setStep("list");
       }
+      setSaving(false);
     }}>
       {!form.methodId && <button type="button" className="btn btn-sm" style={{ marginBottom: 12 }}
         onClick={() => { setStep("list"); setForm(empty); }}>← All payment methods</button>}
@@ -2015,14 +2022,31 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
           <span className="small muted">{gateway === "manual" || gateway === "custom"
             ? "Manual proof approval" : "Enter the exact credentials from your gateway dashboard — encrypted, never shown again."}</span></span>
       </div>
-      {selected && <div className="toast" style={{ margin: "0 0 14px" }}>
-        <strong>{selected.label} setup:</strong>
-        <div className="small" style={{ marginTop: 4 }}>{selected.instructions}</div>
-        {selected.docsUrl && <div className="small" style={{ marginTop: 4 }}>
-          <a href={selected.docsUrl} target="_blank" rel="noreferrer">Official documentation ↗</a></div>}
-        {gateway !== "manual" && gateway !== "custom" && <div className="small muted" style={{ marginTop: 6 }}>
-          Your callback / webhook URL is shown on the saved method below (and after saving) — paste it in the gateway dashboard.</div>}
-      </div>}
+      {selected && (() => {
+        const origin = typeof location !== "undefined" ? location.origin : "";
+        const qs = `?panel=${data.tenant.slug}&method=${encodeURIComponent(form.name || selected.presetName || gateway)}`;
+        const webhookUrl = `${origin}/api/webhooks/${gateway}${qs}`;
+        const callbackUrl = `${origin}/api/gateway/callback/${gateway}${qs}`;
+        const isGateway = gateway !== "manual" && gateway !== "custom";
+        return (<div className="gw-setup">
+          <strong>{isGateway ? `How to set up ${selected.label} — easy steps` : `${selected.label} setup`}</strong>
+          <ol>
+            <li>{selected.instructions}</li>
+            {isGateway && <li>Copy the <strong>webhook URL</strong> below and paste it in your {selected.label} dashboard
+              (Webhooks / IPN / notification settings). If the dashboard asks for a return / callback URL instead, use the callback URL.</li>}
+            <li>Fill the fields below{isGateway ? " with the exact keys from your dashboard" : ""}, then tap
+              <strong> {form.methodId ? "Save method" : "Add method"}</strong>. Secret keys are encrypted and never shown again.</li>
+            {isGateway && <li>After saving, tap <strong>Test</strong> in Gateway Operations. Test in Sandbox mode first, then switch to Live.</li>}
+          </ol>
+          {isGateway && <>
+            <div><span className="small muted" style={{ display: "block", marginBottom: 4 }}><strong>Webhook URL</strong> — paste in gateway dashboard</span>
+              <span className="gw-url"><code>{webhookUrl}</code><CopyBtn text={webhookUrl} /></span></div>
+            <div><span className="small muted" style={{ display: "block", marginBottom: 4 }}><strong>Callback / return URL</strong> — only if the dashboard asks for it</span>
+              <span className="gw-url"><code>{callbackUrl}</code><CopyBtn text={callbackUrl} /></span></div>
+          </>}
+          {selected.docsUrl && <a className="small" href={selected.docsUrl} target="_blank" rel="noreferrer">Official {selected.label} documentation ↗</a>}
+        </div>);
+      })()}
       <Field label="Method name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Bank transfer, PayPal, USDT…" /></Field>
       {(gateway === "manual" || gateway === "custom") && <>
         <Field label="Payment logo" hint="Upload your own logo. Customers see it in Add funds.">
@@ -2031,6 +2055,16 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         </Field>
         <Field label="Account details shown to customer"><textarea className="input" name="details" value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="0300-1234567 — Account title: Your Name…" /></Field>
         <Field label="Instructions"><input className="input" name="instructions" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} placeholder="Send, then submit transaction ID…" /></Field>
+        <div className="manual-preview" aria-label="Customer preview">
+          <span className="small muted"><strong>Customer preview</strong> — this is exactly what customers see in Add funds</span>
+          <div className="manual-preview-head">
+            <PaymentLogo name={form.name} gateway={gateway} logoUrl={form.logoUrl || ""} size={42} />
+            <strong>{form.name || "Your method name"}</strong>
+            <span className="chip" style={{ marginLeft: "auto" }}>Manual</span>
+          </div>
+          <pre>{form.details || "Account number — account title (write it above)"}</pre>
+          <span className="small muted">{form.instructions || "Customer sends the money, then submits proof for your approval."}</span>
+        </div>
       </>}
       {gateway !== "manual" && gateway !== "custom" && <>
         <div className="grid grid-2">
@@ -2065,7 +2099,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
       {callback.url && <div className="toast"><strong>Callback URL</strong> — paste this in your gateway dashboard:
         <div className="row" style={{ marginTop: 6 }}><code style={{ overflowWrap: "anywhere" }}>{callback.url}</code><CopyBtn text={callback.url} /></div>
         {callback.instructions && <div className="small" style={{ marginTop: 6 }}>{callback.instructions}</div>}</div>}
-      <div className="row"><button className="btn btn-primary">{form.methodId ? "Save method" : "Add method"}</button>
+      <div className="row"><BusyBtn busy={saving} busyLabel="Processing Request" type="submit">{form.methodId ? "Save method" : "Add method"}</BusyBtn>
         {form.methodId && <button type="button" className="btn" onClick={() => { setForm(empty); setStep("list"); }}>Cancel edit</button>}</div>
     </form>)}
     </AddGate>} />

@@ -1540,10 +1540,38 @@ export const GATEWAYS: Record<string, { label: string; instant: boolean; instruc
   payeer: { label: "Payeer", instant: false, configKeys: ["merchantId", "secretKey", "mode"],
     docsUrl: "https://payeer.com/en/business/", credentialFields: [{key:"merchantId",label:"Shop ID (m_shop)"},{key:"secretKey",label:"Secret key",secret:true}],
     instructions: "Payeer → Business → your shop: Shop ID + secret key, set the callback URL as status URL. Hosted page; signed callback credits." },
+  square: { label: "Square", instant: true, configKeys: ["accessToken", "locationId", "webhookSecret", "currency", "fxRate", "mode"],
+    docsUrl: "https://developer.squareup.com/docs/checkout-api/payment-links",
+    credentialFields: [{key:"accessToken",label:"Access Token",secret:true},{key:"locationId",label:"Location ID"},{key:"webhookSecret",label:"Webhook Signature Key",secret:true},{key:"currency",label:"Currency (e.g. USD, GBP, EUR)"},{key:"fxRate",label:"fxRate (currency units per 1 USD)"}],
+    instructions: "Get keys: 1) developer.squareup.com/apps → open/create your app. 2) Credentials tab (Sandbox tab for testing): copy the Access Token. 3) Locations: copy your Location ID. 4) Webhooks → Add endpoint: paste the Webhook URL shown here exactly, subscribe to payment.updated, then copy the Signature Key. Paste all three here and set mode to match the token (sandbox/live). Currency defaults to USD — for another currency set currency + fxRate. Square payment link opens; signed webhook credits." },
+  paddle: { label: "Paddle", instant: true, configKeys: ["apiKey", "productId", "webhookSecret", "mode"],
+    docsUrl: "https://developer.paddle.com/api-reference/transactions/create-transaction",
+    credentialFields: [{key:"apiKey",label:"API Key",secret:true},{key:"productId",label:"Product ID (pro_…)"},{key:"webhookSecret",label:"Notification Secret Key",secret:true}],
+    instructions: "Get keys: 1) Paddle dashboard → Developer tools → Authentication → create/copy an API key. 2) Catalog → Products → create a product (e.g. Add funds) and copy its Product ID (pro_…). 3) Developer tools → Notifications → Add destination: paste the Webhook URL shown here, subscribe to transaction.completed and transaction.paid, copy the secret key. 4) Checkout → Checkout settings: set your default payment link / enable hosted checkout so Paddle returns a checkout link. Use the sandbox dashboard + sandbox mode for testing. Exact USD amount is created per payment; signed webhook credits after amount check." },
+  mollie: { label: "Mollie", instant: true, configKeys: ["apiKey", "currency", "fxRate", "mode"],
+    docsUrl: "https://docs.mollie.com/reference/create-payment",
+    credentialFields: [{key:"apiKey",label:"API Key (test_… / live_…)",secret:true},{key:"currency",label:"Currency (e.g. EUR, USD, GBP)"},{key:"fxRate",label:"fxRate (currency units per 1 USD)"}],
+    instructions: "Get key: Mollie dashboard → Developers → API keys → copy the test_ key for testing or live_ key for real payments. Set currency (default EUR) and fxRate (currency units per 1 USD; not needed for USD). No dashboard webhook setup — the webhook URL is sent with each payment. Mollie hosted checkout opens; payment is re-queried from Mollie before crediting." },
+  xendit: { label: "Xendit", instant: true, configKeys: ["secretKey", "webhookSecret", "currency", "fxRate", "mode"],
+    docsUrl: "https://developers.xendit.co/api-reference/#create-invoice",
+    credentialFields: [{key:"secretKey",label:"Secret API Key",secret:true},{key:"webhookSecret",label:"Webhook Verification Token",secret:true},{key:"currency",label:"Currency (e.g. IDR, PHP, USD)"},{key:"fxRate",label:"fxRate (currency units per 1 USD)"}],
+    instructions: "Get keys: 1) dashboard.xendit.co → Settings → Developers → API Keys → create a secret key with Money-in write permission. 2) Settings → Developers → Webhooks: copy the verification token and set the Invoices paid callback URL to the Webhook URL shown here. Set currency (default IDR) + fxRate (not needed for USD). Xendit invoice page opens; token-verified webhook credits." },
+  midtrans: { label: "Midtrans (Snap)", instant: true, configKeys: ["secretKey", "webhookSecret", "fxRate", "mode"],
+    docsUrl: "https://docs.midtrans.com/reference/snap-advanced-feature",
+    credentialFields: [{key:"secretKey",label:"Server Key",secret:true},{key:"webhookSecret",label:"Signature Secret Key (if shown, optional)",secret:true},{key:"fxRate",label:"fxRate (IDR per 1 USD)"}],
+    instructions: "Get keys: 1) dashboard.midtrans.com (testing: dashboard.sandbox.midtrans.com) → Settings → Access Keys → copy the Server Key (and Signature Secret Key if your dashboard shows one). 2) Settings → Configuration → Payment Notification URL: paste the Webhook URL shown here. 3) Set fxRate (IDR per 1 USD) and mode to match (sandbox/live). Snap checkout opens in IDR; signature-verified notification credits." },
+  sslcommerz: { label: "SSLCommerz", instant: true, configKeys: ["storeId", "storePassword", "fxRate", "mode"],
+    docsUrl: "https://developer.sslcommerz.com/doc/v4/",
+    credentialFields: [{key:"storeId",label:"Store ID"},{key:"storePassword",label:"Store Password",secret:true},{key:"fxRate",label:"fxRate (BDT per 1 USD)"}],
+    instructions: "Get keys: SSLCommerz merchant panel (testing: register a sandbox store at developer.sslcommerz.com) → copy your Store ID and Store Password. Set fxRate (BDT per 1 USD) and mode (sandbox/live). No dashboard URL setup — success/IPN URLs are sent with each payment. SSLCommerz hosted page opens in BDT; IPN is validated with SSLCommerz before crediting." },
+  bkash: { label: "bKash", instant: true, configKeys: ["appKey", "appSecret", "username", "password", "baseUrl", "fxRate", "mode"],
+    docsUrl: "https://developer.bka.sh/docs/tokenized-checkout-overview",
+    credentialFields: [{key:"appKey",label:"App Key"},{key:"appSecret",label:"App Secret",secret:true},{key:"username",label:"Username"},{key:"password",label:"Password",secret:true},{key:"baseUrl",label:"Base URL (from bKash onboarding)",hint:"Sandbox: https://tokenized.sandbox.bka.sh/v1.2.0-beta — Live: https://tokenized.pay.bka.sh/v1.2.0-beta"},{key:"fxRate",label:"fxRate (BDT per 1 USD)"}],
+    instructions: "Get keys: bKash shares App Key, App Secret, Username, Password and Base URL during merchant onboarding (sandbox credentials from developer.bka.sh). Paste all of them here — sandbox base URL https://tokenized.sandbox.bka.sh/v1.2.0-beta, live https://tokenized.pay.bka.sh/v1.2.0-beta — plus fxRate (BDT per 1 USD). If bKash asks to whitelist a callback domain, give them this panel domain. bKash tokenized checkout opens in BDT; balance credits after bKash execute confirms Completed." },
 };
 export const GATEWAY_IDS = [...Object.keys(GATEWAYS),
   // Legacy values already saved on some panels keep working as manual proof.
-  "coinbase", "neteller", "cashapp", "venmo", "zelle", "wise", "upi", "bkash", "nagad"];
+  "coinbase", "neteller", "cashapp", "venmo", "zelle", "wise", "upi", "nagad"];
 export const publicPaymentMethod = (m: Row) => {
   const cfg = gatewayConfig(m);
   const { config_enc: _drop, ...rest } = m;

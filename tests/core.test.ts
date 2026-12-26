@@ -1123,6 +1123,163 @@ async function main() {
     !(await one("SELECT id FROM services WHERE tenant_id=$1 AND name='Bulk Delete Svc 2'", [tenantA.id])));
 
 
+  // ---- v15 famous gateways: Square/Paddle/Mollie/Xendit/Midtrans/SSLCommerz/bKash ----
+  const adminV15 = await getApi(["admin", s(panelA.slug)], a.session);
+  const gw15 = adminV15.data.gateways as Record<string, any>[];
+  check("v15 catalogue has 7 famous gateways with fields+instructions+docs",
+    ["square", "paddle", "mollie", "xendit", "midtrans", "sslcommerz", "bkash"].every((g) => {
+      const row = gw15.find((x) => x.id === g);
+      return row && row.instant === true && row.credentialFields.length >= 2 &&
+        String(row.instructions).length > 120 && String(row.docsUrl).startsWith("https://");
+    }));
+  const postHook = async (gateway: string, methodName: string, body: string,
+    headers: Record<string, string>) => {
+    const res = await apiPost(new NextRequest(
+      `https://example.com/api/webhooks/${gateway}?panel=${panelA.slug}&method=${encodeURIComponent(methodName)}`,
+      { method: "POST", headers, body }),
+      { params: Promise.resolve({ path: ["webhooks", gateway] }) });
+    return { status: res.status, data: await res.json().catch(() => ({})) as Record<string, any> };
+  };
+  const bal15 = async () => Number(await walletBalance(s(custA.user.id)));
+  // Square: base64 HMAC(notificationUrl + rawBody)
+  await act({ action: "a.payment-method-save", name: "Square Test", gateway: "square",
+    accessToken: "sq-token", locationId: "LOC1", webhookSecret: "sq-hook", status: "active" });
+  const sqPay = await mkPayment("Square Test", "square", 5);
+  const sqBody = JSON.stringify({ type: "payment.updated", data: { object: { payment: {
+    id: "sqpay1", status: "COMPLETED", reference_id: sqPay,
+    amount_money: { amount: 500, currency: "USD" } } } } });
+  const sqUrl = `https://example.com/api/webhooks/square?panel=${panelA.slug}&method=${encodeURIComponent("Square Test")}`;
+  const sqSig = createHmac("sha256", "sq-hook").update(sqUrl + sqBody).digest("base64");
+  const balSq = await bal15();
+  const sqHook = await postHook("square", "Square Test", sqBody,
+    { "content-type": "application/json", "x-square-hmacsha256-signature": sqSig });
+  check("square signed webhook credits once", sqHook.status === 200 && sqHook.data.credited === true &&
+    Math.abs((await bal15()) - (balSq + 5)) < 0.000001);
+  const sqBad = await postHook("square", "Square Test", sqBody,
+    { "content-type": "application/json", "x-square-hmacsha256-signature": "bad" });
+  check("square bad signature 401", sqBad.status === 401);
+  // Paddle: Paddle-Signature ts;h1 over `${ts}:${raw}`, amount validated
+  await act({ action: "a.payment-method-save", name: "Paddle Test", gateway: "paddle",
+    apiKey: "pdl-key", productId: "pro_1", webhookSecret: "pdl-hook", status: "active" });
+  const pdPay = await mkPayment("Paddle Test", "paddle", 3);
+  const pdBody = JSON.stringify({ event_type: "transaction.completed", event_id: "evt_pd1",
+    data: { id: "txn_pd1", status: "completed", custom_data: { payment_id: pdPay },
+      details: { totals: { grand_total: "300", currency_code: "USD" } } } });
+  const pdTs = Math.floor(Date.now() / 1000);
+  const pdSig = `ts=${pdTs};h1=${createHmac("sha256", "pdl-hook").update(`${pdTs}:${pdBody}`).digest("hex")}`;
+  const balPd = await bal15();
+  const pdHook = await postHook("paddle", "Paddle Test", pdBody,
+    { "content-type": "application/json", "paddle-signature": pdSig });
+  const pdHook2 = await postHook("paddle", "Paddle Test", pdBody,
+    { "content-type": "application/json", "paddle-signature": pdSig });
+  check("paddle signed webhook credits exactly once", pdHook.status === 200 &&
+    pdHook.data.credited === true && pdHook2.status === 200 &&
+    Math.abs((await bal15()) - (balPd + 3)) < 0.000001);
+  const pdMismatchPay = await mkPayment("Paddle Test", "paddle", 3);
+  const pdMismatchBody = JSON.stringify({ event_type: "transaction.completed", event_id: "evt_pd2",
+    data: { id: "txn_pd2", status: "completed", custom_data: { payment_id: pdMismatchPay },
+      details: { totals: { grand_total: "999", currency_code: "USD" } } } });
+  const pdMismatchSig = `ts=${pdTs};h1=${createHmac("sha256", "pdl-hook").update(`${pdTs}:${pdMismatchBody}`).digest("hex")}`;
+  const pdMismatch = await postHook("paddle", "Paddle Test", pdMismatchBody,
+    { "content-type": "application/json", "paddle-signature": pdMismatchSig });
+  check("paddle amount mismatch not credited", pdMismatch.data.credited !== true &&
+    Math.abs((await bal15()) - (balPd + 3)) < 0.000001);
+  // Xendit: x-callback-token equality
+  await act({ action: "a.payment-method-save", name: "Xendit Test", gateway: "xendit",
+    secretKey: "xnd-secret", webhookSecret: "xnd-token", currency: "USD", status: "active" });
+  const xnPay = await mkPayment("Xendit Test", "xendit", 4);
+  const xnBody = JSON.stringify({ id: "inv_1", external_id: xnPay, status: "PAID",
+    amount: 4, currency: "USD" });
+  const balXn = await bal15();
+  const xnHook = await postHook("xendit", "Xendit Test", xnBody,
+    { "content-type": "application/json", "x-callback-token": "xnd-token" });
+  check("xendit token webhook credits", xnHook.status === 200 && xnHook.data.credited === true &&
+    Math.abs((await bal15()) - (balXn + 4)) < 0.000001);
+  const xnBad = await postHook("xendit", "Xendit Test", xnBody,
+    { "content-type": "application/json", "x-callback-token": "wrong" });
+  check("xendit bad token 401", xnBad.status === 401);
+  // Midtrans: SHA512(order_id+status_code+gross_amount+serverKey), IDR fx
+  await act({ action: "a.payment-method-save", name: "Midtrans Test", gateway: "midtrans",
+    secretKey: "mt-server", fxRate: "16000", status: "active" });
+  const mtPay = await mkPayment("Midtrans Test", "midtrans", 2);
+  const mtSig = createHash("sha512").update(`${mtPay}20032000.00mt-server`).digest("hex");
+  const mtBody = JSON.stringify({ order_id: mtPay, status_code: "200",
+    gross_amount: "32000.00", transaction_status: "settlement", fraud_status: "accept",
+    transaction_id: "mt-txn-1", signature_key: mtSig });
+  const balMt = await bal15();
+  const mtHook = await postHook("midtrans", "Midtrans Test", mtBody,
+    { "content-type": "application/json" });
+  check("midtrans signed notification credits", mtHook.status === 200 &&
+    mtHook.data.credited === true && Math.abs((await bal15()) - (balMt + 2)) < 0.000001);
+  const mtBad = await postHook("midtrans", "Midtrans Test",
+    mtBody.replace(mtSig, "deadbeef"), { "content-type": "application/json" });
+  check("midtrans bad signature 401", mtBad.status === 401);
+  // Mollie / SSLCommerz / bKash re-query the gateway: stub fetch (no network)
+  await act({ action: "a.payment-method-save", name: "Mollie Test", gateway: "mollie",
+    apiKey: "test_mollie", currency: "USD", status: "active" });
+  const moPay = await mkPayment("Mollie Test", "mollie", 3);
+  await act({ action: "a.payment-method-save", name: "SSL Test", gateway: "sslcommerz",
+    storeId: "store1", storePassword: "store-pass", fxRate: "110", status: "active" });
+  const sslPay = await mkPayment("SSL Test", "sslcommerz", 2);
+  const sslTran = sslPay.slice(0, 30);
+  await query("UPDATE payments SET external_id=$1 WHERE id=$2", [sslTran, sslPay]);
+  await act({ action: "a.payment-method-save", name: "bKash Test", gateway: "bkash",
+    appKey: "bk-app", appSecret: "bk-secret", username: "bk-user", password: "bk-pass",
+    baseUrl: "https://tokenized.sandbox.bka.sh/v1.2.0-beta", fxRate: "110", status: "active" });
+  const bkPay = await mkPayment("bKash Test", "bkash", 2);
+  const realFetch15 = globalThis.fetch;
+  const stubFetch = (handler: (url: string) => Record<string, unknown>) => {
+    globalThis.fetch = (async (input: unknown) => new Response(
+      JSON.stringify(handler(String(input))),
+      { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
+  };
+  try {
+    stubFetch(() => ({ id: "tr_mo1", status: "paid", metadata: { payment_id: moPay },
+      amount: { value: "3.00", currency: "USD" } }));
+    const balMo = await bal15();
+    const moHook = await postHook("mollie", "Mollie Test", "id=tr_mo1",
+      { "content-type": "application/x-www-form-urlencoded" });
+    check("mollie webhook re-query credits", moHook.status === 200 &&
+      moHook.data.credited === true && Math.abs((await bal15()) - (balMo + 3)) < 0.000001);
+    // Mollie checkout creation returns hosted URL + stores external id
+    stubFetch(() => ({ id: "tr_mo2", _links: { checkout: { href: "https://mollie.example/pay" } } }));
+    const moCheckout = await custAct({ action: "c.add-funds", method: "Mollie Test", amount: 3 });
+    check("mollie checkout url returned", moCheckout.status === 200 &&
+      moCheckout.data.checkoutUrl === "https://mollie.example/pay");
+    stubFetch(() => ({ status: "VALID", tran_id: sslTran, amount: "220.00", currency: "BDT" }));
+    const balSsl = await bal15();
+    const sslHook = await postHook("sslcommerz", "SSL Test",
+      new URLSearchParams({ val_id: "VAL1", tran_id: sslTran, status: "VALID" }).toString(),
+      { "content-type": "application/x-www-form-urlencoded" });
+    check("sslcommerz validated IPN credits (tran mapped to payment)",
+      sslHook.status === 200 && sslHook.data.credited === true &&
+      Math.abs((await bal15()) - (balSsl + 2)) < 0.000001);
+    stubFetch((url) => url.includes("/token/grant")
+      ? { id_token: "bk-token" }
+      : { transactionStatus: "Completed", merchantInvoiceNumber: bkPay,
+          amount: "220.00", currency: "BDT", trxID: "BKTRX1" });
+    const balBk = await bal15();
+    const bkRes = await apiGet(new NextRequest(
+      `https://example.com/api/gateway/callback/bkash?panel=${panelA.slug}&method=${encodeURIComponent("bKash Test")}&paymentID=BK123&status=success`),
+      { params: Promise.resolve({ path: ["gateway", "callback", "bkash"] }) });
+    check("bkash callback execute credits + redirects success", bkRes.status === 303 &&
+      (bkRes.headers.get("location") || "").includes("payment=success") &&
+      Math.abs((await bal15()) - (balBk + 2)) < 0.000001);
+    // bKash checkout creation: grant + create returns bkashURL
+    stubFetch((url) => url.includes("/token/grant")
+      ? { id_token: "bk-token" }
+      : { paymentID: "BK999", bkashURL: "https://bkash.example/pay", statusCode: "0000" });
+    const bkCheckout = await custAct({ action: "c.add-funds", method: "bKash Test", amount: 2 });
+    check("bkash checkout url returned", bkCheckout.status === 200 &&
+      bkCheckout.data.checkoutUrl === "https://bkash.example/pay");
+  } finally { globalThis.fetch = realFetch15; }
+  // Gateway test with no credentials is honest (no fake success, no network)
+  await act({ action: "a.payment-method-save", name: "Square Empty", gateway: "square", status: "active" });
+  const sqTest = await act({ action: "a.gateway-test",
+    methodId: (await one("SELECT id FROM payment_methods WHERE tenant_id=$1 AND name='Square Empty'", [tenantA.id]))?.id });
+  check("gateway-test missing credentials honest", sqTest.status === 200 &&
+    sqTest.data.ok === false && String(sqTest.data.detail).includes("Missing"));
+
   console.log(`\n${passed}/${passed} tests passed`);
 }
 main().then(() => process.exit(0)).catch((e) => { console.error("FAIL", e); process.exit(1); });

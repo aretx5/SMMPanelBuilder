@@ -46,7 +46,15 @@ export function BusyBtn({ busy, busyLabel, children, className = "btn btn-primar
   busy: boolean; busyLabel: string; children: React.ReactNode; className?: string; type?: "submit" | "button";
   onClick?: () => void | Promise<void>;
 }) {
-  return <button type={type ?? (onClick ? "button" : undefined)} className={className} disabled={busy} aria-busy={busy} onClick={onClick}>{busy ? <span className="pf-processing" role="status" aria-live="polite"><Spinner /> {busyLabel}</span> : children}</button>;
+  return (<>
+    <button type={type ?? (onClick ? "button" : undefined)} className={className} disabled={busy} aria-busy={busy} onClick={onClick}>{busy ? <span className="pf-processing" role="status" aria-live="polite"><Spinner /> {busyLabel}</span> : children}</button>
+    {busy && <span className="pf-processing-overlay" role="status" aria-live="polite" aria-label={busyLabel}>
+      <span className="pf-processing-card">
+        <span className="pf-dot-loader" aria-hidden><i /><i /><i /><i /><i /><i /><i /><i /></span>
+        <span>{busyLabel}</span>
+      </span>
+    </span>}
+  </>);
 }
 
 /** Proper payment-method logo: uploaded image, preset brand badge, or
@@ -83,6 +91,13 @@ export const PAYMENT_LOGO_PRESETS: { key: string; label: string; gateway: string
   { key: "paytm", label: "Paytm", gateway: "paytm", bg: "#00b9f1", text: "Paytm" },
   { key: "upi_gateway", label: "UPI Gateway", gateway: "upi_gateway", bg: "#097939", text: "UPI" },
   { key: "perfectmoney", label: "Perfect Money", gateway: "perfectmoney", bg: "#d32f2f", text: "Perfect Money" },
+  { key: "square", label: "Square", gateway: "square", bg: "#000000", text: "Square" },
+  { key: "paddle", label: "Paddle", gateway: "paddle", bg: "#000000", text: "Paddle", fg: "#f6f0c9" },
+  { key: "mollie", label: "Mollie", gateway: "mollie", bg: "#000000", text: "mollie" },
+  { key: "xendit", label: "Xendit", gateway: "xendit", bg: "#4573ff", text: "xendit" },
+  { key: "midtrans", label: "Midtrans", gateway: "midtrans", bg: "#00aae7", text: "midtrans" },
+  { key: "sslcommerz", label: "SSLCommerz", gateway: "sslcommerz", bg: "#2b6cb0", text: "SSLCommerz" },
+  { key: "bkash", label: "bKash", gateway: "bkash", bg: "#e2136e", text: "bKash" },
   { key: "wallet", label: "Wallet / local", gateway: "manual", bg: "#475569", text: "PAY" },
 ];
 export function paymentLogoPreset(name = "", gateway = "", logoUrl = "") {
@@ -131,6 +146,13 @@ export const GATEWAY_LOGO_URLS: Record<string, string> = {
   wise: "https://cdn.simpleicons.org/wise",
   btc: "https://cdn.simpleicons.org/bitcoin",
   usdt: "https://cdn.simpleicons.org/tether",
+  square: "https://cdn.simpleicons.org/square",
+  paddle: "https://www.google.com/s2/favicons?domain=paddle.com&sz=128",
+  mollie: "https://www.google.com/s2/favicons?domain=mollie.com&sz=128",
+  xendit: "https://www.google.com/s2/favicons?domain=xendit.co&sz=128",
+  midtrans: "https://www.google.com/s2/favicons?domain=midtrans.com&sz=128",
+  sslcommerz: "https://www.google.com/s2/favicons?domain=sslcommerz.com&sz=128",
+  bkash: "https://www.google.com/s2/favicons?domain=bkash.com&sz=128",
 };
 export function PaymentLogo({ name = "", gateway = "", logoUrl = "", size = 44 }: {
   name?: string; gateway?: string; logoUrl?: string; size?: number;
@@ -153,7 +175,7 @@ export function PaymentLogo({ name = "", gateway = "", logoUrl = "", size = 44 }
   return (
     <span className="pay-logo pay-logo-badge" aria-hidden
       style={{ width: size, height: size, background: preset.bg, color: preset.fg || "#fff",
-        fontSize: preset.text.length > 4 ? size * 0.24 : size * 0.34 }}>
+        fontSize: preset.text.length > 8 ? size * 0.17 : preset.text.length > 4 ? size * 0.21 : size * 0.32 }}>
       {preset.text}
     </span>);
 }

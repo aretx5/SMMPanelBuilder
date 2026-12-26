@@ -1107,3 +1107,63 @@ details.faq{border-radius:20px}
 .svc-card-actions{margin:12px 0 0 28px;flex-wrap:wrap}
 @media(max-width:640px){.svc-card-stats{grid-template-columns:repeat(2,1fr);margin-left:0}
 .svc-card-meta,.svc-card-actions{margin-left:0}.svc-card{padding:12px}}
+
+/* Payment gateway operations: compact stats, clean event cards (Anas) */
+.gw-ops{padding:18px}
+.gw-ops-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.gw-ops-head h2{font-size:1.2rem;margin:0}
+.gw-ops-head p{margin:4px 0 0;max-width:560px}
+.gw-live-dot{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block}
+.gw-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.gw-stat{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--surface2);display:grid;gap:1px;min-width:0}
+.gw-stat span{font-size:.78rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gw-stat strong{font-size:1.45rem;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gw-stat small{color:var(--muted);font-size:.78rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gw-stat-bad{border-color:var(--red,#dc2626)}
+.gw-stat-bad strong{color:var(--red,#dc2626)}
+@media(max-width:560px){.gw-stats{grid-template-columns:repeat(2,1fr);gap:8px}.gw-stat{padding:10px}.gw-stat strong{font-size:1.25rem}.gw-ops{padding:14px}}
+.gw-block{margin-top:18px}
+.gw-block>h3,.gw-log-head h3{margin:0 0 8px;font-size:1rem}
+.gw-conn-list{display:grid}
+.gw-conn{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+.gw-conn:last-child{border-bottom:0}
+.gw-conn-main{flex:1;min-width:0;display:grid;gap:2px}
+.gw-conn-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.gw-conn-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}
+.gw-conn .btn{flex:none}
+.gw-log-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.gw-log-head select{max-width:210px;width:auto}
+.gw-events{display:grid}
+.gw-event{display:flex;gap:11px;padding:12px 0;border-bottom:1px solid var(--line);align-items:flex-start}
+.gw-event:last-child{border-bottom:0}
+.gw-event-main{flex:1;min-width:0;display:grid;gap:2px}
+.gw-event-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.gw-endpoint{display:block;font-size:.78rem;color:var(--muted);background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:5px 8px;overflow-wrap:anywhere;word-break:break-all;margin-top:3px}
+.gw-detail{overflow-wrap:anywhere}
+/* Logo tiles: never let brand text spill out */
+.pay-logo{overflow:hidden;flex:none}
+.pay-logo-badge{padding:3px;text-align:center;line-height:1.05;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+.pay-logo-real{padding:5px}
+.pay-logo-real img{width:100%;height:100%;object-fit:contain}
+/* Processing: big circle in the centre of the screen */
+.pf-processing-overlay{position:fixed;inset:0;z-index:300;display:grid;place-items:center;background:color-mix(in srgb,var(--paper,#000) 55%,transparent);backdrop-filter:blur(2px)}
+.pf-processing-card{display:grid;place-items:center;gap:14px;padding:26px 34px;border-radius:20px;background:var(--surface);border:1px solid var(--line);color:var(--ink);font-weight:700;box-shadow:0 18px 50px rgba(0,0,0,.28)}
+.pf-processing-card .pf-dot-loader{width:64px;height:64px;color:var(--primary,#2563eb)}
+.pf-processing-card .pf-dot-loader i{width:9px;height:9px;margin:-4.5px}
+.pf-processing-card .pf-dot-loader i:nth-child(1){transform:rotate(0deg) translateY(-27px)}
+.pf-processing-card .pf-dot-loader i:nth-child(2){transform:rotate(45deg) translateY(-27px)}
+.pf-processing-card .pf-dot-loader i:nth-child(3){transform:rotate(90deg) translateY(-27px)}
+.pf-processing-card .pf-dot-loader i:nth-child(4){transform:rotate(135deg) translateY(-27px)}
+.pf-processing-card .pf-dot-loader i:nth-child(5){transform:rotate(180deg) translateY(-27px)}
+.pf-processing-card .pf-dot-loader i:nth-child(6){transform:rotate(225deg) translateY(-27px)}
+.pf-processing-card .pf-dot-loader i:nth-child(7){transform:rotate(270deg) translateY(-27px)}
+.pf-processing-card .pf-dot-loader i:nth-child(8){transform:rotate(315deg) translateY(-27px)}
+/* Gateway setup steps + manual preview */
+.gw-setup{border:1px solid var(--line);border-radius:16px;padding:14px 16px;background:var(--surface2);margin-bottom:14px;display:grid;gap:10px}
+.gw-setup ol{margin:0;padding-inline-start:20px;display:grid;gap:6px;font-size:.92rem;line-height:1.45}
+.gw-url{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.gw-url code{flex:1;min-width:0;font-size:.8rem;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:8px 10px;overflow-wrap:anywhere;word-break:break-all}
+.manual-preview{border:1.5px dashed var(--line);border-radius:16px;padding:14px;margin:4px 0 14px;display:grid;gap:8px;background:var(--surface)}
+.manual-preview-head{display:flex;align-items:center;gap:11px;min-width:0}
+.manual-preview-head strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.manual-preview pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.92rem;background:var(--surface2);border-radius:11px;padding:11px 13px}
