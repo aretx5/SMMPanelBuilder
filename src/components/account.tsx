@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LayoutDashboard, Plus, Store, ShieldCheck, Users, CreditCard, ScrollText, ExternalLink, Settings2, Wallet, Trophy, Megaphone, Ban, Eye, EyeOff, Check } from "lucide-react";
-import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, BusyBtn, CopyBtn, SocialBadge, Logo, downloadCsv, ImpersonationBanner, type R } from "./ui";
+import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, BusyBtn, CopyBtn, SocialBadge, Logo, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, type R } from "./ui";
 import { THEMES, CURRENCIES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 
@@ -208,6 +208,7 @@ export function CreatePanel() {
 export function Dashboard() {
   const { data, error } = useLoad("/api/me");
   const [tab, setTab] = useState("panels");
+  const [page, setPage] = useState(0);
   if (error) return <main className="wrap section"><div className="toast toast-err">{error}</div><Link className="btn" href="/login">Log in</Link></main>;
   if (!data) return <main className="wrap section"><Loading /></main>;
   if (!data.user) return <main className="wrap section"><Empty title="You are not logged in." /><p style={{ textAlign: "center" }}><Link className="btn btn-primary" href="/login">Log in</Link></p></main>;
@@ -223,7 +224,7 @@ export function Dashboard() {
         {panels.length === 0 && <div className="card"><Empty title="No panel yet." body="Create your first panel — it takes about a minute." />
           <p style={{ textAlign: "center" }}><Link className="btn btn-primary" href="/create-panel">Build my panel</Link></p></div>}
         <div className="grid grid-2">
-          {panels.map((p) => (
+          {panels.slice(page * 10, page * 10 + 10).map((p) => (
             <article key={p.id} className="card">
               <div className="spread"><h2 style={{ fontSize: "1.35rem" }}>{p.name}</h2><StatusChip status={p.status} /></div>
               <p className="muted small" style={{ margin: "6px 0" }}>
@@ -257,6 +258,7 @@ export function Dashboard() {
             </article>
           ))}
         </div>
+        <Pager page={page} setPage={setPage} total={panels.length} />
         <p className="small muted" style={{ marginTop: 16 }}>Panel limit on your account: {data.user.panel_limit}. Need more? <Link href="/contact">Ask us</Link> or upgrade your plan.</p>
       </>)}
       {tab === "billing" && <Billing panels={panels} data={data} />}
@@ -265,6 +267,10 @@ export function Dashboard() {
 }
 function Billing({ panels, data: me }: { panels: R[]; data: R }) {
   const { data } = useLoad("/api/plans");
+  const [topupPage, setTopupPage] = useState(0);
+  const [planPage, setPlanPage] = useState(0);
+  const topups: R[] = me.topups ?? [];
+  const plans: R[] = data?.plans ?? [];
   return (<div className="grid" style={{ gap: 16 }}>
     <div className="card">
       <h2 style={{ fontSize: "1.3rem", marginBottom: 10 }}>How billing works</h2>
@@ -278,20 +284,22 @@ function Billing({ panels, data: me }: { panels: R[]; data: R }) {
       {panels.map((p) => <p key={p.id} className="tnum" style={{ margin: "12px 0 0" }}><strong>{p.name}</strong> — plan {p.plan_id}, wallet {money(p.platform_balance)},
          live
         {" "}<Link className="btn btn-sm" href={`/panel/${p.slug}/admin?tab=wallet`}>Top up</Link></p>)}
-      {(me.topups ?? []).length > 0 && <div style={{ marginTop: 16 }}>
+      {topups.length > 0 && <div style={{ marginTop: 16 }}>
         <strong className="small">Your top-ups</strong>
-        {me.topups.map((tp: R) => <div key={tp.id} className="spread small" style={{ padding: "7px 0", borderBottom: "1px solid var(--line)" }}>
+        {topups.slice(topupPage * 10, topupPage * 10 + 10).map((tp: R) => <div key={tp.id} className="spread small" style={{ padding: "7px 0", borderBottom: "1px solid var(--line)" }}>
           <span>{money(tp.amount)} via {tp.method} · {dateStr(tp.created_at)}</span><StatusChip status={tp.status} /></div>)}
+        <Pager page={topupPage} setPage={setTopupPage} total={topups.length} />
       </div>}
     </div>
     <div className="grid grid-3">
-      {(data?.plans ?? []).map((p: R) => (
+      {plans.slice(planPage * 10, planPage * 10 + 10).map((p: R) => (
         <article key={p.id} className="card"><h3 style={{ fontSize: "1.2rem" }}>{p.name}</h3>
           <p className="stat-num" style={{ margin: "8px 0" }}>{Number(p.price_usd) === 0 ? "Free" : `${money(p.price_usd)}/mo`}</p>
           <p className="muted small">{p.features}</p>
           <Link className="btn btn-sm" href={`/contact`}>Request {p.name}</Link></article>
       ))}
     </div>
+    <Pager page={planPage} setPage={setPlanPage} total={plans.length} />
   </div>);
 }
 
@@ -300,6 +308,8 @@ export function Owner() {
   const { ok, err, node } = useMsg();
   const [tab, setTab] = useState("overview");
   const [search, setSearch] = useState("");
+  const [txPage, setTxPage] = useState(0);
+  const [tenantPage, setTenantPage] = useState(0);
   if (error) return <main className="wrap section"><div className="toast toast-err">{error}</div><Link className="btn" href="/login">Owner login</Link></main>;
   if (!data) return <main className="wrap section"><Loading label="Loading owner panel…" /></main>;
   const stats = data.stats ?? {};
@@ -353,15 +363,17 @@ export function Owner() {
           <h2 style={{ fontSize: "1.25rem", marginBottom: 10 }}>Recent platform transactions</h2>
           {(data.platformTx ?? []).length === 0 ? <Empty title="No commission or adjustments yet." /> : (
             <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Type</th><th>Amount</th><th>Balance after</th><th>Reason</th></tr></thead>
-              <tbody>{data.platformTx.map((t: R) => <tr key={t.id}><td>{dateStr(t.created_at)}</td><td>{t.type}</td><td className="tnum">{money(t.amount)}</td><td className="tnum">{money(t.balance_after)}</td><td>{t.reason}</td></tr>)}</tbody></table></div>)}
+              <tbody>{data.platformTx.slice(txPage * 10, txPage * 10 + 10).map((t: R) => <tr key={t.id}><td>{dateStr(t.created_at)}</td><td>{t.type}</td><td className="tnum">{money(t.amount)}</td><td className="tnum">{money(t.balance_after)}</td><td>{t.reason}</td></tr>)}</tbody></table></div>)}
+          <Pager page={txPage} setPage={setTxPage} total={(data.platformTx ?? []).length} />
         </div>
       </>}
       {tab === "tenants" && <>
-        <Field label="Search tenants"><input className="input" name="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Panel name, slug or owner email…" /></Field>
+        <Field label="Search tenants"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setTenantPage(0); }} placeholder="Panel name, slug or owner email…" /></Field>
         <div style={{ display: "grid", gap: 14 }}>
-          {tenants.map((t) => <TenantCard key={t.id} t={t} plans={data.plans ?? []} run={run} />)}
+          {tenants.slice(tenantPage * 10, tenantPage * 10 + 10).map((t) => <TenantCard key={t.id} t={t} plans={data.plans ?? []} run={run} />)}
           {tenants.length === 0 && <div className="card"><Empty title="No tenants match." /></div>}
         </div>
+        <Pager page={tenantPage} setPage={setTenantPage} total={tenants.length} />
       </>}
       {tab === "topups" && <OwnerTopups data={data} run={run} />}
       {tab === "top-providers" && <OwnerTopProviders data={data} run={run} />}
@@ -386,17 +398,17 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
       </div>
       <div className="row" style={{ marginTop: 14 }}>
         <button className="btn btn-sm" onClick={async () => {
-          if (!confirm(`Login as tenant owner ${t.owner_email}? Audit-logged; Stop banner returns you.`)) return;
+          if (!(await askConfirm(`Login as tenant owner ${t.owner_email}? Audit-logged; Stop banner returns you.`))) return;
           const r = await run({ action: "o.login-as-tenant", tenantId: t.id }, "Opening tenant admin…");
           if (r?.redirect) location.href = r.redirect;
         }}><ShieldCheck size={15} aria-hidden /> Login as tenant</button>
         <Link className="btn btn-sm" href={`/panel/${t.slug}/admin`}>Open admin</Link>
         <Link className="btn btn-sm" href={`/panel/${t.slug}`}><Store size={15} aria-hidden /> View panel</Link>
         {t.activated_at
-          ? <button className="btn btn-sm" onClick={() => confirm(`Deactivate ${t.name}?`) && run({ action: "o.tenant-activate", tenantId: t.id, active: false }, "Panel deactivated.")}>Deactivate</button>
+          ? <button className="btn btn-sm" onClick={() => void askConfirm(`Deactivate ${t.name}?`).then((ok) => { if (ok) void run({ action: "o.tenant-activate", tenantId: t.id, active: false }, "Panel deactivated."); })}>Deactivate</button>
           : <button className="btn btn-sm btn-primary" onClick={() => run({ action: "o.tenant-activate", tenantId: t.id, active: true }, "Panel activated.")}>Activate</button>}
         {t.status === "active"
-          ? <button className="btn btn-sm btn-danger" onClick={() => confirm(`Suspend ${t.name}? Customers will be blocked from ordering.`) && run({ action: "o.tenant-status", tenantId: t.id, status: "suspended" }, "Panel suspended.")}>Suspend</button>
+          ? <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Suspend ${t.name}? Customers will be blocked from ordering.`).then((ok) => { if (ok) void run({ action: "o.tenant-status", tenantId: t.id, status: "suspended" }, "Panel suspended."); })}>Suspend</button>
           : <button className="btn btn-sm" onClick={() => run({ action: "o.tenant-status", tenantId: t.id, status: "active" }, "Panel reactivated.")}>Reactivate</button>}
         <label className="small">Plan{" "}
           <select className="input" style={{ width: "auto", minHeight: 36, display: "inline-block" }} value={t.plan_id} aria-label="Plan"
@@ -424,12 +436,14 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
 }
 function PlanEditor({ plans, run }: { plans: R[]; run: (b: R, m: string) => Promise<R | undefined> }) {
   const [form, setForm] = useState({ id: "", name: "", kind: "monthly", price: "", commission: "", panelLimit: "1", features: "" });
+  const [page, setPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
-    <div className="grid grid-3">{plans.map((p) => (
+    <div className="grid grid-3">{plans.slice(page * 10, page * 10 + 10).map((p) => (
       <article key={p.id} className="card"><h3 style={{ fontSize: "1.15rem" }}>{p.name} <span className="muted small">({p.id})</span></h3>
         <p className="muted small">{money(p.price_usd)}/mo · {Number(p.commission_pct)}% commission · {p.panel_limit} panel(s)<br />{p.features}</p>
         <button className="btn btn-sm" onClick={() => setForm({ id: p.id, name: p.name, kind: p.kind, price: String(p.price_usd), commission: String(p.commission_pct), panelLimit: String(p.panel_limit), features: p.features })}>Edit</button>
       </article>))}</div>
+    <Pager page={page} setPage={setPage} total={plans.length} />
     <form className="card" onSubmit={(e) => { e.preventDefault(); run({ action: "o.plan-save", ...form, price: Number(form.price), commission: Number(form.commission), panelLimit: Number(form.panelLimit) }, "Plan saved."); }}>
       <h3 style={{ fontSize: "1.2rem", marginBottom: 14 }}>{form.id ? `Edit plan ${form.id}` : "Add a plan"}</h3>
       <div className="grid grid-3">
@@ -486,32 +500,35 @@ type OwnerRun = (b: R, m: string) => Promise<R | undefined>;
 
 function OwnerTopups({ data, run }: { data: R; run: OwnerRun }) {
   const [filter, setFilter] = useState("pending");
+  const [page, setPage] = useState(0);
   const topups: R[] = (data.topups ?? []).filter((x: R) => filter === "all" || x.status === filter);
   return (<div className="card">
     <div className="spread"><h2 style={{ fontSize: "1.3rem" }}>Platform wallet top-ups</h2>
       <span className="row">{["pending", "approved", "rejected", "all"].map((f) => (
-        <button key={f} className={`btn btn-sm${filter === f ? " btn-primary" : ""}`} onClick={() => setFilter(f)}>{f}</button>
+        <button key={f} className={`btn btn-sm${filter === f ? " btn-primary" : ""}`} onClick={() => { setFilter(f); setPage(0); }}>{f}</button>
       ))}</span></div>
     <p className="muted small">Verify proof against your Easypaisa/JazzCash/bank, then approve. Approval credits the tenant wallet exactly once and auto-activates at the fee.</p>
     {topups.length === 0 ? <Empty title="No top-ups here." /> : (
       <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Panel</th><th>Method / proof</th><th>Amount</th><th>Status</th><th></th></tr></thead>
-        <tbody>{topups.map((x) => <tr key={x.id}>
+        <tbody>{topups.slice(page * 10, page * 10 + 10).map((x) => <tr key={x.id}>
           <td>{dateStr(x.created_at)}</td>
           <td><strong>{x.panel_name}</strong><div className="small muted">{x.owner_email}</div></td>
           <td><strong>{x.method}</strong><div className="small muted" style={{ overflowWrap: "anywhere" }}>{x.proof}</div></td>
           <td className="tnum">{money(x.amount)}</td><td><StatusChip status={x.status} /></td>
           <td>{x.status === "pending" && <div className="row">
-            <button className="btn btn-sm btn-primary" onClick={() => confirm(`Approve ${money(x.amount)} for ${x.panel_name}?`) &&
-              run({ action: "o.topup-approve", topupId: x.id }, "Top-up approved and credited.")}>Approve</button>
+            <button className="btn btn-sm btn-primary" onClick={() => void askConfirm(`Approve ${money(x.amount)} for ${x.panel_name}?`).then((ok) => { if (ok) void run({ action: "o.topup-approve", topupId: x.id }, "Top-up approved and credited."); })}>Approve</button>
             <button className="btn btn-sm btn-danger" onClick={() => run({ action: "o.topup-reject", topupId: x.id }, "Top-up rejected.")}>Reject</button>
           </div>}</td>
         </tr>)}</tbody></table></div>)}
+    <Pager page={page} setPage={setPage} total={topups.length} />
   </div>);
 }
 
 function OwnerTopProviders({ data, run }: { data: R; run: OwnerRun }) {
   const empty = { providerId: "", name: "", url: "", description: "", category: "", status: "active", sort: "0" };
   const [form, setForm] = useState<R>(empty);
+  const [page, setPage] = useState(0);
+  const providers: R[] = data.topProviders ?? [];
   return (<div className="grid grid-2" style={{ alignItems: "start" }}>
     <form className="card" onSubmit={async (e) => {
       e.preventDefault();
@@ -533,16 +550,17 @@ function OwnerTopProviders({ data, run }: { data: R; run: OwnerRun }) {
         {form.providerId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
     </form>
     <div className="card"><h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Directory</h3>
-      {(data.topProviders ?? []).length === 0 ? <Empty title="No top providers yet." /> : data.topProviders.map((p: R) => (
+      {providers.length === 0 ? <Empty title="No top providers yet." /> : providers.slice(page * 10, page * 10 + 10).map((p: R) => (
         <div key={p.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
           <div style={{ minWidth: 0 }}><strong>{p.name}</strong> <StatusChip status={p.status} />
             <div className="small muted" style={{ overflowWrap: "anywhere" }}>{p.url} · {p.category}</div>
             <div className="small muted">{p.description}</div></div>
           <div className="row">
             <button className="btn btn-sm" onClick={() => setForm({ providerId: p.id, name: p.name, url: p.url, description: p.description || "", category: p.category || "", status: p.status, sort: String(p.sort) })}>Edit</button>
-            <button className="btn btn-sm btn-danger" onClick={() => confirm(`Delete ${p.name} from directory?`) && run({ action: "o.top-provider-delete", providerId: p.id }, "Provider removed.")}>Delete</button>
+            <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete ${p.name} from directory?`).then((ok) => { if (ok) void run({ action: "o.top-provider-delete", providerId: p.id }, "Provider removed."); })}>Delete</button>
           </div>
         </div>))}
+      <Pager page={page} setPage={setPage} total={providers.length} />
     </div>
   </div>);
 }
@@ -554,7 +572,7 @@ function OwnerBroadcast({ run }: { run: OwnerRun }) {
     e.preventDefault(); setBusy(true);
     const r = await run({ action: "o.broadcast", ...form }, "Broadcast sent.");
     setBusy(false);
-    if (r) { alert(r.message); setForm({ ...form, title: "", body: "" }); }
+    if (r) { notify(r.message); setForm({ ...form, title: "", body: "" }); }
   }}>
     <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Broadcast announcement</h2>
     <p className="muted small">In-app notification to active tenant owners or all panel customers. Audit-logged.</p>
@@ -568,6 +586,8 @@ function OwnerBroadcast({ run }: { run: OwnerRun }) {
 
 function OwnerAbuse({ data, run }: { data: R; run: OwnerRun }) {
   const [form, setForm] = useState({ value: "", reason: "" });
+  const [page, setPage] = useState(0);
+  const blocked: R[] = data.blocked ?? [];
   return (<div className="grid grid-2" style={{ alignItems: "start" }}>
     <form className="card" onSubmit={async (e) => {
       e.preventDefault();
@@ -581,22 +601,24 @@ function OwnerAbuse({ data, run }: { data: R; run: OwnerRun }) {
       <button className="btn btn-danger">Block signup</button>
     </form>
     <div className="card"><h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Blocked identities</h3>
-      {(data.blocked ?? []).length === 0 ? <Empty title="Nothing blocked." /> : data.blocked.map((b: R) => (
+      {blocked.length === 0 ? <Empty title="Nothing blocked." /> : blocked.slice(page * 10, page * 10 + 10).map((b: R) => (
         <div key={b.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "9px 0" }}>
           <div><strong>{b.value}</strong> <span className="chip">{b.kind}</span>
             <div className="small muted">{b.reason} · {dateStr(b.created_at)}</div></div>
           <button className="btn btn-sm" onClick={() => run({ action: "o.blocked-delete", blockedId: b.id }, "Block removed.")}>Unblock</button>
         </div>))}
+      <Pager page={page} setPage={setPage} total={blocked.length} />
     </div>
   </div>);
 }
 
 function OwnerAudit({ data }: { data: R }) {
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
   const rows: R[] = (data.audit ?? []).filter((a: R) => `${a.action} ${a.detail}`.toLowerCase().includes(search.toLowerCase()));
   return (<div className="card">
     <div className="grid grid-2">
-      <Field label="Search audit log"><input className="input" name="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Action or detail…" /></Field>
+      <Field label="Search audit log"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Action or detail…" /></Field>
       <div className="row" style={{ alignSelf: "end", marginBottom: 14 }}>
         <button className="btn" onClick={() => downloadCsv("audit.csv",
           [["date", "actor", "action", "tenant", "detail"], ...rows.map((a) => [a.created_at, a.actor_id, a.action, a.tenant_id, a.detail])])}>Export audit CSV</button>
@@ -607,6 +629,7 @@ function OwnerAudit({ data }: { data: R }) {
     </div>
     {rows.length === 0 ? <Empty title="Nothing logged here." /> : (
       <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Action</th><th>Detail</th></tr></thead>
-        <tbody>{rows.map((a) => <tr key={a.id}><td>{dateStr(a.created_at)}</td><td><code>{a.action}</code></td><td>{a.detail}</td></tr>)}</tbody></table></div>)}
+        <tbody>{rows.slice(page * 10, page * 10 + 10).map((a) => <tr key={a.id}><td>{dateStr(a.created_at)}</td><td><code>{a.action}</code></td><td>{a.detail}</td></tr>)}</tbody></table></div>)}
+    <Pager page={page} setPage={setPage} total={rows.length} />
   </div>);
 }

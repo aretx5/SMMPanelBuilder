@@ -11,6 +11,8 @@ import {
 import { parseTenantHost, panelAddress } from "../src/lib/host";
 import { THEMES, LANDING_LAYOUTS } from "../src/lib/themes";
 import { id, newTotpSecret, verifyTotp, encryptSecret } from "../src/lib/crypto";
+import { NextRequest } from "next/server";
+import { GET as apiGet, POST as apiPost } from "../src/app/api/[...path]/route";
 
 let passed = 0;
 const check = (name: string, cond: boolean) => { assert(cond, name); passed++; console.log(`ok ${passed} - ${name}`); };
@@ -256,6 +258,78 @@ async function main() {
   const commSum = await one("SELECT COALESCE(SUM(commission_amount),0) AS total FROM orders WHERE tenant_id=$1", [tenantA.id]);
   const commTx = await one("SELECT COALESCE(SUM(-amount),0) AS total FROM platform_transactions WHERE tenant_id=$1 AND type='commission'", [tenantA.id]);
   check("order commission equals commission ledger", Math.abs(Number(commSum?.total) - Number(commTx?.total)) < 0.000001);
+
+
+  // ---- V4 integrations: partial updates, secrets, public exposure ----
+  const act = async (body: Record<string, unknown>) => {
+    const req = new NextRequest("http://localhost/api/action", { method: "POST",
+      headers: { "content-type": "application/json", cookie: `pf_session=${a.session}` },
+      body: JSON.stringify({ slug: panelA.slug, ...body }) });
+    const res = await apiPost(req, { params: Promise.resolve({ path: ["action"] }) });
+    return { status: res.status, data: await res.json() as Record<string, any> };
+  };
+  const getApi = async (path: string[], cookie = "") => {
+    const req = new NextRequest(`http://localhost/api/${path.join("/")}`,
+      { headers: cookie ? { cookie: `pf_session=${cookie}` } : {} });
+    const res = await apiGet(req, { params: Promise.resolve({ path }) });
+    return { status: res.status, data: await res.json() as Record<string, any> };
+  };
+  check("v4 tenant columns default empty", tenantA.gtm_id === "" && tenantA.discord_webhook_enc === "" &&
+    tenantA.custom_head_code === "" && tenantA.turnstile_site_key === "");
+  const saved = await act({ action: "a.integrations", gaId: "G-TEST123", gtmId: "gtm-abc123",
+    tiktokPixelId: "C123ABC456", socialX: "@panelx", socialDiscord: "discord.gg/panel",
+    discordWebhook: "https://discord.com/api/webhooks/123/secret-token",
+    slackWebhook: "https://hooks.slack.com/services/T000/B000/secret",
+    turnstileSiteKey: "0x4AAAAAAAtest", turnstileSecret: "0x4AAAAAAA-secret",
+    livechatProvider: "Tawk", livechatId: "abc123/widget1",
+    customHeadCode: "<meta name=\"x\" content=\"1\">", customFooterCode: "<!-- foot -->" });
+  check("v4 integrations save ok + configured flags", saved.status === 200 &&
+    saved.data.integrationsConfigured.gtm === true && saved.data.integrationsConfigured.discordWebhook === true &&
+    saved.data.integrationsConfigured.slackWebhook === true && saved.data.integrationsConfigured.turnstile === true &&
+    saved.data.integrationsConfigured.livechat === true);
+  const tV4 = await tenantBySlug(s(panelA.slug));
+  check("v4 plain fields stored, gtm uppercased", tV4.gtm_id === "GTM-ABC123" && tV4.social_x === "@panelx" &&
+    tV4.livechat_provider === "tawk" && String(tV4.custom_head_code).includes("meta"));
+  check("v4 secrets encrypted at rest", !String(tV4.discord_webhook_enc).includes("secret-token") &&
+    !String(tV4.slack_webhook_enc).includes("hooks.slack.com") && !String(tV4.turnstile_secret_enc).includes("secret"));
+  const encBefore = String(tV4.discord_webhook_enc);
+  await act({ action: "a.integrations", socialX: "@newx" });
+  const tPartial = await tenantBySlug(s(panelA.slug));
+  check("partial update touches only sent fields", tPartial.social_x === "@newx" &&
+    tPartial.gtm_id === "GTM-ABC123" && String(tPartial.discord_webhook_enc) === encBefore);
+  await act({ action: "a.integrations", discordWebhook: "" });
+  check("blank secret keeps saved value", String((await tenantBySlug(s(panelA.slug))).discord_webhook_enc) === encBefore);
+  check("invalid GTM rejected", (await act({ action: "a.integrations", gtmId: "GTM" })).status === 400);
+  check("http discord webhook rejected", (await act({ action: "a.integrations",
+    discordWebhook: "http://discord.com/api/webhooks/1/x" })).status === 400);
+  check("non-slack host rejected", (await act({ action: "a.integrations",
+    slackWebhook: "https://example.com/hook" })).status === 400);
+  const panelPub = await getApi(["panel", s(panelA.slug)]);
+  check("panel public data exposes non-secret v4 fields", panelPub.data.tenant.gtm_id === "GTM-ABC123" &&
+    panelPub.data.tenant.tiktok_pixel_id === "C123ABC456" && panelPub.data.tenant.social_x === "@newx" &&
+    panelPub.data.tenant.turnstile_site_key === "0x4AAAAAAAtest" &&
+    panelPub.data.tenant.livechat_provider === "tawk" && String(panelPub.data.tenant.custom_footer_code).includes("foot"));
+  const pubJson = JSON.stringify(panelPub.data);
+  check("panel public data never leaks secrets", !pubJson.includes("secret-token") &&
+    !("discord_webhook_enc" in panelPub.data.tenant) && !("turnstile_secret_enc" in panelPub.data.tenant) &&
+    !("slack_webhook_enc" in panelPub.data.tenant));
+  for (const kind of ["ga", "gtm", "tiktok", "turnstile"]) {
+    const r = await act({ action: "a.integration-test", kind });
+    check(`integration-test ${kind} format ok`, r.status === 200 && String(r.data.message).includes("valid"));
+  }
+  check("integration-test meta unsaved rejected",
+    (await act({ action: "a.integration-test", kind: "meta" })).status === 400);
+  await act({ action: "a.integrations", clearDiscordWebhook: true });
+  const tCleared = await tenantBySlug(s(panelA.slug));
+  check("clearDiscordWebhook removes secret, slack kept", tCleared.discord_webhook_enc === "" &&
+    Boolean(tCleared.slack_webhook_enc));
+  check("integration-test discord unconfigured rejected",
+    (await act({ action: "a.integration-test", kind: "discord" })).status === 400);
+  const adminData = await getApi(["admin", s(panelA.slug)], a.session);
+  check("admin integrationsConfigured booleans", adminData.data.integrationsConfigured.discordWebhook === false &&
+    adminData.data.integrationsConfigured.slackWebhook === true &&
+    adminData.data.integrationsConfigured.gtm === true &&
+    !JSON.stringify(adminData.data).includes("hooks.slack.com"));
 
   console.log(`\n${passed}/${passed} tests passed`);
 }

@@ -1,8 +1,8 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet, ChevronDown } from "lucide-react";
 import type { Theme } from "@/lib/themes";
 import { themeBySlug } from "@/lib/themes";
 
@@ -56,7 +56,12 @@ export const navColor = (i: number) => NAV_COLORS[i % NAV_COLORS.length];
 /** Brand social badge (inline SVG, brand colour). Custom uploaded icon wins. */
 export function SocialBadge({ name = "", iconUrl, size }: { name?: string; iconUrl?: string; size?: number }) {
   const n = name.toLowerCase();
-  const brand = /youtube|yt\b/.test(n) ? ["#ff0000", "M23 12s0-3.85-.5-5.7a2.9 2.9 0 0 0-2-2C18.7 3.75 12 3.75 12 3.75s-6.7 0-8.5.55a2.9 2.9 0 0 0-2 2C1 8.15 1 12 1 12s0 3.85.5 5.7a2.9 2.9 0 0 0 2 2c1.8.55 8.5.55 8.5.55s6.7 0 8.5-.55a2.9 2.9 0 0 0 2-2c.5-1.85.5-5.7.5-5.7ZM9.75 15.5v-7L15.5 12l-5.75 3.5Z"]
+  const brand = /google analytics|tag manager/.test(n) ? ["#e8710a", "M4 20V10h3.4v10H4Zm6.3 0V4h3.4v16h-3.4Zm6.3 0v-7h3.4v7h-3.4Z"]
+    : /slack/.test(n) ? ["#611f69", "M9.2 2a2.2 2.2 0 0 0-2.2 2.2v3.1h4.4V4.2A2.2 2.2 0 0 0 9.2 2ZM7 11.4H3.9a2.2 2.2 0 1 0 0 4.4H7v-4.4Zm4.4 4.4v3.1a2.2 2.2 0 1 0 4.4 0v-3.1h-4.4Zm4.4-4.4h3.1a2.2 2.2 0 1 0 0-4.4h-3.1v4.4ZM9.2 7.3H7v4.1h4.4V9.2a1.9 1.9 0 0 0-2.2-1.9Zm7.8 4.1h-2.2v4.4h2.2a1.9 1.9 0 0 0 0-4.4Zm-4.4 4.4v2.2h4.4v-4.4h-2.2a1.9 1.9 0 0 0-2.2 2.2ZM7 7.3H4.8A1.9 1.9 0 1 0 7 11.4V7.3Z"]
+    : /cloudflare/.test(n) ? ["#f38020", "M6.5 18.5a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 17.8 8a4.8 4.8 0 0 1 1.7 9.4l-1 .1H7.2a4.4 4.4 0 0 1-.7 1Z"]
+    : /email|mail/.test(n) ? ["#2563eb", "M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm9 7.2L4.2 7h15.6L12 12.2Z"]
+    : /webhook|live chat|custom code/.test(n) ? ["#0d9488", "M8.5 6 3 12l5.5 6M15.5 6 21 12l-5.5 6"]
+    : /youtube|yt\b/.test(n) ? ["#ff0000", "M23 12s0-3.85-.5-5.7a2.9 2.9 0 0 0-2-2C18.7 3.75 12 3.75 12 3.75s-6.7 0-8.5.55a2.9 2.9 0 0 0-2 2C1 8.15 1 12 1 12s0 3.85.5 5.7a2.9 2.9 0 0 0 2 2c1.8.55 8.5.55 8.5.55s6.7 0 8.5-.55a2.9 2.9 0 0 0 2-2c.5-1.85.5-5.7.5-5.7ZM9.75 15.5v-7L15.5 12l-5.75 3.5Z"]
     : /instagram|insta/.test(n) ? ["#e1306c", "M12 2.2c3.2 0 3.6 0 4.9.07 3.25.15 4.77 1.7 4.92 4.92.06 1.27.07 1.65.07 4.81s0 3.54-.07 4.81c-.15 3.23-1.66 4.77-4.92 4.92-1.3.06-1.7.07-4.9.07s-3.6 0-4.86-.07c-3.26-.15-4.77-1.7-4.92-4.92C2.2 15.54 2.2 15.16 2.2 12s0-3.54.07-4.81C2.42 3.97 3.94 2.42 7.2 2.27 8.46 2.2 8.8 2.2 12 2.2Zm0 3.6a6.2 6.2 0 1 0 0 12.4 6.2 6.2 0 0 0 0-12.4Zm0 10.22a4.02 4.02 0 1 1 0-8.04 4.02 4.02 0 0 1 0 8.04Zm6.4-11.85a1.45 1.45 0 1 0 0 2.9 1.45 1.45 0 0 0 0-2.9Z"]
     : /tiktok/.test(n) ? ["#111111", "M19.6 6.7a5.1 5.1 0 0 1-3.5-4.2V2h-3.4v13.7a2.9 2.9 0 1 1-2-2.75V9.4a6.3 6.3 0 1 0 5.4 6.3V8.6a8.3 8.3 0 0 0 4.6 1.4V6.6c-.4 0-.75.03-1.1.1Z"]
     : /facebook|fb\b/.test(n) ? ["#1877f2", "M22 12a10 10 0 1 0-11.6 9.9v-7H7.9V12h2.5V9.8c0-2.5 1.5-3.9 3.8-3.9 1.1 0 2.2.2 2.2.2v2.5h-1.3c-1.2 0-1.6.8-1.6 1.6V12h2.8l-.45 2.9h-2.35v7A10 10 0 0 0 22 12Z"]
@@ -238,7 +243,7 @@ export function ThemePreview({ theme, name = "Your Panel", dark = false, compact
     </div>
   );
 }
-export type NavItem = { key: string; label: string; icon: React.ReactNode; group?: string };
+export type NavItem = { key: string; label: string; icon: React.ReactNode; group?: string; badge?: number };
 export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight, tenant, balance }: {
   title: string; subtitle?: string; nav: NavItem[]; tab: string; setTab: (k: string) => void;
   children: React.ReactNode; headerRight?: React.ReactNode; tenant?: R; balance?: string;
@@ -256,7 +261,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
           <span key={n.key} style={{ display: "contents" }}>
             {head && <span className="side-head">{head}</span>}
             <button className={`side-link ${tab === n.key ? "active" : ""}`} onClick={() => go(n.key)} aria-current={tab === n.key ? "page" : undefined}>
-              <span className="side-ic" style={{ background: navColor(i) }}>{n.icon}</span><span className="side-label">{n.label}</span>
+              <span className="side-ic" style={{ background: navColor(i) }}>{n.icon}</span><span className="side-label">{n.label}</span>{Boolean(n.badge) && <span className="chip chip-warn" style={{ marginInlineStart: "auto" }}>{n.badge}</span>}
             </button>
           </span>
         );
@@ -284,7 +289,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
           <button className="btn btn-sm menu-btn" aria-label="Open menu" onClick={() => setDrawer(true)}><Menu size={17} aria-hidden /></button>
           <div style={{ minWidth: 0 }}>
             <h1 style={{ fontSize: "1.45rem" }}>{title}</h1>
-            {subtitle && <p className="muted small" style={{ margin: "2px 0 0" }}>{subtitle}</p>}
+            {subtitle && <p className="muted small subtitle-hide" style={{ margin: "2px 0 0" }}>{subtitle}</p>}
           </div>
           <div style={{ marginInlineStart: "auto" }} className="header-actions">
             {balance !== undefined && <span className="balance-pill"><Wallet size={16} aria-hidden /> {balance}</span>}
@@ -310,6 +315,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
       <nav className="bottomnav" aria-label="Main">
         {bottom.map((n, i) => <button key={n.key} className={tab === n.key ? "active" : ""} onClick={() => go(n.key)}><span className="side-ic" style={{ background: navColor(i) }}>{n.icon}</span><span>{n.label}</span></button>)}
       </nav>
+      <PopupHost />
     </div>
   );
 }
@@ -366,16 +372,118 @@ export function ImpersonationBanner({ info }: { info?: R | null }) {
     </div>
   );
 }
-export function Pager({ page, setPage, total, perPage = 25 }: {
+export function Pager({ page, setPage, total, perPage = 10 }: {
   page: number; setPage: (p: number) => void; total: number; perPage?: number;
 }) {
   const pages = Math.max(1, Math.ceil(total / perPage));
-  if (pages <= 1) return null;
+  if (total === 0) return null;
+  const from = page * perPage + 1, to = Math.min(total, (page + 1) * perPage);
   return (
-    <div className="row" style={{ marginTop: 14 }}>
-      <button className="btn btn-sm" disabled={page <= 0} onClick={() => setPage(page - 1)}>Previous</button>
-      <span className="small muted">Page {page + 1} of {pages} · {total} rows</span>
-      <button className="btn btn-sm" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>Next</button>
+    <nav className="row" style={{ marginTop: 14 }} aria-label="Pagination">
+      <span className="small muted">Showing {from}–{to} of {total}</span>
+      <span style={{ marginInlineStart: "auto" }} className="row">
+        <button className="btn btn-sm" disabled={page <= 0} onClick={() => setPage(page - 1)}>Previous</button>
+        <span className="small muted">{page + 1} / {pages}</span>
+        <button className="btn btn-sm" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>Next</button>
+      </span>
+    </nav>
+  );
+}
+
+/* ===== v4: in-app popups, toasts, collapse (no browser dialogs) ===== */
+type ConfirmReq = { message: string; resolve: (v: boolean) => void };
+let confirmListener: ((r: ConfirmReq) => void) | null = null;
+let toastListener: ((t: string) => void) | null = null;
+export function askConfirm(message: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (confirmListener) confirmListener({ message, resolve });
+    else resolve(false);
+  });
+}
+export function notify(message: string) {
+  if (toastListener) toastListener(String(message));
+}
+export function PopupHost() {
+  const [req, setReq] = useState<ConfirmReq | null>(null);
+  const [toast, setToast] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    confirmListener = (r) => setReq(r);
+    toastListener = (t) => {
+      setToast(t);
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setToast(""), 6000);
+    };
+    return () => { confirmListener = null; toastListener = null; };
+  }, []);
+  return (<>
+    {toast && <div className="global-toast" role="status" aria-live="polite">
+      <span style={{ flex: 1, whiteSpace: "pre-wrap" }}>{toast}</span>
+      <button aria-label="Dismiss" onClick={() => setToast("")}><X size={16} aria-hidden /></button>
+    </div>}
+    {req && <div className="sheet-back" role="alertdialog" aria-modal="true" aria-label="Please confirm">
+      <div className="sheet">
+        <div className="sheet-head"><h3 style={{ fontSize: "1.15rem", margin: 0 }}>Please confirm</h3></div>
+        <div className="sheet-body"><p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{req.message}</p></div>
+        <div className="sheet-foot">
+          <button className="btn" autoFocus onClick={() => { req.resolve(false); setReq(null); }}>Cancel</button>
+          <button className="btn btn-primary" onClick={() => { req.resolve(true); setReq(null); }}>Confirm</button>
+        </div>
+      </div>
+    </div>}
+  </>);
+}
+/** Add/Edit popup: bottom-sheet on phone, centred modal on PC. */
+export function Modal({ title, onClose, children, footer }: {
+  title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const opener = useRef<Element | null>(null);
+  useEffect(() => {
+    opener.current = document.activeElement;
+    const first = ref.current?.querySelector<HTMLElement>("input,select,textarea,button:not([aria-label='Close'])");
+    first?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); (opener.current as HTMLElement)?.focus?.(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <div className="sheet-back" onClick={onClose}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={title} ref={ref} onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-head spread">
+          <h3 style={{ fontSize: "1.2rem", margin: 0 }}>{title}</h3>
+          <button type="button" className="btn btn-sm" aria-label="Close" onClick={onClose}><X size={16} aria-hidden /></button>
+        </div>
+        <div className="sheet-body">{children}</div>
+        {footer && <div className="sheet-foot">{footer}</div>}
+      </div>
     </div>
   );
+}
+/** Collapsed-by-default group card (accordion when controlled via open/onToggle). */
+export function Collapsible({ title, summary, children, open, onToggle, icon }: {
+  title: string; summary?: string; children: React.ReactNode;
+  open?: boolean; onToggle?: () => void; icon?: React.ReactNode;
+}) {
+  const [own, setOwn] = useState(false);
+  const isOpen = open !== undefined ? open : own;
+  const toggle = onToggle ?? (() => setOwn(!own));
+  return (
+    <section className={`collapse${isOpen ? " open" : ""}`}>
+      <button type="button" className="collapse-head" aria-expanded={isOpen} onClick={toggle}>
+        {icon}
+        <span><span className="collapse-title">{title}</span>
+          {summary && <span className="collapse-sum">{summary}</span>}</span>
+        <ChevronDown size={19} className="collapse-chev" aria-hidden />
+      </button>
+      {isOpen && <div className="collapse-body">{children}</div>}
+    </section>
+  );
+}
+export function PageHead({ title, desc, action }: { title: string; desc?: string; action?: React.ReactNode }) {
+  return <div className="page-head">
+    <div><h2>{title}</h2>{desc && <p>{desc}</p>}</div>
+    {action}
+  </div>;
 }

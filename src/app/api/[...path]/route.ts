@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { query, one, isDemo, type Row } from "@/lib/db";
 import {
   HttpError, s, signupPlatform, signupCustomer, login, logout, userFromSession, publicUser,
-  tenantBySlug, tenantByHost, publicTenant, slugAvailable, createPanel, placeOrder, refundOrder,
+  tenantBySlug, tenantByHost, publicTenant as publicTenantBase, slugAvailable, createPanel, placeOrder, refundOrder,
   completeOrder, approvePayment, adjustBalance, providerCall, importProviderServices, syncOrderFromProvider,
   getRates, verifyDomain, audit, walletBalance, encryptSecret, ensurePaymentMethods,
   isPopupActive, createDripOrder, processDueDrips, platformSetting, baseDomain,
@@ -29,9 +29,54 @@ function json(data: unknown, status = 200, session?: string | null, req?: NextRe
 const strip = (rows: Row[]) => rows.map((r) => {
   const c = { ...r };
   for (const k of ["password_hash", "key_enc", "api_key_hash", "admin_api_key_hash", "config_enc",
-    "smtp_enc", "webhook_secret_enc", "telegram_bot_token_enc", "totp_secret_enc", "domain_token"]) delete c[k];
+    "smtp_enc", "webhook_secret_enc", "telegram_bot_token_enc", "totp_secret_enc", "domain_token",
+    "discord_webhook_enc", "slack_webhook_enc", "turnstile_secret_enc"]) delete c[k];
   return c;
 });
+// v4 integrations: non-secret tenant fields exposed on every public/admin tenant
+// payload served by this route. Encrypted secrets (discord/slack webhook,
+// turnstile secret, smtp, webhook secret, telegram token) are never returned;
+// admin UI reads integrationsConfigured booleans instead.
+const publicTenant = (t: Row) => ({ ...publicTenantBase(t),
+  gtm_id: t.gtm_id || "", tiktok_pixel_id: t.tiktok_pixel_id || "",
+  social_x: t.social_x || "", social_discord: t.social_discord || "",
+  turnstile_site_key: t.turnstile_site_key || "",
+  livechat_provider: t.livechat_provider || "", livechat_id: t.livechat_id || "",
+  custom_head_code: t.custom_head_code || "", custom_footer_code: t.custom_footer_code || "",
+});
+const integrationsConfiguredFor = (tenant: Row) => ({
+  smtp: Boolean(tenant.smtp_enc), webhook: Boolean(tenant.webhook_url),
+  webhookSecret: Boolean(tenant.webhook_secret_enc),
+  telegramBot: Boolean(tenant.telegram_bot_token_enc),
+  telegramChat: Boolean(tenant.telegram_chat_id),
+  adminApiKey: Boolean(tenant.admin_api_key_hash),
+  ga: Boolean(tenant.ga_id), gtm: Boolean(tenant.gtm_id),
+  metaPixel: Boolean(tenant.meta_pixel_id), tiktokPixel: Boolean(tenant.tiktok_pixel_id),
+  discordWebhook: Boolean(tenant.discord_webhook_enc),
+  slackWebhook: Boolean(tenant.slack_webhook_enc),
+  turnstile: Boolean(tenant.turnstile_site_key && tenant.turnstile_secret_enc),
+  turnstileSiteKey: Boolean(tenant.turnstile_site_key),
+  turnstileSecret: Boolean(tenant.turnstile_secret_enc),
+  livechat: Boolean(tenant.livechat_provider && tenant.livechat_id),
+  socialX: Boolean(tenant.social_x), socialDiscord: Boolean(tenant.social_discord),
+  customHeadCode: Boolean(tenant.custom_head_code),
+  customFooterCode: Boolean(tenant.custom_footer_code),
+});
+const GA_RE = /^G-[A-Z0-9-]+$/i;
+const GTM_RE = /^GTM-[A-Z0-9]+$/i;
+const META_PIXEL_RE = /^[0-9]{5,20}$/;
+const TIKTOK_PIXEL_RE = /^[A-Za-z0-9_-]{5,64}$/;
+const TURNSTILE_KEY_RE = /^[A-Za-z0-9_-]{10,128}$/;
+function httpsUrl(value: string, label: string, hosts?: string[]): string {
+  let u: URL;
+  try { u = new URL(value); } catch { throw new HttpError(400, `${label} must be a valid https:// URL.`); }
+  if (u.protocol !== "https:") throw new HttpError(400, `${label} must start with https://`);
+  if (hosts && !hosts.includes(u.hostname.toLowerCase()))
+    throw new HttpError(400, `${label} must be a ${hosts[0]} webhook URL.`);
+  return value;
+}
+const DISCORD_HOSTS = ["discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"];
+const SLACK_HOSTS = ["hooks.slack.com"];
 async function sessionInfo(req: NextRequest) {
   const raw = req.cookies.get(COOKIE)?.value;
   if (!raw) return null;
@@ -286,10 +331,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         pages: strip(pages), managers: strip(managers), managerPermissions: MANAGER_PERMISSIONS,
         topProviders: strip(topProviders), childPanels: childPanels.map((c) => ({ ...publicTenant(c), buyer_email: c.buyer_email })),
         platformTx: strip(platformTx), topups: strip(topups), cannedReplies, notificationMatrix,
-        integrationsConfigured: {
-          smtp: Boolean(tenant.smtp_enc), webhook: Boolean(tenant.webhook_url),
-          telegramBot: Boolean(tenant.telegram_bot_token_enc), adminApiKey: Boolean(tenant.admin_api_key_hash),
-        },
+        integrationsConfigured: integrationsConfiguredFor(tenant),
         impersonation: await sessionInfo(req) });
     }
     if (path === "owner/data") {
@@ -1122,30 +1164,126 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         return { ok: true };
       }
       case "a.integrations": {
-        const ga = s(b.gaId).trim(); const pixel = s(b.metaPixelId).trim();
-        if (ga && !/^G-[A-Z0-9-]+$/i.test(ga)) throw new HttpError(400, "Google Analytics ID looks like G-XXXXXXXXXX.");
-        if (pixel && !/^[0-9]{5,20}$/.test(pixel)) throw new HttpError(400, "Meta Pixel ID is numbers only.");
-        const smtpCfg: Record<string, string> = {};
-        try { Object.assign(smtpCfg, tenant.smtp_enc ? JSON.parse(decryptSecret(s(tenant.smtp_enc))) : {}); } catch { /* replace */ }
-        for (const key of ["smtpHost", "smtpPort", "smtpUser", "smtpPass", "smtpFrom", "smtpSecure"] as const) {
-          if (s(b[key]).trim()) smtpCfg[key] = s(b[key]).trim();
+        // Partial update: only fields present in the body change. Plain fields
+        // present-but-blank clear; secret fields blank = keep saved value,
+        // removed only via explicit clear* flags (clearDiscordWebhook etc.).
+        const has = (k: string) => Object.prototype.hasOwnProperty.call(b, k) && b[k] !== undefined;
+        const sets: string[] = []; const vals: unknown[] = [];
+        const setCol = (col: string, v: unknown) => { vals.push(v); sets.push(`${col}=$${vals.length}`); };
+        const plain: [string, string, ((v: string) => string) | undefined, string[]][] = [
+          ["whatsapp", "whatsapp", undefined, []],
+          ["telegram", "telegram", undefined, []],
+          ["gaId", "ga_id", (v) => { if (v && !GA_RE.test(v)) throw new HttpError(400, "Google Analytics ID looks like G-XXXXXXXXXX."); return v.toUpperCase(); }, []],
+          ["gtmId", "gtm_id", (v) => { if (v && !GTM_RE.test(v)) throw new HttpError(400, "Google Tag Manager ID looks like GTM-XXXXXXX."); return v.toUpperCase(); }, []],
+          ["metaPixelId", "meta_pixel_id", (v) => { if (v && !META_PIXEL_RE.test(v)) throw new HttpError(400, "Meta Pixel ID is numbers only."); return v; }, []],
+          ["tiktokPixelId", "tiktok_pixel_id", (v) => { if (v && !TIKTOK_PIXEL_RE.test(v)) throw new HttpError(400, "TikTok Pixel ID is letters/numbers only (no spaces)."); return v; }, []],
+          ["socialInstagram", "social_instagram", undefined, ["instagram"]],
+          ["socialTiktok", "social_tiktok", undefined, ["tiktok"]],
+          ["socialYoutube", "social_youtube", undefined, ["youtube"]],
+          ["socialFacebook", "social_facebook", undefined, ["facebook"]],
+          ["socialX", "social_x", undefined, ["twitter"]],
+          ["socialDiscord", "social_discord", undefined, []],
+          ["supportEmail", "support_email", (v) => { if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw new HttpError(400, "Support email looks invalid."); return v; }, []],
+          ["turnstileSiteKey", "turnstile_site_key", (v) => { if (v && !TURNSTILE_KEY_RE.test(v)) throw new HttpError(400, "Turnstile site key looks invalid (copy it from Cloudflare)."); return v; }, []],
+          ["livechatProvider", "livechat_provider", (v) => { const p2 = v.toLowerCase(); if (p2 && !/^[a-z0-9_-]{1,32}$/.test(p2)) throw new HttpError(400, "Live chat provider looks invalid."); return p2; }, []],
+          ["livechatId", "livechat_id", (v) => { if (v && !/^[A-Za-z0-9._/-]{1,160}$/.test(v)) throw new HttpError(400, "Live chat ID looks invalid."); return v; }, []],
+          ["customHeadCode", "custom_head_code", (v) => v.slice(0, 20000), []],
+          ["customFooterCode", "custom_footer_code", (v) => v.slice(0, 20000), []],
+        ];
+        for (const [key, col, check, aliases] of plain) {
+          const present = has(key) ? key : aliases.find((a) => has(a));
+          if (!present) continue;
+          const raw = col.startsWith("custom_") ? s(b[present]).trim() : s(b[present]).trim().slice(0, 300);
+          setCol(col, check ? check(raw) : raw);
         }
-        await query(`UPDATE tenants SET whatsapp=$1,telegram=$2,ga_id=$3,meta_pixel_id=$4,social_instagram=$5,social_tiktok=$6,
-            social_youtube=$7,social_facebook=$8,support_email=$9,smtp_enc=$10,webhook_url=$11,
-            webhook_secret_enc=$12,telegram_bot_token_enc=$13,telegram_chat_id=$14 WHERE id=$15`,
-          [s(b.whatsapp).trim(), s(b.telegram).trim(), ga, pixel,
-           s(b.socialInstagram || b.instagram).trim(), s(b.socialTiktok || b.tiktok).trim(),
-           s(b.socialYoutube || b.youtube).trim(), s(b.socialFacebook || b.facebook).trim(), s(b.supportEmail).trim(),
-           Object.keys(smtpCfg).length ? encryptSecret(JSON.stringify(smtpCfg)) : tenant.smtp_enc ?? null,
-           s(b.webhookUrl).trim(),
-           s(b.webhookSecret).trim() ? encryptSecret(s(b.webhookSecret).trim()) : tenant.webhook_secret_enc ?? null,
-           s(b.telegramBotToken).trim() ? encryptSecret(s(b.telegramBotToken).trim()) : tenant.telegram_bot_token_enc ?? null,
-           s(b.telegramChatId).trim() || s(tenant.telegram_chat_id), tid]);
-        await audit(s(user.id), tid, "integrations.save", "");
-        return { ok: true };
+        // Secret-bearing fields: non-blank replaces, blank keeps, clear* removes.
+        const secret = (key: string, col: string, clearKey: string, validate?: (v: string) => string) => {
+          const v = has(key) ? s(b[key]).trim() : "";
+          if (v) setCol(col, encryptSecret(validate ? validate(v) : v));
+          else if (b[clearKey]) setCol(col, "");
+        };
+        secret("discordWebhook", "discord_webhook_enc", "clearDiscordWebhook",
+          (v) => httpsUrl(v, "Discord webhook URL", DISCORD_HOSTS));
+        secret("slackWebhook", "slack_webhook_enc", "clearSlackWebhook",
+          (v) => httpsUrl(v, "Slack webhook URL", SLACK_HOSTS));
+        secret("turnstileSecret", "turnstile_secret_enc", "clearTurnstileSecret",
+          (v) => { if (!TURNSTILE_KEY_RE.test(v)) throw new HttpError(400, "Turnstile secret key looks invalid (copy it from Cloudflare)."); return v; });
+        secret("webhookSecret", "webhook_secret_enc", "clearWebhookSecret");
+        secret("telegramBotToken", "telegram_bot_token_enc", "clearTelegramBotToken");
+        if (b.clearWebhook && !s(b.webhookSecret).trim()) setCol("webhook_secret_enc", "");
+        // Webhook URL / Telegram chat ID are not echoed back to the UI, so
+        // blank keeps the saved value too; clear flags remove them.
+        if (has("webhookUrl") && s(b.webhookUrl).trim())
+          setCol("webhook_url", httpsUrl(s(b.webhookUrl).trim(), "Webhook URL"));
+        else if (b.clearWebhookUrl || b.clearWebhook) setCol("webhook_url", "");
+        if (has("telegramChatId") && s(b.telegramChatId).trim())
+          setCol("telegram_chat_id", s(b.telegramChatId).trim().slice(0, 64));
+        else if (b.clearTelegramChatId) setCol("telegram_chat_id", "");
+        // SMTP merges over the saved config; clearSmtp removes it. Port/secure
+        // alone never create a phantom config when nothing else is saved.
+        if (b.clearSmtp) setCol("smtp_enc", null);
+        else {
+          const smtpCfg: Record<string, string> = {};
+          try { Object.assign(smtpCfg, tenant.smtp_enc ? JSON.parse(decryptSecret(s(tenant.smtp_enc))) : {}); } catch { /* replace */ }
+          const hadSmtp = Object.keys(smtpCfg).length > 0;
+          let smtpTouched = false;
+          for (const key of ["smtpHost", "smtpUser", "smtpPass", "smtpFrom"] as const) {
+            if (has(key) && s(b[key]).trim()) { smtpCfg[key] = s(b[key]).trim(); smtpTouched = true; }
+          }
+          if (has("smtpPort") && s(b.smtpPort).trim()) {
+            const port = Number(s(b.smtpPort).trim());
+            if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, "SMTP port must be a number like 587 or 465.");
+            if (hadSmtp || smtpTouched) { smtpCfg.smtpPort = String(port); smtpTouched = true; }
+          }
+          if (has("smtpSecure") && (hadSmtp || smtpTouched)) {
+            smtpCfg.smtpSecure = String(b.smtpSecure === true || s(b.smtpSecure) === "true");
+            smtpTouched = true;
+          }
+          if (smtpTouched) setCol("smtp_enc", encryptSecret(JSON.stringify(smtpCfg)));
+        }
+        if (sets.length) {
+          vals.push(tid);
+          await query(`UPDATE tenants SET ${sets.join(",")} WHERE id=$${vals.length}`, vals);
+        }
+        await audit(s(user.id), tid, "integrations.save", sets.map((x) => x.split("=")[0]).join(","));
+        const fresh = await one("SELECT * FROM tenants WHERE id=$1", [tid]);
+        return { ok: true, integrationsConfigured: fresh ? integrationsConfiguredFor(fresh) : integrationsConfiguredFor(tenant) };
       }
       case "a.integration-test": {
-        const kind = s(b.kind);
+        const kind = s(b.kind).trim().toLowerCase();
+        const formatCheck = (label: string, value: string, re: RegExp, hint: string) => {
+          if (!value) throw new HttpError(400, `Save your ${label} first, then test.`);
+          if (!re.test(value)) throw new HttpError(400, `${label} format looks wrong — ${hint}.`);
+          return { ok: true, message: `${label} format looks valid (${value}). It loads on your panel; confirm live hits in the provider dashboard.` };
+        };
+        if (kind === "ga" || kind === "google-analytics")
+          return formatCheck("Google Analytics ID", s(tenant.ga_id), GA_RE, "it looks like G-XXXXXXXXXX");
+        if (kind === "gtm" || kind === "google-tag-manager")
+          return formatCheck("Google Tag Manager ID", s(tenant.gtm_id), GTM_RE, "it looks like GTM-XXXXXXX");
+        if (kind === "meta" || kind === "meta-pixel")
+          return formatCheck("Meta Pixel ID", s(tenant.meta_pixel_id), META_PIXEL_RE, "it is numbers only");
+        if (kind === "tiktok" || kind === "tiktok-pixel")
+          return formatCheck("TikTok Pixel ID", s(tenant.tiktok_pixel_id), TIKTOK_PIXEL_RE, "letters/numbers only, no spaces");
+        if (kind === "turnstile") {
+          if (!tenant.turnstile_site_key || !tenant.turnstile_secret_enc)
+            throw new HttpError(400, "Save Turnstile site key and secret key first, then test.");
+          if (!TURNSTILE_KEY_RE.test(s(tenant.turnstile_site_key)))
+            throw new HttpError(400, "Turnstile site key format looks wrong — copy it again from Cloudflare.");
+          return { ok: true, message: "Turnstile site key format looks valid and a secret key is saved. The widget verifies on your panel forms." };
+        }
+        if (kind === "discord" || kind === "slack") {
+          const enc = kind === "discord" ? tenant.discord_webhook_enc : tenant.slack_webhook_enc;
+          const label = kind === "discord" ? "Discord" : "Slack";
+          if (!enc) throw new HttpError(400, `Save a ${label} webhook URL first.`);
+          const text = `PanelForge test from ${s(tenant.name)} (${s(tenant.slug)}) — ${label} alerts are connected.`;
+          const res = await fetch(decryptSecret(s(enc)), { method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(kind === "discord" ? { content: text } : { text }),
+            signal: AbortSignal.timeout(10000),
+          }).catch((e) => { throw new HttpError(502, `${label} webhook failed: ${e instanceof Error ? e.message : "network"}`); });
+          if (!res.ok) throw new HttpError(502, `${label} webhook replied HTTP ${res.status}. Check the webhook URL is still active.`);
+          return { ok: true, message: `${label} test message sent. Check your channel.` };
+        }
         if (kind === "webhook") {
           if (!tenant.webhook_url) throw new HttpError(400, "Save a webhook URL first.");
           const payload = JSON.stringify({ event: "panelforge.test", panel: slug, at: new Date().toISOString() });
@@ -1175,7 +1313,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
             "SMTP is working. Customer emails can be sent from this panel.");
           return { ok: true, message: `Test email sent to ${to}.` };
         }
-        throw new HttpError(400, "Pick webhook, telegram or smtp test.");
+        throw new HttpError(400, "Pick a test: ga, gtm, meta, tiktok, turnstile, discord, slack, webhook, telegram or smtp.");
       }
       case "a.customer-reset-password": {
         const cust = await one("SELECT id,email FROM users WHERE id=$1 AND tenant_id=$2", [s(b.customerId), tid]);

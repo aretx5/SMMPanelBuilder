@@ -1,16 +1,24 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare } from "lucide-react";
-import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, type R } from "./ui";
+import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, CopyBtn, BusyBtn, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, Modal, Collapsible, PageHead, askConfirm, notify, type R } from "./ui";
 import { THEMES, CURRENCIES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 export function Admin({ slug }: { slug: string }) {
   const { data, error, reload } = useLoad(`/api/admin/${slug}`);
   const { ok, err, node } = useMsg();
-  const [tab, setTab] = useState(() => {
-    try { return new URLSearchParams(location.search).get("tab") || "dashboard"; } catch { return "dashboard"; }
+  const [tab, setTabRaw] = useState(() => {
+    try {
+      const t = new URLSearchParams(location.search).get("tab") || "dashboard";
+      return ({ users: "customers", support: "tickets", general: "settings", design: "appearance",
+        "payment-methods": "payments", language: "language" } as Record<string, string>)[t] || t;
+    } catch { return "dashboard"; }
   });
+  const setTab = (t: string) => {
+    setTabRaw(t);
+    try { const u = new URL(location.href); u.searchParams.set("tab", t); history.replaceState(null, "", u); } catch { /* ignore */ }
+  };
   if (error) return <main className="wrap section"><div className="toast toast-err">{error}</div>
     <p className="row"><Link className="btn" href="/login">Log in as panel owner</Link><Link className="btn" href={`/panel/${slug}`}>View panel</Link></p></main>;
   if (!data) return <main className="wrap section"><Loading label="Loading admin…" /></main>;
@@ -21,45 +29,48 @@ export function Admin({ slug }: { slug: string }) {
     await reload();
     return r;
   };
+  const pendingTx = (data.payments ?? []).filter((x: R) => x.status === "pending").length;
+  const openTickets = Number(data.stats?.open_tickets ?? 0);
   const nav = [
     { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={20} aria-hidden />, group: "Main" },
-    { key: "customers", label: "Users", icon: <Users size={20} aria-hidden /> },
     { key: "orders", label: "Orders", icon: <ListOrdered size={20} aria-hidden /> },
-    { key: "services", label: "Services", icon: <Layers size={20} aria-hidden /> },
-    { key: "tickets", label: "Support", icon: <LifeBuoy size={20} aria-hidden /> },
+    { key: "customers", label: "Users", icon: <Users size={20} aria-hidden /> },
+    { key: "tickets", label: "Support Tickets", icon: <LifeBuoy size={20} aria-hidden />, badge: openTickets },
     { key: "statistics", label: "Statistics", icon: <BarChart3 size={20} aria-hidden /> },
-    { key: "top-providers", label: "Top Providers", icon: <Trophy size={20} aria-hidden /> },
-    { key: "settings", label: "General", icon: <Settings2 size={20} aria-hidden />, group: "Setup" },
+    { key: "services", label: "Services", icon: <Layers size={20} aria-hidden />, group: "Sell" },
     { key: "providers", label: "Providers", icon: <Plug size={20} aria-hidden /> },
-    { key: "payments", label: "Payment Methods", icon: <Wallet size={20} aria-hidden /> },
-    { key: "appearance", label: "Design", icon: <Palette size={20} aria-hidden /> },
-    { key: "managers", label: "Managers", icon: <UserCog size={20} aria-hidden /> },
-    { key: "language", label: "Language", icon: <Languages size={20} aria-hidden /> },
-    { key: "support-faq", label: "Support & FAQ", icon: <MessageSquare size={20} aria-hidden /> },
-    { key: "integrations", label: "Integrations", icon: <Blocks size={20} aria-hidden /> },
-    { key: "notifications", label: "Notifications", icon: <BellRing size={20} aria-hidden /> },
-    { key: "coupons", label: "Promocodes", icon: <TicketPercent size={20} aria-hidden />, group: "Grow" },
-    { key: "popups", label: "Pop-ups", icon: <Megaphone size={20} aria-hidden /> },
-    { key: "announce", label: "Announcements", icon: <Megaphone size={20} aria-hidden /> },
-    { key: "child-panels", label: "Child Panels", icon: <Store size={20} aria-hidden /> },
-    { key: "pages", label: "Pages", icon: <FileText size={20} aria-hidden /> },
-    { key: "domain", label: "Domain", icon: <Globe size={20} aria-hidden /> },
-    { key: "wallet", label: "My Wallet / Commission", icon: <Wallet size={20} aria-hidden />, group: "Money & API" },
+    { key: "top-providers", label: "Top Providers", icon: <Trophy size={20} aria-hidden /> },
     { key: "drip", label: "Drip-feed", icon: <Repeat size={20} aria-hidden /> },
+    { key: "coupons", label: "Promocodes", icon: <TicketPercent size={20} aria-hidden /> },
+    { key: "payments", label: "Payment Methods", icon: <Wallet size={20} aria-hidden />, group: "Money" },
+    { key: "transactions", label: "Transactions", icon: <ListOrdered size={20} aria-hidden />, badge: pendingTx },
+    { key: "wallet", label: "My Wallet / Commission", icon: <Wallet size={20} aria-hidden /> },
+    { key: "settings", label: "General", icon: <Settings2 size={20} aria-hidden />, group: "Panel setup" },
+    { key: "appearance", label: "Design", icon: <Palette size={20} aria-hidden /> },
+    { key: "domain", label: "Domain", icon: <Globe size={20} aria-hidden /> },
+    { key: "language", label: "Language & Currency", icon: <Languages size={20} aria-hidden /> },
+    { key: "pages", label: "Pages", icon: <FileText size={20} aria-hidden /> },
+    { key: "announce", label: "Announcements", icon: <Megaphone size={20} aria-hidden /> },
+    { key: "popups", label: "Pop-ups", icon: <Megaphone size={20} aria-hidden /> },
+    { key: "support-faq", label: "Support & FAQ", icon: <MessageSquare size={20} aria-hidden /> },
+    { key: "integrations", label: "Integrations", icon: <Blocks size={20} aria-hidden />, group: "Connect" },
+    { key: "notifications", label: "Notifications", icon: <BellRing size={20} aria-hidden /> },
     { key: "api", label: "API Settings", icon: <Code2 size={20} aria-hidden /> },
-  ];
-  return (
+    { key: "managers", label: "Managers", icon: <UserCog size={20} aria-hidden /> },
+    { key: "child-panels", label: "Child Panels", icon: <Store size={20} aria-hidden /> },
+  ];  return (
     <div>
       <Shell title={`${tenant.name} admin`} tenant={tenant}
-        subtitle={`${tenant.address} · Plan ${tenant.plan_id} · Free to sell · Platform balance ${money(tenant.platform_balance)}`}
+        subtitle={`${tenant.address} · Free · Balance ${money(tenant.platform_balance)}`}
         nav={nav} tab={tab} setTab={setTab}
-        headerRight={<Link className="btn btn-sm" href={`/panel/${slug}`}><ExternalLink size={15} aria-hidden /> View panel</Link>}>
+        headerRight={<><AdminSearch go={setTab} /><Link className="btn btn-sm" href={`/panel/${slug}`}><ExternalLink size={15} aria-hidden /> View panel</Link></>}>
         <ImpersonationBanner info={data.impersonation} />
         {node}
         {tab === "dashboard" && <Dashboard data={data} go={setTab} />}
         {tab === "orders" && <Orders data={data} run={run} err={err} />}
         {tab === "customers" && <Customers data={data} run={run} err={err} />}
-        {tab === "payments" && <Payments data={data} run={run} err={err} />}
+        {tab === "payments" && <PaymentMethods data={data} run={run} err={err} />}
+        {tab === "transactions" && <Transactions data={data} run={run} err={err} />}
         {tab === "providers" && <Providers data={data} run={run} err={err} ok={ok} />}
         {tab === "services" && <Services data={data} run={run} err={err} />}
         {tab === "coupons" && <Coupons data={data} run={run} err={err} />}
@@ -87,6 +98,49 @@ export function Admin({ slug }: { slug: string }) {
 }
 type Run = (b: R, m?: string) => Promise<R>;
 
+/** Add/Edit gate: nothing open by default; button opens popup form. */
+function AddGate({ label, title, forceOpen, children }: {
+  label: string; title: string; forceOpen?: boolean; children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => { if (forceOpen) setOpen(true); }, [forceOpen]);
+  return (<>
+    <button type="button" className="btn btn-primary" onClick={() => setOpen(true)}>{label}</button>
+    {open && <Modal title={title} onClose={() => setOpen(false)}
+      footer={<button type="button" className="btn" onClick={() => setOpen(false)}>Close</button>}>
+      {children}
+    </Modal>}
+  </>);
+}
+const SEARCH_INDEX: [string, string, string][] = [
+  ["telegram bot alerts", "integrations", "Telegram Bot"], ["discord webhook", "integrations", "Discord Webhook"],
+  ["slack webhook", "integrations", "Slack Webhook"], ["google analytics ga4", "integrations", "Google Analytics"],
+  ["meta pixel facebook", "integrations", "Meta Pixel"], ["tiktok pixel", "integrations", "TikTok Pixel"],
+  ["smtp email", "integrations", "SMTP email"], ["whatsapp number", "integrations", "WhatsApp"],
+  ["easypaisa jazzcash payment method", "payments", "Payment Methods"], ["transactions approve payment", "transactions", "Transactions"],
+  ["logo branding theme design", "appearance", "Design & logo"], ["seo google title", "appearance", "SEO"],
+  ["add user customer balance", "customers", "Users"], ["add service price", "services", "Services"],
+  ["provider api key import", "providers", "Providers"], ["promocode coupon", "coupons", "Promocodes"],
+  ["domain subdomain dns", "domain", "Domain"], ["manager permissions", "managers", "Managers"],
+  ["child panel sell", "child-panels", "Child Panels"], ["wallet commission top up", "wallet", "My Wallet"],
+  ["announcement banner", "announce", "Announcements"], ["popup pop-up", "popups", "Pop-ups"],
+  ["faq canned replies support", "support-faq", "Support & FAQ"], ["language currency", "language", "Language & Currency"],
+  ["api key reseller", "api", "API Settings"], ["notifications matrix", "notifications", "Notifications"],
+  ["pages refund policy", "pages", "Pages"], ["statistics revenue profit", "statistics", "Statistics"],
+];
+function AdminSearch({ go }: { go: (t: string) => void }) {
+  const [q, setQ] = useState("");
+  const hits = q.trim() ? SEARCH_INDEX.filter(([k]) => k.includes(q.trim().toLowerCase())).slice(0, 8) : [];
+  return (<div className="admin-search">
+    <input className="input" style={{ minHeight: 38 }} aria-label="Search admin settings" placeholder="Search settings…"
+      value={q} onChange={(e) => setQ(e.target.value)} />
+    {hits.length > 0 && <div className="search-results" role="listbox">
+      {hits.map(([k, tab, label]) => <button key={k} role="option" aria-selected={false}
+        onClick={() => { go(tab); setQ(""); }}>{label}</button>)}
+    </div>}
+  </div>);
+}
+
 function Dashboard({ data, go }: { data: R; go: (t: string) => void }) {
   const st = data.stats ?? {};
   const profit = Number(st.revenue ?? 0) - Number(st.cost ?? 0);
@@ -94,11 +148,28 @@ function Dashboard({ data, go }: { data: R; go: (t: string) => void }) {
   const maxRev = Math.max(1, ...daily.map((d) => Number(d.revenue)));
   return (<div style={{ display: "grid", gap: 16 }}>
     <div className="grid grid-4">
-      {[["Deposits approved", money(st.deposits)], ["Revenue", money(st.revenue)], ["Provider cost", money(st.cost)], ["Gross profit", money(profit)],
-        ["Orders", st.orders ?? 0], ["Customers", st.customers ?? 0], ["Pending payments", st.pending_payments ?? 0], ["Open tickets", st.open_tickets ?? 0]].map(([k, v]) => (
-        <div key={String(k)} className="card"><div className="small muted">{k}</div><div className="stat-num">{String(v)}</div></div>
+      {([["Revenue", money(st.revenue), "statistics"], ["Gross profit", money(profit), "statistics"],
+        ["Orders", st.orders ?? 0, "orders"], ["Customers", st.customers ?? 0, "customers"],
+        ["Pending payments", st.pending_payments ?? 0, "transactions"], ["Open tickets", st.open_tickets ?? 0, "tickets"],
+        ["Deposits approved", money(st.deposits), "transactions"], ["Provider cost", money(st.cost), "providers"]] as [string, unknown, string][]).map(([k, v, tab]) => (
+        <button key={k} className="card" style={{ textAlign: "start", cursor: "pointer" }} onClick={() => go(tab)}>
+          <div className="small muted">{k}</div><div className="stat-num">{String(v)}</div></button>
       ))}
     </div>
+    {(() => {
+      const alerts: [string, string][] = [];
+      if (Number(st.pending_payments ?? 0) > 0) alerts.push([`${st.pending_payments} payment(s) waiting for approval`, "transactions"]);
+      if (Number(st.open_tickets ?? 0) > 0) alerts.push([`${st.open_tickets} open support ticket(s)`, "tickets"]);
+      (data.providers ?? []).forEach((pr: R) => {
+        if (pr.balance != null && Number(pr.balance) < Number(pr.low_balance_threshold ?? 5))
+          alerts.push([`Provider ${pr.name} balance is low (${money(pr.balance)})`, "providers"]);
+      });
+      if (data.wallet?.lowBalance) alerts.push(["Platform wallet is low — top up so commission can deduct", "wallet"]);
+      return alerts.length ? <div className="card"><h2 style={{ fontSize: "1.15rem", marginBottom: 8 }}>Needs attention</h2>
+        <div style={{ display: "grid", gap: 8 }}>{alerts.map(([label, tab]) => (
+          <button key={label} className="btn" style={{ justifyContent: "space-between" }} onClick={() => go(tab)}>
+            <span>{label}</span><span aria-hidden>→</span></button>))}</div></div> : null;
+    })()}
     <div className="card">
       <div className="spread">
         <div><div className="small muted">Your panel address (share this)</div>
@@ -174,7 +245,7 @@ function Orders({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
     sort === "charge" ? Number(b.charge) - Number(a.charge)
     : sort === "profit" ? (Number(b.charge) - Number(b.cost)) - (Number(a.charge) - Number(a.cost))
     : String(b.created_at).localeCompare(String(a.created_at)));
-  const pageRows = orders.slice(page * 25, page * 25 + 25);
+  const pageRows = orders.slice(page * 10, page * 10 + 10);
   const act = async (b: R, m: string) => { try { await run(b, m); } catch (e) { err(e); } };
   const providerServices: R[] = (data.services ?? []).filter((s: R) => s.provider_id && s.provider_service_id);
   return (<div className="card">
@@ -229,8 +300,7 @@ function Orders({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
               <button className="btn btn-sm btn-primary" onClick={() => act({ action: "a.order-complete", orderId: o.id }, "Order completed. Commission applied if your plan has one.")}>Mark completed</button>
               <button className="btn btn-sm" onClick={() => act({ action: "a.order-status", orderId: o.id, status: "in_progress" }, "Marked in progress.")}>In progress</button>
               {o.provider_order_id && <button className="btn btn-sm" onClick={() => act({ action: "a.order-sync", orderId: o.id }, "Status synced from provider.")}>Sync</button>}
-              <button className="btn btn-sm" onClick={() => confirm("Resend this order to its provider? Only do this after checking it did not already start there.") &&
-                act({ action: "a.order-resend", orderId: o.id }, "Order resent.")}>Resend</button>
+              <button className="btn btn-sm" onClick={() => void askConfirm("Resend this order to its provider? Only do this after checking it did not already start there.").then(ok => { if (ok) void act({ action: "a.order-resend", orderId: o.id }, "Order resent."); })}>Resend</button>
               <span className="row">
                 <select className="input" style={{ width: 220, minHeight: 36 }} aria-label="Change provider target service"
                   value={targets[o.id] ?? ""} onChange={(e) => setTargets({ ...targets, [o.id]: e.target.value })}>
@@ -238,8 +308,7 @@ function Orders({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
                   {providerServices.map((s) => <option key={s.id} value={s.id}>{s.name} (cost {money(s.cost_per_1000)})</option>)}
                 </select>
                 <button className="btn btn-sm" disabled={!targets[o.id]}
-                  onClick={() => confirm("Change provider and resend? Check the old provider first to avoid double delivery.") &&
-                    act({ action: "a.order-resend", orderId: o.id, targetServiceId: targets[o.id] }, "Order resent to the new provider.")}>Change + resend</button>
+                  onClick={() => void askConfirm("Change provider and resend? Check the old provider first to avoid double delivery.").then(ok => { if (ok) void act({ action: "a.order-resend", orderId: o.id, targetServiceId: targets[o.id] }, "Order resent to the new provider."); })}>Change + resend</button>
               </span>
               <span className="row">
                 <input className="input" style={{ width: 90, minHeight: 36 }} name="startCount" aria-label="Start count" inputMode="numeric"
@@ -255,11 +324,10 @@ function Orders({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
                   value={reasons[o.id] ?? ""} onChange={(e) => setReasons({ ...reasons, [o.id]: e.target.value })} placeholder="Refund reason…" />
                 <button className="btn btn-sm" onClick={() => act({ action: "a.order-partial", orderId: o.id, remains: Number(remains[o.id] || 0), reason: reasons[o.id] || "" }, "Partial refund sent for the remains.")}>Mark partial + refund</button>
               </span>
-              <button className="btn btn-sm btn-danger" onClick={() => confirm("Cancel and refund the full charge to the customer?") &&
-                act({ action: "a.order-cancel", orderId: o.id, reason: reasons[o.id] || "" }, "Order canceled and refunded.")}>Cancel + refund</button>
+              <button className="btn btn-sm btn-danger" onClick={() => void askConfirm("Cancel and refund the full charge to the customer?").then(ok => { if (ok) void act({ action: "a.order-cancel", orderId: o.id, reason: reasons[o.id] || "" }, "Order canceled and refunded."); })}>Cancel + refund</button>
             </>}
             {o.provider_order_id && <button className="btn btn-sm" onClick={async () => {
-              try { const r = await run({ action: "a.order-refill", orderId: o.id }); alert(`Refill: ${JSON.stringify(r.provider)}`); }
+              try { const r = await run({ action: "a.order-refill", orderId: o.id }); notify(`Refill: ${JSON.stringify(r.provider)}`); }
               catch (e) { err(e); }
             }}>Refill</button>}
           </div></td>
@@ -277,16 +345,17 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
   const all: R[] = data.customers ?? [];
   const customers = all.filter((c: R) =>
     (tab === "all" || c.status === tab) && `${c.name} ${c.email}`.toLowerCase().includes(search.toLowerCase()));
-  const pageRows = customers.slice(page * 25, page * 25 + 25);
+  const pageRows = customers.slice(page * 10, page * 10 + 10);
   const act = async (b: R, m: string) => { try { const r = await run(b, m); return r; } catch (e) { err(e); } };
   const toggle = (id: string) => setSelected(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   return (<div style={{ display: "grid", gap: 16 }}>
-    <form className="card" onSubmit={async (e) => {
+    <PageHead title="Users" desc="Your panel customers. Add a user, adjust balance, or manage access."
+      action={<AddGate label="+ Add user" title="Add user">
+    <form onSubmit={async (e) => {
       e.preventDefault();
       const r = await act({ action: "a.customer-add", ...add, balance: Number(add.balance), discountPct: Number(add.discountPct) }, "Customer added.");
-      if (r) { if (r.message) alert(r.message); setAdd({ name: "", email: "", password: "", balance: "0", discountPct: "0" }); }
+      if (r) { if (r.message) notify(r.message); setAdd({ name: "", email: "", password: "", balance: "0", discountPct: "0" }); }
     }}>
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 10 }}>Add user</h2>
       <div className="grid grid-3">
         <Field label="Name"><input className="input" name="name" required value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} /></Field>
         <Field label="Email"><input className="input" type="email" name="email" required value={add.email} onChange={(e) => setAdd({ ...add, email: e.target.value })} /></Field>
@@ -295,7 +364,7 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
         <Field label="Discount %"><input className="input" name="discountPct" inputMode="decimal" value={add.discountPct} onChange={(e) => setAdd({ ...add, discountPct: e.target.value })} /></Field>
         <div style={{ alignSelf: "end", marginBottom: 14 }}><button className="btn btn-primary">Add user</button></div>
       </div>
-    </form>
+    </form></AddGate>} />
     <div className="card">
       <div className="row" role="tablist" aria-label="User status" style={{ marginBottom: 12 }}>
         {[["all", "All users"], ["active", "Active"], ["suspended", "Banned"]].map(([v, label]) => (
@@ -310,8 +379,7 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
       {selected.length > 0 && <div className="toast">
         <strong>{selected.length} selected.</strong>
         <div className="row" style={{ marginTop: 10 }}>
-          <button className="btn btn-sm btn-danger" onClick={() => confirm(`Ban ${selected.length} users?`) &&
-            act({ action: "a.customers-bulk", customerIds: selected, bulkAction: "ban" }, "Users banned.")}>Bulk ban</button>
+          <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Ban ${selected.length} users?`).then(ok => { if (ok) void act({ action: "a.customers-bulk", customerIds: selected, bulkAction: "ban" }, "Users banned."); })}>Bulk ban</button>
           <button className="btn btn-sm" onClick={() => act({ action: "a.customers-bulk", customerIds: selected, bulkAction: "unban" }, "Users unbanned.")}>Bulk unban</button>
           <input className="input" style={{ width: 180, minHeight: 36 }} name="bulkTitle" aria-label="Bulk message title"
             value={bulkMsg.title} onChange={(e) => setBulkMsg({ ...bulkMsg, title: e.target.value })} placeholder="Message title…" />
@@ -319,7 +387,7 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
             value={bulkMsg.body} onChange={(e) => setBulkMsg({ ...bulkMsg, body: e.target.value })} placeholder="Message…" />
           <button className="btn btn-sm btn-primary" onClick={async () => {
             const r = await act({ action: "a.customers-bulk", customerIds: selected, bulkAction: "message", ...bulkMsg }, "Message sent.");
-            if (r?.message) alert(r.message);
+            if (r?.message) notify(r.message);
           }}>Bulk message / email</button>
         </div>
         <div className="small muted" style={{ marginTop: 6 }}>Email sends only when SMTP is saved in Integrations; in-app always sends.</div>
@@ -348,19 +416,19 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
               </div></td>
               <td><div className="row">
                 <button className="btn btn-sm" onClick={async () => {
-                  if (!confirm(`Login as ${c.email}? Audit-logged; use Stop banner to return.`)) return;
+                  if (!(await askConfirm(`Login as ${c.email}? Audit-logged; use Stop banner to return.`))) return;
                   const r = await act({ action: "a.customer-login-as", customerId: c.id }, "Opening customer view…");
                   if (r?.redirect) location.href = r.redirect;
                 }}>Login as user</button>
                 <button className="btn btn-sm" onClick={async () => {
-                  if (!confirm(`Reset password for ${c.email}? A temporary password will be shown once.`)) return;
+                  if (!(await askConfirm(`Reset password for ${c.email}? A temporary password will be shown once.`))) return;
                   const r = await act({ action: "a.customer-reset-password", customerId: c.id }, "Password reset.");
-                  if (r?.message) alert(r.message);
+                  if (r?.message) notify(r.message);
                 }}>Reset password</button>
-                <button className="btn btn-sm" onClick={() => confirm(`Disable API key for ${c.email}?`) && act({ action: "a.customer-api-reset", customerId: c.id }, "API key disabled.")}>Reset API key</button>
+                <button className="btn btn-sm" onClick={() => void askConfirm(`Disable API key for ${c.email}?`).then(ok => { if (ok) void act({ action: "a.customer-api-reset", customerId: c.id }, "API key disabled."); })}>Reset API key</button>
               </div></td>
               <td>{c.status === "active"
-                ? <button className="btn btn-sm btn-danger" onClick={() => confirm(`Ban ${c.email}? Sessions and API key are disabled.`) && act({ action: "a.customer-status", customerId: c.id, status: "suspended" }, "User banned.")}>Ban</button>
+                ? <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Ban ${c.email}? Sessions and API key are disabled.`).then(ok => { if (ok) void act({ action: "a.customer-status", customerId: c.id, status: "suspended" }, "User banned."); })}>Ban</button>
                 : <button className="btn btn-sm" onClick={() => act({ action: "a.customer-status", customerId: c.id, status: "active" }, "User unbanned.")}>Unban</button>}</td>
             </tr>;
           })}</tbody></table></div>)}
@@ -369,16 +437,14 @@ function Customers({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
   </div>);
 }
 
-function Payments({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
+function Transactions({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const [filter, setFilter] = useState("all"); const [search, setSearch] = useState(""); const [page, setPage] = useState(0);
   const act = async (b: R, m: string) => { try { await run(b, m); } catch (e) { err(e); } };
   const all: R[] = data.payments ?? [];
   const payments = all.filter((p: R) =>
     (filter === "all" || p.status === filter) && `${p.customer_email} ${p.method} ${p.proof}`.toLowerCase().includes(search.toLowerCase()));
-  return (<div style={{ display: "grid", gap: 16 }}>
-    <PaymentMethods data={data} run={run} err={err} />
-    <div className="card">
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Transactions</h2>
+  return (<div className="card">
+      <PageHead title="Transactions" desc="Customer payments. Manual: check proof in your Easypaisa/JazzCash/bank app, then approve. Gateway payments credit automatically." />
       <p className="muted small">Manual: check proof against your Easypaisa/JazzCash/bank app, then approve. Gateway payments credit automatically by verified webhook. Approval credits exactly once.</p>
       <div className="grid grid-3">
         <Field label="Search transactions"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Customer, method, proof…" /></Field>
@@ -393,7 +459,7 @@ function Payments({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
       </div>
       {payments.length === 0 ? <Empty title="No payments here." /> : (
         <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Customer</th><th>Method / proof</th><th>Amount</th><th>Status</th><th></th></tr></thead>
-          <tbody>{payments.slice(page * 25, page * 25 + 25).map((p: R) => <tr key={p.id}>
+          <tbody>{payments.slice(page * 10, page * 10 + 10).map((p: R) => <tr key={p.id}>
             <td>{dateStr(p.created_at)}</td><td>{p.customer_email}</td>
             <td><strong>{p.method}</strong>{p.gateway && p.gateway !== "manual" ? <span className="chip" style={{ marginLeft: 6 }}>{p.gateway}</span> : null}
               <div className="small muted" style={{ overflowWrap: "anywhere" }}>{p.proof}</div>
@@ -401,12 +467,11 @@ function Payments({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
             <td className="tnum">{money(p.amount)}{Number(p.fee_amount) > 0 && <div className="small muted">fee {money(p.fee_amount)}</div>}</td>
             <td><StatusChip status={p.status} /></td>
             <td>{p.status === "pending" && <div className="row">
-              <button className="btn btn-sm btn-primary" onClick={() => confirm(`Approve ${money(p.amount)} for ${p.customer_email}?`) && act({ action: "a.payment-approve", paymentId: p.id }, "Payment approved and credited.")}>Approve</button>
+              <button className="btn btn-sm btn-primary" onClick={() => void askConfirm(`Approve ${money(p.amount)} for ${p.customer_email}?`).then(ok => { if (ok) void act({ action: "a.payment-approve", paymentId: p.id }, "Payment approved and credited."); })}>Approve</button>
               <button className="btn btn-sm btn-danger" onClick={() => act({ action: "a.payment-reject", paymentId: p.id }, "Payment rejected.")}>Reject</button>
             </div>}</td>
           </tr>)}</tbody></table></div>)}
       <Pager page={page} setPage={setPage} total={payments.length} />
-    </div>
   </div>);
 }
 function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) => void; ok: (t: string) => void }) {
@@ -420,13 +485,16 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
   const [settings, setSettings] = useState<Record<string, { priority: string; low: string }>>({});
   const [markup, setMarkup] = useState(String(data.tenant.markup_pct ?? 30));
   const act = async (b: R, m?: string) => { try { return await run(b, m); } catch (e) { err(e); } };
+  const [page, setPage] = useState(0); const [logPage, setLogPage] = useState(0);
+  const providers: R[] = data.providers ?? [];
   return (<div style={{ display: "grid", gap: 16 }}>
-    <form className="card" onSubmit={async (e) => {
+    <PageHead title="Providers" desc="Connect SMM API v2 providers, import their services, watch balances."
+      action={<AddGate label="+ Add provider" title="Add a provider">
+    <form onSubmit={async (e) => {
       e.preventDefault();
       const r = await act({ action: "a.provider-add", ...form, priority: Number(form.priority), lowBalanceThreshold: Number(form.lowBalanceThreshold) }, "Provider saved. Key is encrypted. Now press Test, then Import.");
       if (r) setForm({ name: "", url: "", key: "", priority: "100", lowBalanceThreshold: "5" });
     }}>
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Add a provider</h2>
       <p className="muted small">Standard SMM API v2: your provider&apos;s API URL (usually ends in <code>/api/v2</code>) and API key from their panel. The key is encrypted with AES-256-GCM and never shown again.</p>
       <div className="grid grid-3">
         <Field label="Provider name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Example: MyProvider…" /></Field>
@@ -436,12 +504,12 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
         <Field label="Low-balance alert below (USD)"><input className="input" name="lowBalanceThreshold" inputMode="decimal" value={form.lowBalanceThreshold} onChange={(e) => setForm({ ...form, lowBalanceThreshold: e.target.value })} /></Field>
       </div>
       <button className="btn btn-primary">Save provider</button>
-    </form>
+    </form></AddGate>} />
     <div className="card">
       <div className="spread"><h3 style={{ fontSize: "1.2rem" }}>Connected providers</h3>
         <label className="small">Import markup %{" "}
           <input className="input" style={{ width: 90, minHeight: 36, display: "inline-block" }} name="markup" inputMode="decimal" value={markup} onChange={(e) => setMarkup(e.target.value)} /></label></div>
-      {(data.providers ?? []).length === 0 ? <Empty title="No provider yet." /> : data.providers.map((p: R) => (
+      {providers.length === 0 ? <Empty title="No provider yet." body="Tap + Add provider, paste the API URL and key, then Test and Import." /> : providers.slice(page * 10, page * 10 + 10).map((p: R) => (
         <div key={p.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "12px 0" }}>
           <div><strong>{p.name}</strong> <StatusChip status={p.status} />
             <div className="small muted" style={{ overflowWrap: "anywhere" }}>{p.url}</div>
@@ -465,18 +533,19 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
             {p.status === "active"
               ? <button className="btn btn-sm" onClick={() => act({ action: "a.provider-toggle", providerId: p.id, status: "disabled" }, "Provider disabled. New orders will stay pending for manual handling.")}>Disable</button>
               : <button className="btn btn-sm" onClick={() => act({ action: "a.provider-toggle", providerId: p.id, status: "active" }, "Provider enabled.")}>Enable</button>}
-            <button className="btn btn-sm btn-danger" onClick={() => confirm(`Delete provider ${p.name}? Imported services stay, but stop auto-submitting.`) && act({ action: "a.provider-delete", providerId: p.id }, "Provider deleted.")}>Delete</button>
+            <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete provider ${p.name}? Imported services stay, but stop auto-submitting.`).then(ok => { if (ok) void act({ action: "a.provider-delete", providerId: p.id }, "Provider deleted."); })}>Delete</button>
           </div>
         </div>))}
+      <Pager page={page} setPage={setPage} total={providers.length} />
     </div>
-    <div className="card">
-      <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Provider API log</h3>
+    <Collapsible title="Provider API log" summary={`${(data.providerLogs ?? []).length} recent calls`}>
       {(data.providerLogs ?? []).length === 0 ? <Empty title="No provider calls logged yet." /> : (
         <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Action</th><th>Status</th><th>Detail</th></tr></thead>
-          <tbody>{data.providerLogs.slice(0, 50).map((l: R) => <tr key={l.id}>
+          <tbody>{data.providerLogs.slice(logPage * 10, logPage * 10 + 10).map((l: R) => <tr key={l.id}>
             <td>{dateStr(l.created_at)}</td><td>{l.action}</td><td><StatusChip status={l.status === "ok" ? "active" : "failed"} /></td>
             <td className="small muted">{l.detail}</td></tr>)}</tbody></table></div>)}
-    </div>
+      <Pager page={logPage} setPage={setLogPage} total={(data.providerLogs ?? []).length} />
+    </Collapsible>
   </div>);
 }
 
@@ -492,12 +561,12 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
   const act = async (b: R, m: string) => { try { await run(b, m); return true; } catch (e) { err(e); return false; } };
   const services: R[] = (data.services ?? []).filter((s: R) => `${s.name} ${s.category}`.toLowerCase().includes(search.toLowerCase()));
   return (<div style={{ display: "grid", gap: 16 }}>
-    <div className="grid grid-2" style={{ alignItems: "start" }}>
-      <form className="card" onSubmit={async (e) => {
+    <PageHead title="Services" desc="What customers can buy. Import from a provider or add your own."
+      action={<AddGate label="+ Add service" title={form.serviceId ? "Edit service" : "Add a service"} forceOpen={Boolean(form.serviceId)}>
+      <form onSubmit={async (e) => {
         e.preventDefault();
         if (await act({ action: "a.service-save", ...form }, form.serviceId ? "Service updated." : "Service added.")) setForm(empty);
       }}>
-        <h2 style={{ fontSize: "1.3rem", marginBottom: 12 }}>{form.serviceId ? "Edit service" : "Add a service"}</h2>
         <Field label="Name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Instagram Followers — Real-looking…" /></Field>
         <div className="grid grid-2">
           <Field label="Category"><select className="input" name="categoryId" value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })}>
@@ -547,10 +616,9 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
         </div>
         <div className="row"><button className="btn btn-primary">{form.serviceId ? "Save service" : "Add service"}</button>
           {form.serviceId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
-      </form>
-      <div style={{ display: "grid", gap: 16 }}>
-        <form className="card" onSubmit={async (e) => { e.preventDefault(); if (await act({ action: "a.category-add", name: catName }, "Category added.")) setCatName(""); }}>
-          <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Categories</h3>
+      </form></AddGate>} />
+      <Collapsible title="Categories" summary={`${(data.categories ?? []).length} categories`}>
+        <form onSubmit={async (e) => { e.preventDefault(); if (await act({ action: "a.category-add", name: catName }, "Category added.")) setCatName(""); }}>
           <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
             {(data.categories ?? []).map((c: R, i: number) => (
               <div key={c.id} className="spread">
@@ -563,7 +631,7 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
                     onClick={() => { const ids = data.categories.map((x: R) => x.id); [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]];
                       void act({ action: "a.category-reorder", categoryIds: ids }, "Category order saved."); }}>↓</button>
                   <button type="button" className="btn btn-sm btn-danger"
-                    onClick={() => confirm(`Delete category ${c.name}? Services keep working without a category.`) && act({ action: "a.category-delete", categoryId: c.id }, "Category deleted.")}>Delete</button>
+                    onClick={() => void askConfirm(`Delete category ${c.name}? Services keep working without a category.`).then(ok => { if (ok) void act({ action: "a.category-delete", categoryId: c.id }, "Category deleted."); })}>Delete</button>
                 </span>
               </div>
             ))}
@@ -571,16 +639,16 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
           <div className="row"><input className="input" style={{ flex: 1, minWidth: 160 }} name="category" value={catName} onChange={(e) => setCatName(e.target.value)} placeholder="New category…" required />
             <button className="btn">Add</button></div>
         </form>
-        <div className="card">
-          <h3 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Bulk markup</h3>
+      </Collapsible>
+      <Collapsible title="Bulk markup" summary="Re-price every service with a cost">
+        <div>
           <p className="muted small">Re-price every service that has a cost: selling price = cost × (1 + markup%).</p>
           <div className="row">
             <input className="input" style={{ width: 110 }} name="markup" aria-label="Markup percent" inputMode="decimal" value={markup} onChange={(e) => setMarkup(e.target.value)} />
-            <button className="btn" onClick={() => confirm(`Apply ${markup}% markup to all services with a cost?`) && act({ action: "a.bulk-markup", markup: Number(markup) }, "Prices updated.")}>Apply to all</button>
+            <button className="btn" onClick={() => void askConfirm(`Apply ${markup}% markup to all services with a cost?`).then(ok => { if (ok) void act({ action: "a.bulk-markup", markup: Number(markup) }, "Prices updated."); })}>Apply to all</button>
           </div>
         </div>
-      </div>
-    </div>
+      </Collapsible>
     <div className="card">
       <div className="grid grid-2">
         <Field label="Search services"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Service or category…" /></Field>
@@ -607,7 +675,7 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
       </div>}
       {services.length === 0 ? <Empty title="No services yet." body="Import from a provider or add one above." /> : (
         <div className="tbl-wrap"><table className="tbl"><thead><tr><th></th><th>Service</th><th>Price / cost / profit</th><th>Min–Max</th><th>Status</th><th></th></tr></thead>
-          <tbody>{services.slice(page * 25, page * 25 + 25).map((s) => <tr key={s.id}>
+          <tbody>{services.slice(page * 10, page * 10 + 10).map((s) => <tr key={s.id}>
             <td><input type="checkbox" aria-label={`Select ${s.name}`} checked={selected.includes(s.id)}
               onChange={() => setSelected(selected.includes(s.id) ? selected.filter((x) => x !== s.id) : [...selected, s.id])} /></td>
             <td><strong>{s.name}</strong><div className="small muted">{s.category || "—"} · {s.service_type || s.kind}{s.provider_service_id ? ` · provider #${s.provider_service_id}` : ""}
@@ -620,7 +688,7 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
               {s.status === "active"
                 ? <button className="btn btn-sm" onClick={() => act({ action: "a.service-toggle", serviceId: s.id, status: "disabled" }, "Service hidden from customers.")}>Disable</button>
                 : <button className="btn btn-sm" onClick={() => act({ action: "a.service-toggle", serviceId: s.id, status: "active" }, "Service is live again.")}>Enable</button>}
-              <button className="btn btn-sm btn-danger" onClick={() => confirm(`Delete service ${s.name}?`) && act({ action: "a.service-delete", serviceId: s.id }, "Service deleted.")}>Delete</button>
+              <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete service ${s.name}?`).then(ok => { if (ok) void act({ action: "a.service-delete", serviceId: s.id }, "Service deleted."); })}>Delete</button>
             </div></td></tr>)}</tbody></table></div>)}
       <Pager page={page} setPage={setPage} total={services.length} />
     </div>
@@ -632,14 +700,16 @@ function Coupons({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
   const empty = { code: "", kind: "balance", amount: "1", percent: "0", minAmount: "0", expiresAt: "", maxUses: "100", maxPerUser: "1", firstDepositOnly: false };
   const [form, setForm] = useState<R>(empty);
   const act = async (b: R, m: string) => { try { await run(b, m); return true; } catch (e) { err(e); return false; } };
-  return (<div className="grid grid-2" style={{ alignItems: "start" }}>
-    <form className="card" onSubmit={async (e) => {
+  const [page, setPage] = useState(0);
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Promocodes" desc="Balance coupons and deposit bonuses for your customers."
+      action={<AddGate label="+ Create promocode" title="Create promocode">
+    <form onSubmit={async (e) => {
       e.preventDefault();
       if (await act({ action: "a.coupon-add", ...form, amount: Number(form.amount), percent: Number(form.percent),
         minAmount: Number(form.minAmount), maxUses: Number(form.maxUses), maxPerUser: Number(form.maxPerUser),
         expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : "" }, "Promocode created.")) setForm(empty);
     }}>
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 12 }}>Create promocode</h2>
       <p className="muted small"><strong>Balance coupon</strong> credits wallet when redeemed in Add funds.
         <strong> Deposit bonus</strong> is entered during Add funds and credits on approval (percent or fixed).</p>
       <Field label="Code"><input className="input" name="code" spellCheck={false} required value={form.code}
@@ -661,9 +731,9 @@ function Coupons({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
         First deposit only
       </label>
       <button className="btn btn-primary">Create promocode</button>
-    </form>
-    <div className="card"><h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Promocodes</h3>
-      {(data.coupons ?? []).length === 0 ? <Empty title="No promocodes yet." /> : data.coupons.map((c: R) => (
+    </form></AddGate>} />
+    <div className="card">
+      {(data.coupons ?? []).length === 0 ? <Empty title="No promocodes yet." body="Tap + Create promocode to make your first coupon." /> : (data.coupons as R[]).slice(page * 10, page * 10 + 10).map((c: R) => (
         <div key={c.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
           <div><strong><code>{c.code}</code></strong>
             <div className="small muted tnum">{c.kind === "deposit_bonus"
@@ -678,6 +748,7 @@ function Coupons({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
             : <button className="btn btn-sm" onClick={() => act({ action: "a.coupon-toggle", couponId: c.id, status: "active" }, "Promocode enabled.")}>Enable</button>}
           <button className="btn btn-sm btn-danger" onClick={() => act({ action: "a.coupon-delete", couponId: c.id }, "Promocode deleted.")}>Delete</button></span>
         </div>))}
+      <Pager page={page} setPage={setPage} total={(data.coupons ?? []).length} />
     </div>
   </div>);
 }
@@ -685,6 +756,7 @@ function Coupons({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
 function Tickets({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState("all"); const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
   const msgs: R[] = data.ticketMessages ?? [];
   const act = async (b: R, m: string) => { try { await run(b, m); } catch (e) { err(e); } };
   const tickets: R[] = (data.tickets ?? []).filter((t: R) =>
@@ -700,7 +772,7 @@ function Tickets({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
       </select></Field>
     </div></div>
     {tickets.length === 0 ? <div className="card"><Empty title="No tickets here." body="Customer support requests appear here." /></div> :
-    tickets.map((t: R) => (
+    tickets.slice(page * 10, page * 10 + 10).map((t: R) => (
       <article key={t.id} className="card">
         <div className="spread"><div><strong>{t.subject}</strong>
           <div className="small muted">{t.customer_email} · {dateStr(t.created_at)}</div></div>
@@ -731,6 +803,7 @@ function Tickets({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
         </>}
       </article>
     ))}
+    <Pager page={page} setPage={setPage} total={tickets.length} />
   </div>);
 }
 function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) => void; ok: (t: string) => void }) {
@@ -740,23 +813,11 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
     guestOrderEnabled: Boolean(t.guest_order_enabled), referralBonusPct: String(t.referral_bonus_pct ?? "0"), lowBalanceThreshold: String(t.low_balance_threshold ?? "2") });
   const act = async (b: R, m?: string) => { try { return await run(b, m); } catch (e) { err(e); } };
   return (<div style={{ display: "grid", gap: 16 }}>
-    <form className="card" onSubmit={async (e) => { e.preventDefault(); await act({ action: "a.settings", ...form }, "Settings saved. Refresh the panel to see the new look."); }}>
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 14 }}>Panel settings</h2>
+    <PageHead title="General" desc="Panel identity and selling rules. Theme lives in Design, WhatsApp/Telegram in Integrations, language in Language & Currency." />
+    <Collapsible title="Panel identity & selling rules" summary={form.name}>
+    <form onSubmit={async (e) => { e.preventDefault(); await act({ action: "a.settings", ...form }, "Settings saved. Refresh the panel to see the new look."); }}>
       <div className="grid grid-2">
         <Field label="Panel name"><input className="input" name="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-        <Field label="Theme"><select className="input" name="theme" value={form.theme} onChange={(e) => {
-          const theme = THEMES.find((x) => x.slug === e.target.value);
-          setForm({ ...form, theme: e.target.value, accent: theme?.accent ?? form.accent });
-        }}>{THEMES.map((x) => <option key={x.slug} value={x.slug}>{x.name}</option>)}</select></Field>
-        <Field label="Accent colour"><input className="input" type="color" name="accent" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })} style={{ padding: 4 }} /></Field>
-        <Field label="Language"><select className="input" name="language" value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value })}>
-          <option value="en">English</option><option value="ur">Urdu (RTL)</option><option value="ar">Arabic (RTL)</option>
-          <option value="hi">Hindi</option><option value="es">Spanish</option><option value="fr">French</option>
-          <option value="de">German</option><option value="pt">Portuguese</option><option value="tr">Turkish</option><option value="id">Indonesian</option></select></Field>
-        <Field label="Default display currency"><select className="input" name="currency" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })}>
-          {CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
-        <Field label="WhatsApp number"><input className="input" name="whatsapp" value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} placeholder="923001234567…" /></Field>
-        <Field label="Telegram username"><input className="input" name="telegram" value={form.telegram} onChange={(e) => setForm({ ...form, telegram: e.target.value })} placeholder="@yourpanel…" /></Field>
         <Field label="Minimum deposit (USD)"><input className="input" name="minDeposit" inputMode="decimal" value={form.minDeposit} onChange={(e) => setForm({ ...form, minDeposit: e.target.value })} /></Field>
         <Field label="Panel address"><input className="input" value={t.address} disabled /></Field>
         <Field label="Referral bonus % of deposits"><input className="input" name="referralBonusPct" inputMode="decimal" value={form.referralBonusPct} onChange={(e) => setForm({ ...form, referralBonusPct: e.target.value })} /></Field>
@@ -771,7 +832,7 @@ function Settings({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown)
         <textarea className="input" name="paymentDetails" value={form.paymentDetails} onChange={(e) => setForm({ ...form, paymentDetails: e.target.value })} /></Field>
       <button className="btn btn-primary">Save settings</button>
     </form>
-    <div className="card"><p className="muted" style={{ margin: 0 }}>Subdomain, custom domain and DNS records live in the <strong>Domain</strong> tab. Theme, landing layout and hero text live in <strong>Design</strong>. WhatsApp, Telegram and analytics live in <strong>Integrations</strong>.</p></div>
+    </Collapsible>
   </div>);
 }
 
@@ -785,8 +846,11 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
   const [webhookUrl, setWebhookUrl] = useState("");
   const act = async (b: R, m: string) => { try { const r = await run(b, m); return r; } catch (e) { err(e); } };
   const gateway = form.gateway;
-  return (<div className="grid grid-2" style={{ alignItems: "start" }}>
-    <form className="card" onSubmit={async (e) => {
+  const [page, setPage] = useState(0);
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Payment Methods" desc="How customers add funds. Manual proof methods or instant gateways with your own keys."
+      action={<AddGate label="+ Add payment method" title={form.methodId ? "Edit payment method" : "Add payment method"} forceOpen={Boolean(form.methodId)}>
+    <form onSubmit={async (e) => {
       e.preventDefault();
       const r = await act({ action: "a.payment-method-save", ...form,
         minAmount: Number(form.minAmount), maxAmount: Number(form.maxAmount),
@@ -794,7 +858,6 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         form.methodId ? "Payment method updated." : "Payment method added. Customers see it in Add funds.");
       if (r) { if (r.webhookUrl) setWebhookUrl(r.webhookUrl); setForm(empty); }
     }}>
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>{form.methodId ? "Edit payment method" : "Add payment method"}</h2>
       <p className="muted small">Manual: Easypaisa/JazzCash/bank/crypto proof + your approval.
         Gateway: customer pays on Stripe/PayPal/NOWPayments, verified webhook credits exactly once. Paste your own keys here — encrypted, never shown again.</p>
       <div className="grid grid-2">
@@ -852,10 +915,9 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         <div className="row" style={{ marginTop: 6 }}><code style={{ overflowWrap: "anywhere" }}>{webhookUrl}</code><CopyBtn text={webhookUrl} /></div></div>}
       <div className="row"><button className="btn btn-primary">{form.methodId ? "Save method" : "Add method"}</button>
         {form.methodId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
-    </form>
+    </form></AddGate>} />
     <div className="card">
-      <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Your payment methods</h3>
-      {(data.paymentMethods ?? []).length === 0 ? <Empty title="No methods yet." /> : data.paymentMethods.map((m: R) => (
+      {(data.paymentMethods ?? []).length === 0 ? <Empty title="No methods yet." body="Tap + Add payment method — Easypaisa, JazzCash, bank or a gateway." /> : (data.paymentMethods as R[]).slice(page * 10, page * 10 + 10).map((m: R) => (
         <div key={m.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
           <div style={{ minWidth: 0 }}><span className="row" style={{ gap: 10 }}>{m.logo_url ? <img src={m.logo_url} alt="" className="pay-logo" /> : <SocialBadge name={m.name} size={40} />}<strong>{m.name}</strong></span> <StatusChip status={m.status} />
             <span className="chip" style={{ marginLeft: 6 }}>{m.gateway || "manual"}{m.gateway && m.gateway !== "manual" ? (m.gateway_configured ? " · keys saved" : " · keys missing") : ""}</span>
@@ -868,20 +930,22 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
               instructions: m.instructions || "", minAmount: String(m.min_amount), maxAmount: String(m.max_amount ?? 0),
               bonusPct: String(m.bonus_pct), feePct: String(m.fee_pct ?? 0), countries: m.countries || "",
               status: m.status, gateway: m.gateway || "manual", mode: m.gateway_mode || "sandbox", logoUrl: m.logo_url || "" })}>Edit</button>
-            <button className="btn btn-sm btn-danger" onClick={() => confirm(`Delete ${m.name}?`) && act({ action: "a.payment-method-delete", methodId: m.id }, "Method deleted.")}>Delete</button>
+            <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete ${m.name}?`).then(ok => { if (ok) void act({ action: "a.payment-method-delete", methodId: m.id }, "Method deleted."); })}>Delete</button>
           </div>
         </div>))}
+      <Pager page={page} setPage={setPage} total={(data.paymentMethods ?? []).length} />
     </div>
   </div>);
 }
 function DripAdmin({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
+  const [page, setPage] = useState(0);
   const act = async (b: R, m: string) => { try { await run(b, m); } catch (e) { err(e); } };
   return (<div className="card">
     <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Drip-feed &amp; subscriptions</h2>
     <p className="muted small">Each run becomes a normal order and is charged when it starts. Runs process from the platform scheduler; pause or cancel any drip-feed here.</p>
     {(data.dripOrders ?? []).length === 0 ? <Empty title="No drip-feed orders yet." body="Customers create them from the Drip-feed tab or API runs parameter." /> : (
       <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Customer</th><th>Service</th><th>Progress</th><th>Next run</th><th>Status</th><th></th></tr></thead>
-        <tbody>{data.dripOrders.map((d: R) => <tr key={d.id}>
+        <tbody>{(data.dripOrders as R[]).slice(page * 10, page * 10 + 10).map((d: R) => <tr key={d.id}>
           <td>{d.customer_email}<div className="small muted" style={{ overflowWrap: "anywhere" }}>{d.link}</div></td>
           <td>{d.service_name}</td>
           <td className="tnum">{d.delivered_quantity}/{d.total_quantity} · run {d.completed_runs}/{d.runs} · every {d.interval_minutes} min</td>
@@ -891,9 +955,10 @@ function DripAdmin({ data, run, err }: { data: R; run: Run; err: (e: unknown) =>
             {d.status === "active"
               ? <button className="btn btn-sm" onClick={() => act({ action: "a.drip-status", dripId: d.id, status: "paused" }, "Drip-feed paused.")}>Pause</button>
               : <button className="btn btn-sm btn-primary" onClick={() => act({ action: "a.drip-status", dripId: d.id, status: "active" }, "Drip-feed resumed.")}>Resume</button>}
-            <button className="btn btn-sm btn-danger" onClick={() => confirm("Cancel remaining runs?") && act({ action: "a.drip-status", dripId: d.id, status: "canceled" }, "Drip-feed canceled.")}>Cancel</button>
+            <button className="btn btn-sm btn-danger" onClick={() => void askConfirm("Cancel remaining runs?").then(ok => { if (ok) void act({ action: "a.drip-status", dripId: d.id, status: "canceled" }, "Drip-feed canceled."); })}>Cancel</button>
           </div>}</td>
         </tr>)}</tbody></table></div>)}
+    <Pager page={page} setPage={setPage} total={(data.dripOrders ?? []).length} />
   </div>);
 }
 
@@ -906,13 +971,14 @@ function Announcements({ data, run, err, ok }: { data: R; run: Run; err: (e: unk
     endsAt: t.popup_ends_at ? String(t.popup_ends_at).slice(0, 16) : "",
   });
   const [busy, setBusy] = useState("");
-  return (<div className="grid grid-2" style={{ alignItems: "start" }}>
-    <form className="card" onSubmit={async (e) => {
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Announcements" desc="Message all customers, or schedule a pop-up." />
+    <Collapsible title="Send announcement" summary="In-app notification to every active customer">
+    <form onSubmit={async (e) => {
       e.preventDefault(); setBusy("announce");
       try { const r = await run({ action: "a.announce", ...form }); ok(r.message); setForm({ title: "", body: "", setBanner: true }); }
       catch (ex) { err(ex); } finally { setBusy(""); }
     }}>
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Announcement</h2>
       <p className="muted small">Sends an in-app notification to every active customer. Optionally also sets the banner on your landing page and dashboard.</p>
       <Field label="Title"><input className="input" name="title" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Eid sale — 20% bonus…" /></Field>
       <Field label="Message"><textarea className="input" name="body" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} placeholder="Details customers should know…" /></Field>
@@ -923,14 +989,15 @@ function Announcements({ data, run, err, ok }: { data: R; run: Run; err: (e: unk
       <BusyBtn busy={busy === "announce"} busyLabel="Sending…">Send to all customers</BusyBtn>
       {t.announcement && <div className="toast" style={{ marginTop: 16 }}><strong>Current banner:</strong> {t.announcement}</div>}
     </form>
-    <form className="card" onSubmit={async (e) => {
+    </Collapsible>
+    <Collapsible title="Pop-up message" summary={popup.enabled ? "Enabled" : "Disabled"}>
+    <form onSubmit={async (e) => {
       e.preventDefault(); setBusy("popup");
       try {
         await run({ action: "a.popup-save", title: popup.title, body: popup.body, enabled: popup.enabled,
           startsAt: popup.startsAt ? new Date(popup.startsAt).toISOString() : "", endsAt: popup.endsAt ? new Date(popup.endsAt).toISOString() : "" }, "Pop-up saved.");
       } catch (ex) { err(ex); } finally { setBusy(""); }
     }}>
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Pop-up message</h2>
       <p className="muted small">Shown once per visit on your landing page and customer dashboard. Dismissible. Schedule it for sales and announcements.</p>
       <label className="row" style={{ marginBottom: 14 }}>
         <input type="checkbox" checked={popup.enabled} onChange={(e) => setPopup({ ...popup, enabled: e.target.checked })} />
@@ -947,6 +1014,7 @@ function Announcements({ data, run, err, ok }: { data: R; run: Run; err: (e: unk
         <p className="muted small" style={{ margin: "5px 0 0" }}>{popup.body}</p></div>}
       <BusyBtn busy={busy === "popup"} busyLabel="Saving…">Save pop-up</BusyBtn>
     </form>
+    </Collapsible>
   </div>);
 }
 
@@ -971,7 +1039,9 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
     } catch (ex) { err(ex); setBusy(false); }
   };
   return (<form onSubmit={save} style={{ display: "grid", gap: 16 }}>
-    <div className="card">
+    <PageHead title="Design" desc="Theme, landing page, branding and SEO. Groups start closed — open one at a time." />
+    <Collapsible title="Theme" summary={themeBySlug(form.theme).name}>
+    <div>
       <div className="spread">
         <div><h2 style={{ fontSize: "1.35rem" }}>Theme — layout, not just colour</h2>
           <p className="muted small" style={{ margin: "4px 0 0" }}>Each theme changes sidebar/topbar, dashboard density, landing hero and typography. Applies to landing page, customer panel and this admin.</p></div>
@@ -988,21 +1058,21 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
       <div style={{ maxWidth: device === "mobile" ? 380 : 720, margin: "20px auto 4px" }}>
         <ThemePreview theme={themeBySlug(form.theme)} accent={form.accent} name={t.name} dark={dark} />
       </div>
-      <div className="grid grid-3" style={{ marginTop: 20 }}>
+      <div className="theme-grid" style={{ marginTop: 20 }}>
         {THEMES.map((th) => (
           <button key={th.slug} type="button" className="card" aria-pressed={form.theme === th.slug}
             style={{ textAlign: "start", cursor: "pointer", outline: form.theme === th.slug ? `3px solid ${th.accent}` : "none" }}
             onClick={() => setForm({ ...form, theme: th.slug, accent: th.accent })}>
             <ThemePreview theme={th} name={t.name} dark={dark} />
             <strong style={{ display: "block", marginTop: 10 }}>{th.name}</strong>
-            <span className="small muted">{th.layout} · {th.landing} landing · {th.density}</span>
+            <span className="small muted">{th.layout === "topbar" ? "Top bar layout" : th.layout === "rail" ? "Icon rail layout" : "Sidebar layout"} · {th.density} spacing</span>{form.theme === th.slug && <span className="chip chip-on" style={{ marginLeft: 8 }}>Applied</span>}
           </button>
         ))}
       </div>
     </div>
-    <div className="grid grid-2" style={{ alignItems: "start" }}>
-      <div className="card">
-        <h3 style={{ fontSize: "1.25rem", marginBottom: 12 }}>Landing page layout</h3>
+    </Collapsible>
+    <Collapsible title="Landing page" summary={form.landingLayout}>
+      <div>
         <div style={{ display: "grid", gap: 10 }}>
           {LANDING_LAYOUTS.map((l) => (
             <label key={l.slug} className="card card-flat" style={{ padding: 14, display: "flex", gap: 12, cursor: "pointer",
@@ -1017,8 +1087,9 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
           Preview live: <Link href={`/panel/${slug}`} target="_blank">open landing page</Link> after saving.
         </p>
       </div>
-      <div className="card">
-        <h3 style={{ fontSize: "1.25rem", marginBottom: 12 }}>Brand &amp; hero</h3>
+    </Collapsible>
+    <Collapsible title="Branding & hero" summary={form.logoText || t.name}>
+      <div>
         <Field label="Accent colour"><div className="row">
           <input type="color" aria-label="Accent colour" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })}
             style={{ width: 52, height: 44, border: "1px solid var(--line)", borderRadius: 10, background: "var(--surface)" }} />
@@ -1029,9 +1100,9 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
         <Field label="Hero title"><input className="input" name="heroTitle" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder={`Grow your accounts with ${t.name}…`} /></Field>
         <Field label="Hero subtitle"><textarea className="input" name="heroSubtitle" value={form.heroSubtitle} onChange={(e) => setForm({ ...form, heroSubtitle: e.target.value })} placeholder="Followers, likes and views at honest prices…" /></Field>
       </div>
-    </div>
-    <div className="card">
-      <h3 style={{ fontSize: "1.25rem", marginBottom: 6 }}>SEO — Google &amp; social sharing</h3>
+    </Collapsible>
+    <Collapsible title="SEO — Google & social sharing" summary={form.seoTitle || "Smart defaults"}>
+      <div>
       <p className="muted small">Custom title/description for your panel on Google, WhatsApp and Facebook. Blank = smart defaults from your panel name.</p>
       <Field label="SEO title"><input className="input" name="seoTitle" value={form.seoTitle} onChange={(e) => setForm({ ...form, seoTitle: e.target.value })} placeholder={`${t.name} — Cheap SMM Panel | Followers, Likes, Views`} /></Field>
       <Field label="SEO description"><textarea className="input" name="seoDescription" value={form.seoDescription} onChange={(e) => setForm({ ...form, seoDescription: e.target.value })} placeholder="Buy Instagram followers, TikTok views, YouTube subscribers at honest prices. Fast delivery, Easypaisa/JazzCash accepted." /></Field>
@@ -1039,9 +1110,11 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
         <Field label="SEO keywords"><input className="input" name="seoKeywords" value={form.seoKeywords} onChange={(e) => setForm({ ...form, seoKeywords: e.target.value })} placeholder="smm panel, instagram followers, tiktok views" /></Field>
         <Field label="Share image (OG image)"><ImageUpload slug={slug} value={form.ogImageUrl} onChange={(url) => setForm({ ...form, ogImageUrl: url })} label="Upload share image" /></Field>
       </div>
-    </div>
-    <div className="card">
-      <div className="spread"><h3 style={{ fontSize: "1.25rem" }}>Landing FAQ</h3>
+      </div>
+    </Collapsible>
+    <Collapsible title="Landing FAQ" summary={`${faq.length} questions`}>
+      <div>
+      <div className="spread"><span className="small muted">Questions on your landing page</span>
         <button type="button" className="btn btn-sm" onClick={() => setFaq([...faq, { q: "", a: "" }])}>Add question</button></div>
       <div style={{ display: "grid", gap: 12, marginTop: 14 }}>
         {faq.map((f, i) => (
@@ -1057,8 +1130,9 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
         ))}
         {faq.length === 0 && <p className="muted small">No custom FAQ — sensible defaults show on the landing page.</p>}
       </div>
-    </div>
-    <div><BusyBtn busy={busy} busyLabel="Applying theme…">Save appearance</BusyBtn></div>
+      </div>
+    </Collapsible>
+    <div style={{ position: "sticky", bottom: 76, zIndex: 5 }}><BusyBtn busy={busy} busyLabel="Applying theme…">Save appearance</BusyBtn></div>
   </form>);
 }
 
@@ -1066,69 +1140,156 @@ function Appearance({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
 function Integrations({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const t = data.tenant;
   const configured = data.integrationsConfigured ?? {};
-  const [form, setForm] = useState({
-    whatsapp: t.whatsapp || "", telegram: t.telegram || "", gaId: t.ga_id || "", metaPixelId: t.meta_pixel_id || "",
-    socialInstagram: t.social_instagram || "", socialTiktok: t.social_tiktok || "",
-    socialYoutube: t.social_youtube || "", socialFacebook: t.social_facebook || "", supportEmail: t.support_email || "",
-    smtpHost: "", smtpPort: "587", smtpUser: "", smtpPass: "", smtpFrom: "", smtpSecure: false,
-    webhookUrl: "", webhookSecret: "", telegramBotToken: "", telegramChatId: "",
-  });
+  const [open, setOpen] = useState("");
   const [busy, setBusy] = useState("");
+  const [form, setForm] = useState({
+    whatsapp: t.whatsapp || "", telegram: t.telegram || "", gaId: t.ga_id || "", gtmId: t.gtm_id || "",
+    metaPixelId: t.meta_pixel_id || "", tiktokPixelId: t.tiktok_pixel_id || "",
+    socialInstagram: t.social_instagram || "", socialTiktok: t.social_tiktok || "",
+    socialYoutube: t.social_youtube || "", socialFacebook: t.social_facebook || "",
+    socialX: t.social_x || "", socialDiscord: t.social_discord || "", supportEmail: t.support_email || "",
+    smtpHost: "", smtpPort: "587", smtpUser: "", smtpPass: "", smtpFrom: "", smtpSecure: false,
+    webhookUrl: t.webhook_url || "", webhookSecret: "", telegramBotToken: "", telegramChatId: t.telegram_chat_id || "",
+    discordWebhook: "", slackWebhook: "",
+    turnstileSiteKey: t.turnstile_site_key || "", turnstileSecret: "",
+    livechatProvider: t.livechat_provider || "", livechatId: t.livechat_id || "",
+    customHeadCode: t.custom_head_code || "", customFooterCode: t.custom_footer_code || "",
+  });
+  const set = (k: string, v: string | boolean) => setForm({ ...form, [k]: v });
+  const save = async (keys: string[]) => {
+    setBusy("save");
+    try {
+      const body: R = { action: "a.integrations" };
+      keys.forEach((k) => { body[k] = (form as R)[k]; });
+      await run(body, "Saved. It now works on your panel.");
+      setOpen("");
+    } catch (e) { err(e); } finally { setBusy(""); }
+  };
   const test = async (kind: string) => {
     setBusy(kind);
-    try { const r = await run({ action: "a.integration-test", kind }); alert(r.message); }
+    try { const r = await run({ action: "a.integration-test", kind }); notify(r.message); }
     catch (e) { err(e); } finally { setBusy(""); }
   };
-  return (<form className="card" onSubmit={async (e) => {
-    e.preventDefault(); setBusy("save");
-    try { await run({ action: "a.integrations", ...form }, "Integrations saved. They now render/work on your panel."); }
-    catch (ex) { err(ex); } finally { setBusy(""); }
-  }}>
-    <h2 style={{ fontSize: "1.35rem", marginBottom: 6 }}>Integrations</h2>
-    <p className="muted small">WhatsApp becomes a floating chat button, socials appear in the footer, analytics load only with your IDs.
-      Secret fields blank = keep saved value. Keys are encrypted.</p>
-    <div className="grid grid-2">
-      <Field label="WhatsApp number (with country code)"><input className="input" name="whatsapp" value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} placeholder="923001234567…" /></Field>
-      <Field label="Telegram username"><input className="input" name="telegram" value={form.telegram} onChange={(e) => setForm({ ...form, telegram: e.target.value })} placeholder="@yourpanel…" /></Field>
-      <Field label="Google Analytics ID"><input className="input" name="gaId" spellCheck={false} value={form.gaId} onChange={(e) => setForm({ ...form, gaId: e.target.value })} placeholder="G-XXXXXXXXXX…" /></Field>
-      <Field label="Meta Pixel ID"><input className="input" name="metaPixelId" spellCheck={false} value={form.metaPixelId} onChange={(e) => setForm({ ...form, metaPixelId: e.target.value })} placeholder="123456789012345…" /></Field>
-      <Field label="Instagram username"><input className="input" name="socialInstagram" value={form.socialInstagram} onChange={(e) => setForm({ ...form, socialInstagram: e.target.value })} placeholder="@yourpanel…" /></Field>
-      <Field label="TikTok username"><input className="input" name="socialTiktok" value={form.socialTiktok} onChange={(e) => setForm({ ...form, socialTiktok: e.target.value })} placeholder="@yourpanel…" /></Field>
-      <Field label="YouTube channel"><input className="input" name="socialYoutube" value={form.socialYoutube} onChange={(e) => setForm({ ...form, socialYoutube: e.target.value })} placeholder="@yourchannel or full URL…" /></Field>
-      <Field label="Facebook page"><input className="input" name="socialFacebook" value={form.socialFacebook} onChange={(e) => setForm({ ...form, socialFacebook: e.target.value })} placeholder="yourpage or full URL…" /></Field>
-      <Field label="Support email"><input className="input" type="email" name="supportEmail" value={form.supportEmail} onChange={(e) => setForm({ ...form, supportEmail: e.target.value })} placeholder="support@yourpanel.com…" /></Field>
-    </div>
-    <h3 style={{ fontSize: "1.15rem", margin: "18px 0 8px" }}>SMTP email {configured.smtp ? <span className="chip">saved</span> : <span className="chip">not set</span>}</h3>
-    <p className="muted small">Used for bulk user email. Paste your mail server details here.</p>
-    <div className="grid grid-3">
-      <Field label="SMTP host"><input className="input" name="smtpHost" spellCheck={false} value={form.smtpHost} onChange={(e) => setForm({ ...form, smtpHost: e.target.value })} placeholder="smtp.gmail.com…" /></Field>
-      <Field label="SMTP port"><input className="input" name="smtpPort" inputMode="numeric" value={form.smtpPort} onChange={(e) => setForm({ ...form, smtpPort: e.target.value })} /></Field>
-      <Field label="SMTP user"><input className="input" name="smtpUser" autoComplete="off" value={form.smtpUser} onChange={(e) => setForm({ ...form, smtpUser: e.target.value })} /></Field>
-      <Field label="SMTP password"><input className="input" name="smtpPass" type="password" autoComplete="off" value={form.smtpPass} onChange={(e) => setForm({ ...form, smtpPass: e.target.value })} /></Field>
-      <Field label="From address"><input className="input" name="smtpFrom" value={form.smtpFrom} onChange={(e) => setForm({ ...form, smtpFrom: e.target.value })} placeholder="support@yourpanel.com…" /></Field>
-      <label className="row" style={{ alignSelf: "end", marginBottom: 18 }}>
-        <input type="checkbox" checked={form.smtpSecure} onChange={(e) => setForm({ ...form, smtpSecure: e.target.checked })} /> Implicit TLS (port 465)
-      </label>
-    </div>
-    <h3 style={{ fontSize: "1.15rem", margin: "18px 0 8px" }}>Webhook {configured.webhook ? <span className="chip">saved</span> : <span className="chip">not set</span>}</h3>
-    <div className="grid grid-2">
-      <Field label="Webhook URL"><input className="input" name="webhookUrl" spellCheck={false} value={form.webhookUrl} onChange={(e) => setForm({ ...form, webhookUrl: e.target.value })} placeholder="https://your-server.example/hook…" /></Field>
-      <Field label="Signing secret"><input className="input" name="webhookSecret" type="password" autoComplete="off" value={form.webhookSecret} onChange={(e) => setForm({ ...form, webhookSecret: e.target.value })} /></Field>
-    </div>
-    <h3 style={{ fontSize: "1.15rem", margin: "18px 0 8px" }}>Telegram bot alerts {configured.telegramBot ? <span className="chip">saved</span> : <span className="chip">not set</span>}</h3>
-    <div className="grid grid-2">
-      <Field label="Bot token (from @BotFather)"><input className="input" name="telegramBotToken" type="password" autoComplete="off" value={form.telegramBotToken} onChange={(e) => setForm({ ...form, telegramBotToken: e.target.value })} /></Field>
-      <Field label="Chat ID"><input className="input" name="telegramChatId" spellCheck={false} value={form.telegramChatId} onChange={(e) => setForm({ ...form, telegramChatId: e.target.value })} placeholder="-1001234567890…" /></Field>
-    </div>
-    <div className="row">
-      <BusyBtn busy={busy === "save"} busyLabel="Saving…">Save integrations</BusyBtn>
-      <BusyBtn busy={busy === "smtp"} busyLabel="Sending…" onClick={() => test("smtp")}>Test SMTP</BusyBtn>
-      <BusyBtn busy={busy === "webhook"} busyLabel="Sending…" onClick={() => test("webhook")}>Test webhook</BusyBtn>
-      <BusyBtn busy={busy === "telegram"} busyLabel="Sending…" onClick={() => test("telegram")}>Test Telegram</BusyBtn>
-    </div>
-    <p className="small muted">Save first, then test. Tests use saved values.</p>
-  </form>);
+  const F = ({ label, k, ph, type, hint }: { label: string; k: string; ph?: string; type?: string; hint?: string }) => (
+    <Field label={label} hint={hint}>
+      <input className="input" name={k} type={type || "text"} spellCheck={false} autoComplete="off"
+        value={String((form as R)[k] ?? "")} placeholder={ph}
+        onChange={(e) => set(k, e.target.value)} />
+    </Field>
+  );
+  type Card = { id: string; name: string; brand: string; purpose: string; on: boolean; help: string;
+    keys: string[]; testKind?: string; fields: React.ReactNode };
+  const cards: Card[] = [
+    { id: "ga", name: "Google Analytics 4", brand: "Google Analytics", purpose: "Visitor analytics on your panel", on: Boolean(form.gaId), keys: ["gaId"], testKind: "ga",
+      help: "Google Analytics → Admin → Data streams → your web stream → Measurement ID (starts with G-).",
+      fields: <F label="Measurement ID" k="gaId" ph="G-XXXXXXXXXX…" /> },
+    { id: "gtm", name: "Google Tag Manager", brand: "Google Tag Manager", purpose: "Manage all tags in one place", on: Boolean(form.gtmId), keys: ["gtmId"], testKind: "gtm",
+      help: "tagmanager.google.com → your container ID (starts with GTM-).",
+      fields: <F label="Container ID" k="gtmId" ph="GTM-XXXXXXX…" /> },
+    { id: "meta", name: "Meta Pixel", brand: "Facebook", purpose: "Facebook/Instagram ad tracking", on: Boolean(form.metaPixelId), keys: ["metaPixelId"], testKind: "meta",
+      help: "Meta Events Manager → your pixel → Pixel ID (numbers only).",
+      fields: <F label="Pixel ID" k="metaPixelId" ph="123456789012345…" /> },
+    { id: "tiktokpx", name: "TikTok Pixel", brand: "TikTok", purpose: "TikTok ad tracking", on: Boolean(form.tiktokPixelId), keys: ["tiktokPixelId"], testKind: "tiktok",
+      help: "TikTok Ads Manager → Events → your pixel ID.",
+      fields: <F label="Pixel ID" k="tiktokPixelId" ph="CXXXXXXXXXXXXXXXXXXX…" /> },
+    { id: "whatsapp", name: "WhatsApp", brand: "WhatsApp", purpose: "Floating chat button for customers", on: Boolean(form.whatsapp), keys: ["whatsapp"],
+      help: "Your WhatsApp number with country code, no plus sign.",
+      fields: <F label="WhatsApp number" k="whatsapp" ph="923001234567…" /> },
+    { id: "telegram", name: "Telegram", brand: "Telegram", purpose: "Channel/group link in footer", on: Boolean(form.telegram), keys: ["telegram"],
+      help: "Your public Telegram username.",
+      fields: <F label="Telegram username" k="telegram" ph="@yourpanel…" /> },
+    { id: "instagram", name: "Instagram", brand: "Instagram", purpose: "Social link in footer", on: Boolean(form.socialInstagram), keys: ["socialInstagram"],
+      help: "Your Instagram username.", fields: <F label="Instagram username" k="socialInstagram" ph="@yourpanel…" /> },
+    { id: "tiktok", name: "TikTok", brand: "TikTok", purpose: "Social link in footer", on: Boolean(form.socialTiktok), keys: ["socialTiktok"],
+      help: "Your TikTok username.", fields: <F label="TikTok username" k="socialTiktok" ph="@yourpanel…" /> },
+    { id: "youtube", name: "YouTube", brand: "YouTube", purpose: "Social link in footer", on: Boolean(form.socialYoutube), keys: ["socialYoutube"],
+      help: "Channel handle or full URL.", fields: <F label="YouTube channel" k="socialYoutube" ph="@yourchannel…" /> },
+    { id: "facebook", name: "Facebook", brand: "Facebook", purpose: "Social link in footer", on: Boolean(form.socialFacebook), keys: ["socialFacebook"],
+      help: "Page name or full URL.", fields: <F label="Facebook page" k="socialFacebook" ph="yourpage…" /> },
+    { id: "x", name: "X (Twitter)", brand: "X", purpose: "Social link in footer", on: Boolean(form.socialX), keys: ["socialX"],
+      help: "Your X username.", fields: <F label="X username" k="socialX" ph="@yourpanel…" /> },
+    { id: "discordlink", name: "Discord server", brand: "Discord", purpose: "Invite link in footer", on: Boolean(form.socialDiscord), keys: ["socialDiscord"],
+      help: "Discord server invite code or full invite URL.",
+      fields: <F label="Discord invite" k="socialDiscord" ph="discord.gg/yourserver…" /> },
+    { id: "tgbot", name: "Telegram Bot alerts", brand: "Telegram", purpose: "Order/payment alerts to your chat", on: Boolean(configured.telegramBot), keys: ["telegramBotToken", "telegramChatId"], testKind: "telegram",
+      help: "Create a bot with @BotFather for the token. Chat ID: message your bot, then open api.telegram.org/bot<token>/getUpdates. Secret fields blank = keep saved.",
+      fields: <><F label="Bot token (from @BotFather)" k="telegramBotToken" type="password" hint="Blank keeps the saved token." />
+        <F label="Chat ID" k="telegramChatId" ph="-1001234567890…" /></> },
+    { id: "discordwh", name: "Discord Webhook", brand: "Discord", purpose: "Alerts posted to a Discord channel", on: Boolean(configured.discordWebhook), keys: ["discordWebhook"], testKind: "discord",
+      help: "Discord channel → Edit Channel → Integrations → Webhooks → New Webhook → Copy URL. Blank = keep saved.",
+      fields: <F label="Webhook URL" k="discordWebhook" ph="https://discord.com/api/webhooks/…" hint="Blank keeps the saved URL." /> },
+    { id: "slackwh", name: "Slack Webhook", brand: "Slack", purpose: "Alerts posted to a Slack channel", on: Boolean(configured.slackWebhook), keys: ["slackWebhook"], testKind: "slack",
+      help: "Slack app → Incoming Webhooks → add to a channel → copy the webhook URL. Blank = keep saved.",
+      fields: <F label="Incoming webhook URL" k="slackWebhook" ph="https://hooks.slack.com/services/…" hint="Blank keeps the saved URL." /> },
+    { id: "webhook", name: "Custom Webhook", brand: "Webhook", purpose: "Signed events to your own server", on: Boolean(configured.webhook || form.webhookUrl), keys: ["webhookUrl", "webhookSecret"], testKind: "webhook",
+      help: "Your server receives POST events signed with the secret (x-panelforge-signature header).",
+      fields: <><F label="Webhook URL" k="webhookUrl" ph="https://your-server.example/hook…" />
+        <F label="Signing secret" k="webhookSecret" type="password" hint="Blank keeps the saved secret." /></> },
+    { id: "smtp", name: "SMTP email", brand: "Email", purpose: "Send customer emails from your address", on: Boolean(configured.smtp), keys: ["smtpHost", "smtpPort", "smtpUser", "smtpPass", "smtpFrom", "smtpSecure", "supportEmail"], testKind: "smtp",
+      help: "From your mail provider (Gmail app password, Zoho, your hosting). Secret fields blank = keep saved.",
+      fields: <><F label="SMTP host" k="smtpHost" ph="smtp.gmail.com…" />
+        <F label="SMTP port" k="smtpPort" ph="587…" />
+        <F label="SMTP user" k="smtpUser" />
+        <F label="SMTP password" k="smtpPass" type="password" hint="Blank keeps the saved password." />
+        <F label="From address" k="smtpFrom" ph="support@yourpanel.com…" />
+        <F label="Support email (shown to customers)" k="supportEmail" type="email" ph="support@yourpanel.com…" />
+        <label className="row"><input type="checkbox" checked={form.smtpSecure}
+          onChange={(e) => set("smtpSecure", e.target.checked)} /> Implicit TLS (port 465)</label></> },
+    { id: "turnstile", name: "Cloudflare Turnstile", brand: "Cloudflare", purpose: "Bot protection on login/signup", on: Boolean(form.turnstileSiteKey), keys: ["turnstileSiteKey", "turnstileSecret"], testKind: "turnstile",
+      help: "Cloudflare dashboard → Turnstile → Add site. Copy site key and secret key. Secret blank = keep saved.",
+      fields: <><F label="Site key" k="turnstileSiteKey" />
+        <F label="Secret key" k="turnstileSecret" type="password" hint="Blank keeps the saved secret." /></> },
+    { id: "livechat", name: "Live chat widget", brand: "Live chat", purpose: "Crisp or Tawk.to chat on your panel", on: Boolean(form.livechatId), keys: ["livechatProvider", "livechatId"],
+      help: "Crisp: Settings → Website Settings → Website ID. Tawk.to: property ID from your chat link.",
+      fields: <><Field label="Provider"><select className="input" name="livechatProvider" value={form.livechatProvider}
+          onChange={(e) => set("livechatProvider", e.target.value)}>
+          <option value="">None</option><option value="crisp">Crisp</option><option value="tawk">Tawk.to</option>
+        </select></Field>
+        <F label="Website / property ID" k="livechatId" /></> },
+    { id: "customcode", name: "Custom code", brand: "Custom code", purpose: "Extra scripts in head/footer", on: Boolean(form.customHeadCode || form.customFooterCode), keys: ["customHeadCode", "customFooterCode"],
+      help: "Advanced: bad code can break your panel. It runs on your panel pages only, never in admin.",
+      fields: <><Field label="Custom head code"><textarea className="input" name="customHeadCode" rows={5} spellCheck={false}
+          value={form.customHeadCode} onChange={(e) => set("customHeadCode", e.target.value)} /></Field>
+        <Field label="Custom footer code"><textarea className="input" name="customFooterCode" rows={5} spellCheck={false}
+          value={form.customFooterCode} onChange={(e) => set("customFooterCode", e.target.value)} /></Field></> },
+  ];
+  const groups: [string, string[]][] = [
+    ["Analytics", ["ga", "gtm", "meta", "tiktokpx"]],
+    ["Chat & social", ["whatsapp", "telegram", "instagram", "tiktok", "youtube", "facebook", "x", "discordlink"]],
+    ["Alerts & automation", ["tgbot", "discordwh", "slackwh", "webhook"]],
+    ["Email, security & more", ["smtp", "turnstile", "livechat", "customcode"]],
+  ];
+  const active = cards.find((c) => c.id === open);
+  return (<div style={{ display: "grid", gap: 18 }}>
+    <PageHead title="Integrations" desc="Tap a logo card to connect it. Nothing is open until you tap — each popup saves only that integration." />
+    {groups.map(([group, ids]) => (
+      <section key={group}>
+        <h3 style={{ fontSize: "1rem", margin: "0 0 10px" }}>{group}</h3>
+        <div className="int-grid">
+          {ids.map((id) => { const c = cards.find((x) => x.id === id)!; return (
+            <button key={id} type="button" className="int-card" aria-haspopup="dialog" onClick={() => setOpen(id)}>
+              <SocialBadge name={c.brand} size={44} />
+              <strong>{c.name}</strong>
+              <span className="small muted">{c.purpose}</span>
+              <span className={`chip ${c.on ? "chip-on" : "chip-off"}`}>{c.on ? "Connected" : "Not set"}</span>
+            </button>); })}
+        </div>
+      </section>
+    ))}
+    {active && <Modal title={active.name} onClose={() => setOpen("")}
+      footer={<>
+        <button type="button" className="btn" onClick={() => setOpen("")}>Cancel</button>
+        {active.testKind && <BusyBtn busy={busy === active.testKind} busyLabel="Testing…"
+          className="btn" onClick={() => test(active.testKind!)}>Test</BusyBtn>}
+        <BusyBtn busy={busy === "save"} busyLabel="Saving…" onClick={() => save(active.keys)}>Save {active.name}</BusyBtn>
+      </>}>
+      <p className="muted small" style={{ margin: 0 }}>{active.purpose}. {active.help}</p>
+      {active.fields}
+      {active.testKind && <p className="small muted" style={{ margin: 0 }}>Save first, then Test — tests use saved values.</p>}
+    </Modal>}
+  </div>);
 }
+
 function Domain({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) => void; ok: (t: string) => void }) {
   const t = data.tenant;
   const [domain, setDomain] = useState(t.custom_domain || "");
@@ -1174,7 +1335,7 @@ function Domain({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) =
           try { const r = await run({ action: "a.domain-verify" }); setDns(r.dns); ok(r.message); }
           catch (e) { err(e); } finally { setBusy(""); }
         }}>Verify DNS</BusyBtn>}
-        {t.custom_domain && <button className="btn btn-danger" onClick={() => confirm("Remove custom domain?") && act({ action: "a.domain-remove" }, "Custom domain removed.")}>Remove</button>}
+        {t.custom_domain && <button className="btn btn-danger" onClick={() => void askConfirm("Remove custom domain?").then(ok => { if (ok) void act({ action: "a.domain-remove" }, "Custom domain removed."); })}>Remove</button>}
       </div>
       {dns && <div style={{ marginTop: 16 }}>
         <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Type</th><th>Name</th><th>Value</th><th></th></tr></thead>
@@ -1214,7 +1375,7 @@ function ApiDocs({ data, slug, run, err, ok }: { data: R; slug: string; run: Run
       <Field label="Admin API endpoint"><div className="row"><code style={{ overflowWrap: "anywhere" }}>POST {adminEndpoint}</code><CopyBtn text={adminEndpoint} /></div></Field>
       <div className="row">
         <button className="btn btn-primary" onClick={async () => {
-          if (!confirm("Generate a new Admin API key? The old key stops working.")) return;
+          if (!(await askConfirm("Generate a new Admin API key? The old key stops working."))) return;
           try { const r = await run({ action: "a.api-key-admin" }); setAdminKey(r.apiKey); ok("Admin API key generated — copy it now."); }
           catch (e) { err(e); }
         }}>Generate Admin API key</button>
@@ -1249,7 +1410,7 @@ x-admin-api-key: YOUR_KEY
   </div>);
 }
 function Statistics({ data }: { data: R }) {
-  const [range, setRange] = useState(30);
+  const [range, setRange] = useState(30); const [page, setPage] = useState(0);
   const [now] = useState(() => Date.now());
   const daily: R[] = (data.daily ?? []).filter((d: R) =>
     range === 0 || new Date(String(d.day)).getTime() > now - range * 86400000);
@@ -1291,18 +1452,19 @@ function Statistics({ data }: { data: R }) {
         </div>
         <div className="tbl-wrap" style={{ marginTop: 16 }}><table className="tbl">
           <thead><tr><th>Day</th><th>Orders</th><th>Revenue</th><th>Cost</th><th>Profit</th><th>Commission</th></tr></thead>
-          <tbody>{[...daily].reverse().map((d) => <tr key={String(d.day)}>
+          <tbody>{[...daily].reverse().slice(page * 10, page * 10 + 10).map((d) => <tr key={String(d.day)}>
             <td>{String(d.day).slice(0, 10)}</td><td className="tnum">{d.orders}</td>
             <td className="tnum">{money(d.revenue)}</td><td className="tnum">{money(d.cost)}</td>
             <td className="tnum">{money(Number(d.revenue) - Number(d.cost))}</td>
             <td className="tnum">{money(d.commission)}</td></tr>)}</tbody></table></div>
+        <Pager page={page} setPage={setPage} total={daily.length} />
       </>}
     </div>
   </div>);
 }
 
 function TopProviders({ data, go }: { data: R; go: (t: string) => void }) {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(""); const [page, setPage] = useState(0);
   const rows: R[] = (data.topProviders ?? []).filter((p: R) =>
     `${p.name} ${p.category} ${p.description}`.toLowerCase().includes(search.toLowerCase()));
   return (<div className="card">
@@ -1310,7 +1472,7 @@ function TopProviders({ data, go }: { data: R; go: (t: string) => void }) {
     <p className="muted small">Platform-curated directory. Connect pre-fills name + API URL in Providers; you paste your own API key there. Keys are encrypted and never shared.</p>
     <Field label="Search providers"><input className="input" name="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Provider or category…" /></Field>
     {rows.length === 0 ? <Empty title="No curated providers yet." body="The platform owner adds providers here. You can still connect any SMM API v2 provider manually in Providers." /> :
-      <div className="grid grid-2">{rows.map((p) => (
+      <div className="grid grid-2">{rows.slice(page * 10, page * 10 + 10).map((p) => (
         <article key={p.id} className="card card-flat">
           <div className="spread"><strong>{p.name}</strong>{p.category && <span className="chip">{p.category}</span>}</div>
           <p className="muted small">{p.description || "SMM API v2 provider."}</p>
@@ -1320,18 +1482,21 @@ function TopProviders({ data, go }: { data: R; go: (t: string) => void }) {
             go("providers");
           }}>Connect this provider</button>
         </article>))}</div>}
+    <Pager page={page} setPage={setPage} total={rows.length} />
   </div>);
 }
 
 function Managers({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const [form, setForm] = useState({ email: "", role: "manager", permissions: ["orders", "tickets"] as string[] });
-  const act = async (b: R, m: string) => { try { const r = await run(b); if (r.message) alert(r.message); else alert(m); return true; } catch (e) { err(e); return false; } };
-  return (<div className="grid grid-2" style={{ alignItems: "start" }}>
-    <form className="card" onSubmit={async (e) => {
+  const act = async (b: R, m: string) => { try { const r = await run(b); if (r.message) notify(r.message); else notify(m); return true; } catch (e) { err(e); return false; } };
+  const [page, setPage] = useState(0);
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Managers" desc="Staff who can help run this panel with limited permissions."
+      action={<AddGate label="+ Invite manager" title="Invite a manager" forceOpen={Boolean(form.email)}>
+    <form onSubmit={async (e) => {
       e.preventDefault();
       if (await act({ action: "a.manager-save", ...form }, "Manager saved.")) setForm({ email: "", role: "manager", permissions: ["orders", "tickets"] });
     }}>
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Invite a manager</h2>
       <p className="muted small">They log in with a platform account using this exact email, then open this panel admin. Permissions are enforced on the server for every action and audit-logged.</p>
       <Field label="Manager email"><input className="input" type="email" name="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="manager@example.com…" /></Field>
       <Field label="Role name"><input className="input" name="role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} placeholder="support / orders / admin…" /></Field>
@@ -1348,10 +1513,9 @@ function Managers({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
         </div>
       </Field>
       <button className="btn btn-primary">Save manager</button>
-    </form>
+    </form></AddGate>} />
     <div className="card">
-      <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Managers</h3>
-      {(data.managers ?? []).length === 0 ? <Empty title="No managers yet." /> : data.managers.map((m: R) => {
+      {(data.managers ?? []).length === 0 ? <Empty title="No managers yet." body="Tap + Invite manager to add support staff." /> : (data.managers as R[]).slice(page * 10, page * 10 + 10).map((m: R) => {
         let perms: string[] = [];
         try { perms = JSON.parse(m.permissions || "[]"); } catch { perms = []; }
         return (<div key={m.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
@@ -1359,10 +1523,11 @@ function Managers({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
             <div className="small muted">{m.role} · {perms.join(", ") || "no permissions"}</div></div>
           <div className="row">
             <button className="btn btn-sm" onClick={() => setForm({ email: m.email, role: m.role, permissions: perms })}>Edit</button>
-            <button className="btn btn-sm btn-danger" onClick={() => confirm(`Remove manager ${m.email}?`) && act({ action: "a.manager-delete", managerId: m.id }, "Manager removed.")}>Remove</button>
+            <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Remove manager ${m.email}?`).then(ok => { if (ok) void act({ action: "a.manager-delete", managerId: m.id }, "Manager removed."); })}>Remove</button>
           </div>
         </div>);
       })}
+      <Pager page={page} setPage={setPage} total={(data.managers ?? []).length} />
     </div>
   </div>);
 }
@@ -1372,7 +1537,10 @@ function LanguageSettings({ data, run, err }: { data: R; run: Run; err: (e: unkn
   const [form, setForm] = useState({ language: t.language || "en", currency: t.currency || "USD" });
   const languages = [["en", "English"], ["ur", "Urdu (RTL)"], ["ar", "Arabic (RTL)"], ["hi", "Hindi"],
     ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["pt", "Portuguese"], ["tr", "Turkish"], ["id", "Indonesian"]];
-  return (<form className="card" onSubmit={async (e) => {
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Language & Currency" desc="Panel language, direction and display currency." />
+    <Collapsible title="Language & currency" summary={`${form.language.toUpperCase()} · ${form.currency}`}>
+    <form onSubmit={async (e) => {
     e.preventDefault();
     try {
       await run({ action: "a.settings", name: t.name, theme: t.theme, accent: t.accent,
@@ -1382,7 +1550,6 @@ function LanguageSettings({ data, run, err }: { data: R; run: Run; err: (e: unkn
         lowBalanceThreshold: t.low_balance_threshold }, "Language and currency saved.");
     } catch (ex) { err(ex); }
   }}>
-    <h2 style={{ fontSize: "1.35rem", marginBottom: 6 }}>Language &amp; currency</h2>
     <p className="muted small">Panel direction switches to RTL for Urdu/Arabic. Wallet stays in USD; display currency converts with live rates. Customers can pick their own display currency in Account.</p>
     <div className="grid grid-2">
       <Field label="Panel language"><select className="input" name="language" value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value })}>
@@ -1391,7 +1558,9 @@ function LanguageSettings({ data, run, err }: { data: R; run: Run; err: (e: unkn
         {CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
     </div>
     <button className="btn btn-primary">Save language</button>
-  </form>);
+    </form>
+    </Collapsible>
+  </div>);
 }
 
 function SupportFaq({ data, run, err, go }: { data: R; run: Run; err: (e: unknown) => void; go: (t: string) => void }) {
@@ -1401,9 +1570,11 @@ function SupportFaq({ data, run, err, go }: { data: R; run: Run; err: (e: unknow
     try { await run({ action: "a.canned-save", replies: next }, "Canned replies saved."); setReplies(next); }
     catch (e) { err(e); }
   };
-  return (<div className="grid grid-2" style={{ alignItems: "start" }}>
-    <div className="card">
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Canned replies</h2>
+  const [page, setPage] = useState(0);
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Support & FAQ" desc="Canned replies, landing FAQ and ticket shortcuts." />
+    <Collapsible title="Canned replies" summary={`${replies.length} replies`}>
+    <div>
       <p className="muted small">One-click replies inside Support tickets.</p>
       <div className="row">
         <input className="input" style={{ flex: 1, minWidth: 200 }} name="canned" value={draft}
@@ -1412,16 +1583,17 @@ function SupportFaq({ data, run, err, go }: { data: R; run: Run; err: (e: unknow
       </div>
       <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
         {replies.length === 0 && <Empty title="No canned replies yet." />}
-        {replies.map((r, i) => (
+        {replies.slice(page * 10, page * 10 + 10).map((r, i) => (
           <div key={i} className="spread card card-flat" style={{ padding: 12 }}>
             <span>{r}</span>
-            <button className="btn btn-sm btn-danger" onClick={() => act(replies.filter((_, j) => j !== i))}>Delete</button>
+            <button className="btn btn-sm btn-danger" onClick={() => act(replies.filter((_, j) => j !== page * 10 + i))}>Delete</button>
           </div>
         ))}
       </div>
+      <Pager page={page} setPage={setPage} total={replies.length} />
     </div>
+    </Collapsible>
     <div className="card">
-      <h3 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Support &amp; FAQ</h3>
       <p className="muted small">Landing FAQ questions are edited in Design → Landing FAQ. Ticket categories: general, order, payment, account, technical. Priorities: low, normal, high, urgent.</p>
       <div className="row">
         <button className="btn" onClick={() => go("tickets")}>Open Support tickets</button>
@@ -1437,11 +1609,13 @@ function NotificationSettings({ data, run, err }: { data: R; run: Run; err: (e: 
   const channels = ["in_app", "email", "telegram", "webhook"];
   const [matrix, setMatrix] = useState<R>(data.notificationMatrix ?? {});
   const get = (ev: string, ch: string) => matrix?.[ev]?.[ch] ?? (ch === "in_app");
-  return (<form className="card" onSubmit={async (e) => {
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Notifications" desc="Which channels alert you for each event. Connect channels in Integrations." />
+    <Collapsible title="Notification matrix" summary="Events × channels">
+    <form onSubmit={async (e) => {
     e.preventDefault();
     try { await run({ action: "a.notification-matrix", matrix }, "Notification matrix saved."); } catch (ex) { err(ex); }
   }}>
-    <h2 style={{ fontSize: "1.35rem", marginBottom: 6 }}>Notifications</h2>
     <p className="muted small">In-app notifications always work. Email needs SMTP, Telegram needs bot token + chat ID, webhook needs a URL — all in Integrations. This matrix records which channels you want per event.</p>
     <div className="tbl-wrap"><table className="tbl">
       <thead><tr><th>Event</th>{channels.map((c) => <th key={c}>{c.replace(/_/g, " ")}</th>)}</tr></thead>
@@ -1453,15 +1627,20 @@ function NotificationSettings({ data, run, err }: { data: R; run: Run; err: (e: 
         </td>)}
       </tr>)}</tbody></table></div>
     <button className="btn btn-primary" style={{ marginTop: 16 }}>Save notifications</button>
-  </form>);
+    </form>
+    </Collapsible>
+  </div>);
 }
 
 function Popups({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const empty = { popupId: "", title: "", body: "", target: "all", enabled: true, startsAt: "", endsAt: "" };
   const [form, setForm] = useState<R>(empty);
   const act = async (b: R, m: string) => { try { await run(b, m); return true; } catch (e) { err(e); return false; } };
-  return (<div className="grid grid-2" style={{ alignItems: "start" }}>
-    <form className="card" onSubmit={async (e) => {
+  const [page, setPage] = useState(0);
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Pop-ups" desc="Scheduled pop-up messages for guests and customers."
+      action={<AddGate label="+ Create pop-up" title={form.popupId ? "Edit pop-up" : "Create pop-up"} forceOpen={Boolean(form.popupId)}>
+    <form onSubmit={async (e) => {
       e.preventDefault();
       const payload = { title: form.title, body: form.body, target: form.target, enabled: form.enabled,
         startsAt: form.startsAt ? new Date(form.startsAt).toISOString() : "",
@@ -1471,7 +1650,6 @@ function Popups({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
         : await act({ action: "a.popup-add", ...payload }, "Pop-up created.");
       if (done) setForm(empty);
     }}>
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>{form.popupId ? "Edit pop-up" : "Create pop-up"}</h2>
       <p className="muted small">Target guests, logged-in customers, or everyone. Schedule sales; views and dismissals are counted.</p>
       <Field label="Title"><input className="input" name="title" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
       <Field label="Message"><textarea className="input" name="body" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} /></Field>
@@ -1485,11 +1663,10 @@ function Popups({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
       </div>
       <div className="row"><button className="btn btn-primary">{form.popupId ? "Save pop-up" : "Create pop-up"}</button>
         {form.popupId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
-    </form>
+    </form></AddGate>} />
     <div className="card">
-      <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Pop-ups</h3>
-      {(data.popups ?? []).length === 0 ? <Empty title="No manager pop-ups yet." body="The legacy single pop-up in Announcements still works until you create one here." /> :
-        data.popups.map((p: R) => (
+      {(data.popups ?? []).length === 0 ? <Empty title="No pop-ups yet." body="Tap + Create pop-up for a sale or announcement." /> :
+        (data.popups as R[]).slice(page * 10, page * 10 + 10).map((p: R) => (
           <div key={p.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
             <div><strong>{p.title}</strong> <StatusChip status={p.enabled ? "active" : "disabled"} />
               <div className="small muted">{p.target} · views {p.views} · dismissals {p.dismissals} · clicks {p.clicks}</div>
@@ -1498,9 +1675,10 @@ function Popups({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
               <button className="btn btn-sm" onClick={() => setForm({ popupId: p.id, title: p.title, body: p.body, target: p.target,
                 enabled: Boolean(p.enabled), startsAt: p.starts_at ? String(p.starts_at).slice(0, 16) : "",
                 endsAt: p.ends_at ? String(p.ends_at).slice(0, 16) : "" })}>Edit</button>
-              <button className="btn btn-sm btn-danger" onClick={() => confirm("Delete this pop-up?") && act({ action: "a.popup-delete", popupId: p.id }, "Pop-up deleted.")}>Delete</button>
+              <button className="btn btn-sm btn-danger" onClick={() => void askConfirm("Delete this pop-up?").then(ok => { if (ok) void act({ action: "a.popup-delete", popupId: p.id }, "Pop-up deleted."); })}>Delete</button>
             </div>
           </div>))}
+      <Pager page={page} setPage={setPage} total={(data.popups ?? []).length} />
     </div>
   </div>);
 }
@@ -1509,14 +1687,16 @@ function ChildPanelsAdmin({ data, run, err }: { data: R; run: Run; err: (e: unkn
   const t = data.tenant;
   const [form, setForm] = useState({ enabled: Boolean(t.child_panel_enabled), price: String(t.child_panel_price ?? 25),
     commissionPct: String(t.child_panel_commission_pct ?? 5), markupPct: String(t.child_panel_markup_pct ?? 20) });
+  const [page, setPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
-    <form className="card" onSubmit={async (e) => {
+    <PageHead title="Child Panels" desc="Sell working sub-panels to your customers." />
+    <Collapsible title="Child panel pricing" summary={form.enabled ? `$${form.price} · ${form.commissionPct}% commission` : "Disabled"}>
+    <form onSubmit={async (e) => {
       e.preventDefault();
       try { await run({ action: "a.child-settings", ...form, price: Number(form.price),
         commissionPct: Number(form.commissionPct), markupPct: Number(form.markupPct) }, "Child panel settings saved."); }
       catch (ex) { err(ex); }
     }}>
-      <h2 style={{ fontSize: "1.35rem", marginBottom: 6 }}>Sell child panels</h2>
       <p className="muted small">Customers buy a working sub-panel from their Child Panel tab. Price is deducted from their wallet and credited to you.
         The child catalogue copies your services at your prices + markup; child orders are fulfilled manually by the child owner unless they connect their own provider.
         Child commission is charged on the child panel&apos;s completed orders.</p>
@@ -1531,15 +1711,17 @@ function ChildPanelsAdmin({ data, run, err }: { data: R; run: Run; err: (e: unkn
       </div>
       <button className="btn btn-primary">Save child panel settings</button>
     </form>
+    </Collapsible>
     <div className="card">
       <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Sold child panels</h3>
       {(data.childPanels ?? []).length === 0 ? <Empty title="No child panels sold yet." /> :
-        data.childPanels.map((c: R) => (
+        (data.childPanels as R[]).slice(page * 10, page * 10 + 10).map((c: R) => (
           <div key={c.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
             <div><strong>{c.name}</strong><div className="small muted">{c.address} · buyer {c.buyer_email || "—"}</div></div>
             <div className="row"><StatusChip status={c.status} />
               <Link className="btn btn-sm" href={`/panel/${c.slug}`}>View</Link></div>
           </div>))}
+      <Pager page={page} setPage={setPage} total={(data.childPanels ?? []).length} />
     </div>
   </div>);
 }
@@ -1548,12 +1730,14 @@ function PagesAdmin({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
   const empty = { pageId: "", pageSlug: "", title: "", body: "", status: "published", sort: "0" };
   const [form, setForm] = useState<R>(empty);
   const act = async (b: R, m: string) => { try { await run(b, m); return true; } catch (e) { err(e); return false; } };
-  return (<div className="grid grid-2" style={{ alignItems: "start" }}>
-    <form className="card" onSubmit={async (e) => {
+  const [page, setPage] = useState(0);
+  return (<div style={{ display: "grid", gap: 16 }}>
+    <PageHead title="Pages" desc="Custom pages like refund policy, shown in your landing footer."
+      action={<AddGate label="+ Create page" title={form.pageId ? "Edit page" : "Create page"} forceOpen={Boolean(form.pageId)}>
+    <form onSubmit={async (e) => {
       e.preventDefault();
       if (await act({ action: "a.page-save", ...form, sort: Number(form.sort) }, "Page saved.")) setForm(empty);
     }}>
-      <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>{form.pageId ? "Edit page" : "Create page"}</h2>
       <p className="muted small">Published pages appear in your landing footer and open at <code>/panel/{slug}/page/your-slug</code> (subdomain: <code>/page/your-slug</code> via preview path).</p>
       <Field label="Title"><input className="input" name="title" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Refund policy…" /></Field>
       <Field label="Slug"><input className="input" name="pageSlug" spellCheck={false} required value={form.pageSlug} onChange={(e) => setForm({ ...form, pageSlug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })} placeholder="refund-policy…" /></Field>
@@ -1565,19 +1749,19 @@ function PagesAdmin({ data, run, err, slug }: { data: R; run: Run; err: (e: unkn
       </div>
       <div className="row"><button className="btn btn-primary">Save page</button>
         {form.pageId && <button type="button" className="btn" onClick={() => setForm(empty)}>Cancel edit</button>}</div>
-    </form>
+    </form></AddGate>} />
     <div className="card">
-      <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Pages</h3>
-      {(data.pages ?? []).length === 0 ? <Empty title="No custom pages yet." /> : data.pages.map((p: R) => (
+      {(data.pages ?? []).length === 0 ? <Empty title="No custom pages yet." body="Tap + Create page for refund policy, terms or FAQs." /> : (data.pages as R[]).slice(page * 10, page * 10 + 10).map((p: R) => (
         <div key={p.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
           <div><strong>{p.title}</strong> <StatusChip status={p.status} />
             <div className="small muted">/page/{p.slug}</div></div>
           <div className="row">
             <Link className="btn btn-sm" href={`/panel/${slug}/page/${p.slug}`}>Open</Link>
             <button className="btn btn-sm" onClick={() => setForm({ pageId: p.id, pageSlug: p.slug, title: p.title, body: p.body, status: p.status, sort: String(p.sort) })}>Edit</button>
-            <button className="btn btn-sm btn-danger" onClick={() => confirm("Delete this page?") && act({ action: "a.page-delete", pageId: p.id }, "Page deleted.")}>Delete</button>
+            <button className="btn btn-sm btn-danger" onClick={() => void askConfirm("Delete this page?").then(ok => { if (ok) void act({ action: "a.page-delete", pageId: p.id }, "Page deleted."); })}>Delete</button>
           </div>
         </div>))}
+      <Pager page={page} setPage={setPage} total={(data.pages ?? []).length} />
     </div>
   </div>);
 }
@@ -1586,6 +1770,7 @@ function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e
   const w = data.wallet ?? {};
   const [form, setForm] = useState({ amount: String(data.activationFee ?? "10"), method: "Easypaisa", proof: "" });
   const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState(0); const [topPage, setTopPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
     <div className="grid grid-4">
       {[["Platform wallet", money(data.tenant.platform_balance)],
@@ -1595,15 +1780,14 @@ function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e
         <div key={String(k)} className="card"><div className="small muted">{k}</div><div className="stat-num">{String(v)}</div></div>
       ))}
     </div>
-    <div className="grid grid-2" style={{ alignItems: "start" }}>
-      <form className="card" onSubmit={async (e) => {
+    <Collapsible title="Top up platform wallet" summary={`Balance ${money(data.tenant.platform_balance)}`}>
+      <form onSubmit={async (e) => {
         e.preventDefault(); setBusy(true);
         try {
           const r = await run({ action: "t.topup-submit", slug, amount: Number(form.amount), method: form.method, proof: form.proof });
-          alert(r.message); setForm({ ...form, proof: "" });
+          notify(r.message); setForm({ ...form, proof: "" });
         } catch (ex) { err(ex); } finally { setBusy(false); }
       }}>
-        <h2 style={{ fontSize: "1.3rem", marginBottom: 6 }}>Top up platform wallet</h2>
         <p className="muted small">Pay the platform owner by Easypaisa/JazzCash/bank (ask support for details if not shown on the main site), then submit proof.
           Owner approval credits this wallet exactly once and auto-activates at ${data.activationFee}. Commission only deducts on completed orders.</p>
         <div className="grid grid-2">
@@ -1615,10 +1799,12 @@ function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e
         <BusyBtn busy={busy} busyLabel="Submitting…">Submit top-up proof</BusyBtn>
         {(data.topups ?? []).length > 0 && <div style={{ marginTop: 16 }}>
           <strong className="small">Your top-ups</strong>
-          {data.topups.map((tp: R) => <div key={tp.id} className="spread small" style={{ padding: "7px 0", borderBottom: "1px solid var(--line)" }}>
+          {(data.topups as R[]).slice(topPage * 10, topPage * 10 + 10).map((tp: R) => <div key={tp.id} className="spread small" style={{ padding: "7px 0", borderBottom: "1px solid var(--line)" }}>
             <span>{money(tp.amount)} via {tp.method} · {dateStr(tp.created_at)}</span><StatusChip status={tp.status} /></div>)}
+          <Pager page={topPage} setPage={setTopPage} total={(data.topups ?? []).length} />
         </div>}
       </form>
+    </Collapsible>
       <div className="card">
         <div className="spread"><h3 style={{ fontSize: "1.2rem" }}>Commission ledger</h3>
           <button className="btn btn-sm" onClick={() => downloadCsv("platform-wallet.csv",
@@ -1626,11 +1812,11 @@ function WalletCommission({ data, run, err, slug }: { data: R; run: Run; err: (e
              ...(data.platformTx ?? []).map((x: R) => [x.created_at, x.type, x.amount, x.balance_before, x.balance_after, x.reason])])}>Export CSV</button></div>
         {(data.platformTx ?? []).length === 0 ? <Empty title="No commission or top-ups yet." /> : (
           <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Type</th><th>Amount</th><th>Balance</th><th>Reason</th></tr></thead>
-            <tbody>{data.platformTx.map((x: R) => <tr key={x.id}>
+            <tbody>{(data.platformTx as R[]).slice(page * 10, page * 10 + 10).map((x: R) => <tr key={x.id}>
               <td>{dateStr(x.created_at)}</td><td>{x.type}</td>
               <td className="tnum" style={{ color: Number(x.amount) < 0 ? "var(--red)" : "var(--green)", fontWeight: 700 }}>{money(x.amount)}</td>
               <td className="tnum">{money(x.balance_before)} → {money(x.balance_after)}</td><td>{x.reason}</td></tr>)}</tbody></table></div>)}
+        <Pager page={page} setPage={setPage} total={(data.platformTx ?? []).length} />
       </div>
-    </div>
   </div>);
 }

@@ -1,13 +1,13 @@
 "use client";
 import Link from "next/link";
 import Script from "next/script";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   LayoutDashboard, ShoppingCart, Layers, ListOrdered, Wallet, History, LifeBuoy, UserRound,
   Bell, Copy, Repeat, Code2, Search, ShieldCheck, Zap, BadgePercent, MessageCircle, Send,
-  Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, Store,
+  Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, Store, AtSign, MessagesSquare,
 } from "lucide-react";
-import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, themeStyle, PopupModal, BusyBtn, CopyBtn, downloadCsv, ImpersonationBanner, Pager, newIdem, SocialBadge, type R } from "./ui";
+import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, themeStyle, PopupModal, BusyBtn, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, type R } from "./ui";
 import { CURRENCIES, themeBySlug } from "@/lib/themes";
 
 export function Panel({ slug, initialName }: { slug: string; initialName?: string }) {
@@ -36,15 +36,68 @@ export function Panel({ slug, initialName }: { slug: string; initialName?: strin
   );
 }
 
+// Tenant-supplied IDs are validated before they reach a script URL/snippet,
+// so a malformed value can never break out of its string context.
+const cleanId = (v: unknown, re: RegExp) => { const s = String(v ?? "").trim(); return re.test(s) ? s : ""; };
+const firstField = (tenant: R, keys: string[]) => keys.map((k) => tenant[k]).find((v) => String(v ?? "").trim()) ?? "";
+
+// Owner's own custom head/footer snippet for their panel only. Nodes are
+// appended to <head>/<body> and removed on unmount; <script> nodes are
+// re-created so pasted snippets actually run (innerHTML scripts do not).
+function CustomCode({ code, slot }: { code: unknown; slot: "head" | "footer" }) {
+  useEffect(() => {
+    const html = String(code ?? "").trim();
+    if (!html) return;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const nodes = [...tpl.content.childNodes].map((n) => {
+      if (n.nodeName !== "SCRIPT") return n;
+      const old = n as HTMLScriptElement;
+      const script = document.createElement("script");
+      [...old.attributes].forEach((a) => script.setAttribute(a.name, a.value));
+      script.textContent = old.textContent;
+      return script;
+    });
+    const target = slot === "head" ? document.head : document.body;
+    nodes.forEach((n) => target.appendChild(n));
+    return () => nodes.forEach((n) => n.parentNode?.removeChild(n));
+  }, [code, slot]);
+  return null;
+}
+
 function Integrations({ tenant }: { tenant: R }) {
+  const gaId = cleanId(tenant.ga_id, /^(G-[A-Z0-9]+|UA-\d+-\d+)$/i);
+  const metaId = cleanId(tenant.meta_pixel_id, /^\d+$/);
+  const gtmId = cleanId(firstField(tenant, ["gtm_id", "google_tag_manager_id", "gtm"]), /^GTM-[A-Z0-9]+$/i);
+  const tiktokId = cleanId(firstField(tenant, ["tiktok_pixel_id", "tiktok_id"]), /^[A-Za-z0-9]+$/);
+  const crispId = cleanId(firstField(tenant, ["crisp_website_id", "crisp_id"]), /^[A-Za-z0-9-]+$/);
+  const tawkRaw = String(firstField(tenant, ["tawk_property_id", "tawk_id", "tawkto_id"])).trim();
+  const [tawkProp, tawkWidgetRaw] = tawkRaw.split("/");
+  const tawkId = cleanId(tawkProp, /^[A-Za-z0-9]+$/);
+  const tawkWidget = cleanId(tenant.tawk_widget_id || tawkWidgetRaw, /^[A-Za-z0-9]+$/) || "default";
   return (<>
-    {tenant.ga_id && <>
-      <Script src={`https://www.googletagmanager.com/gtag/js?id=${tenant.ga_id}`} strategy="afterInteractive" />
-      <Script id="pf-ga" strategy="afterInteractive">{`window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','${tenant.ga_id}');`}</Script>
+    {gaId && <>
+      <Script src={`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaId)}`} strategy="afterInteractive" />
+      <Script id="pf-ga" strategy="afterInteractive">{`window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config',${JSON.stringify(gaId)});`}</Script>
     </>}
-    {tenant.meta_pixel_id && (
-      <Script id="pf-pixel" strategy="afterInteractive">{`!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${tenant.meta_pixel_id}');fbq('track','PageView');`}</Script>
+    {gtmId && <>
+      <Script id="pf-gtm" strategy="afterInteractive">{`(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer',${JSON.stringify(gtmId)});`}</Script>
+      <noscript><iframe src={`https://www.googletagmanager.com/ns.html?id=${encodeURIComponent(gtmId)}`} height="0" width="0" style={{ display: "none", visibility: "hidden" }} title="Google Tag Manager" /></noscript>
+    </>}
+    {metaId && (
+      <Script id="pf-pixel" strategy="afterInteractive">{`!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init',${JSON.stringify(metaId)});fbq('track','PageView');`}</Script>
     )}
+    {tiktokId && (
+      <Script id="pf-tiktok-pixel" strategy="afterInteractive">{`!function(w,d,t){w.TiktokAnalyticsObject=t;var ttq=w[t]=w[t]||[];ttq.methods=["page","track","identify","instances","debug","on","off","once","ready","alias","group","enableCookie","disableCookie"];ttq.setAndDefer=function(t,e){t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}};for(var i=0;i<ttq.methods.length;i++)ttq.setAndDefer(ttq,ttq.methods[i]);ttq.instance=function(t){for(var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n]);return e};ttq.load=function(e,n){var i="https://analytics.tiktok.com/i18n/pixel/events.js";ttq._i=ttq._i||{};ttq._i[e]=[];ttq._i[e]._u=i;ttq._t=ttq._t||{};ttq._t[e]=+new Date;ttq._o=ttq._o||{};ttq._o[e]=n||{};var o=d.createElement("script");o.type="text/javascript";o.async=!0;o.src=i+"?sdkid="+e+"&lib="+t;var a=d.getElementsByTagName("script")[0];a.parentNode.insertBefore(o,a)};ttq.load(${JSON.stringify(tiktokId)});ttq.page();}(window,document,'ttq');`}</Script>
+    )}
+    {crispId && (
+      <Script id="pf-crisp" strategy="afterInteractive">{`window.$crisp=[];window.CRISP_WEBSITE_ID=${JSON.stringify(crispId)};(function(){var d=document,s=d.createElement("script");s.src="https://client.crisp.chat/l.js";s.async=1;d.getElementsByTagName("head")[0].appendChild(s);})();`}</Script>
+    )}
+    {tawkId && (
+      <Script id="pf-tawk" strategy="afterInteractive">{`var Tawk_API=Tawk_API||{},Tawk_LoadStart=new Date();(function(){var s1=document.createElement("script"),s0=document.getElementsByTagName("script")[0];s1.async=true;s1.src=${JSON.stringify(`https://embed.tawk.to/${tawkId}/${tawkWidget}`)};s1.charset="UTF-8";s1.setAttribute("crossorigin","*");s0.parentNode.insertBefore(s1,s0);})();`}</Script>
+    )}
+    <CustomCode slot="head" code={firstField(tenant, ["custom_head_code", "head_code", "custom_head", "header_code"])} />
+    <CustomCode slot="footer" code={firstField(tenant, ["custom_footer_code", "footer_code", "custom_footer"])} />
   </>);
 }
 
@@ -102,21 +155,22 @@ function ServiceCards({ services, limit = 9 }: { services: R[]; limit?: number }
 }
 
 function PriceTable({ services }: { services: R[] }) {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(""); const [page, setPage] = useState(0);
   const filtered = services.filter((s) => `${s.name} ${s.category}`.toLowerCase().includes(search.toLowerCase()));
   return (
     <div className="card" id="services">
       <div className="spread"><h2 style={{ fontSize: "1.45rem" }}>Services &amp; prices</h2><span className="chip">{services.length} services</span></div>
       <div style={{ marginTop: 14 }}>
-        <Field label="Search services"><input className="input" name="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Followers, views, likes…" /></Field>
+        <Field label="Search services"><input className="input" name="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Followers, views, likes…" /></Field>
       </div>
       {filtered.length === 0 ? <Empty title="No services match." body="Try another search." /> : (
         <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Service</th><th>Price</th><th>Min–Max</th><th>Start</th><th></th></tr></thead>
-          <tbody>{filtered.slice(0, 80).map((s) => <tr key={s.id}>
+          <tbody>{filtered.slice(page * 10, page * 10 + 10).map((s) => <tr key={s.id}>
             <td><span className="row" style={{ gap: 10, flexWrap: "nowrap" }}><SocialBadge name={`${s.category || ""} ${s.name}`} iconUrl={s.icon_url} size={38} /><span><strong>{s.name}</strong><div className="small muted">{s.category}</div></span></span></td>
             <td className="tnum"><strong>{money(s.rate_per_1000)}</strong>{s.kind === "custom" ? " flat" : " /1000"}</td>
             <td className="tnum">{s.min_qty}–{s.max_qty}</td><td>{s.avg_time || "—"}</td>
             <td><a className="btn btn-sm btn-primary" href="#join">Order</a></td></tr>)}</tbody></table></div>)}
+      <Pager page={page} setPage={setPage} total={filtered.length} />
     </div>
   );
 }
@@ -141,6 +195,14 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
     tenant.social_youtube && [Play, "YouTube", String(tenant.social_youtube).startsWith("http") ? tenant.social_youtube : `https://youtube.com/@${String(tenant.social_youtube).replace("@", "")}`],
     tenant.social_facebook && [ThumbsUp, "Facebook", String(tenant.social_facebook).startsWith("http") ? tenant.social_facebook : `https://facebook.com/${tenant.social_facebook}`],
     tenant.telegram && [Send, "Telegram", `https://t.me/${String(tenant.telegram).replace("@", "")}`],
+    (tenant.social_x || tenant.social_twitter || tenant.twitter) && [AtSign, "X",
+      String(tenant.social_x || tenant.social_twitter || tenant.twitter).startsWith("http")
+        ? String(tenant.social_x || tenant.social_twitter || tenant.twitter)
+        : `https://x.com/${String(tenant.social_x || tenant.social_twitter || tenant.twitter).replace("@", "")}`],
+    (tenant.social_discord || tenant.discord) && [MessagesSquare, "Discord",
+      String(tenant.social_discord || tenant.discord).startsWith("http")
+        ? String(tenant.social_discord || tenant.discord)
+        : `https://discord.gg/${String(tenant.social_discord || tenant.discord).replace(/^discord\.gg\//, "")}`],
   ].filter(Boolean) as [typeof Camera, string, string][];
   const statRow = (
     <div className="grid grid-4" style={{ gap: 12 }}>
@@ -352,6 +414,7 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
       nav={nav} tab={tab} setTab={setTab}
       headerRight={<button className="btn btn-sm" onClick={async () => { setTab("dashboard"); await run({ action: "c.notif-read" }); }}>
         <Bell size={16} aria-hidden /> {unread > 0 ? `${unread} new` : "Alerts"}</button>}>
+      <Integrations tenant={tenant} />
       <ImpersonationBanner info={data.impersonation} />
       <PopupModal popup={data.popup} slug={slug} storageKey={`pf-popup-${slug}-${data.popup?.title ?? ""}`} />
       {tenant.announcement && <div className="toast">{tenant.announcement}</div>}
@@ -446,7 +509,7 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
       e.preventDefault(); if (!svc) return; setBusy(true);
       try {
         const r = await run({ action: "c.order", serviceId: svc.id, link, quantity: Number(qty), note, idempotencyKey: idem });
-        alert(`Order placed. Charge ${money(r.order?.charge)}. Status: ${r.order?.status}.`);
+        notify(`Order placed. Charge ${money(r.order?.charge)}. Status: ${r.order?.status}.`);
         setIdem(newIdem()); setLink("");
         go("orders");
       } catch (ex) { err(ex); } finally { setBusy(false); }
@@ -525,7 +588,7 @@ function Orders({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => Pr
     </div>
     {orders.length === 0 ? <Empty title="No orders here." /> : (
       <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Order</th><th>Service / link</th><th>Qty</th><th>Charge</th><th>Status</th><th>Actions</th></tr></thead>
-        <tbody>{orders.slice(page * 25, page * 25 + 25).map((o) => {
+        <tbody>{orders.slice(page * 10, page * 10 + 10).map((o) => {
           const svc = svcById.get(String(o.service_id));
           return <tr key={o.id}>
           <td className="small">{dateStr(o.created_at)}<div className="muted"><code>{String(o.id).slice(0, 8)}</code></div>
@@ -537,7 +600,7 @@ function Orders({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => Pr
           <td><StatusChip status={o.status} /></td>
           <td><div className="row">
             {["pending", "needs_review"].includes(o.status) && svc?.cancel_enabled !== false &&
-              <button className="btn btn-sm" onClick={() => confirm("Cancel this order and refund to balance?") && act({ action: "c.order-cancel", orderId: o.id }, "Order canceled and refunded.")}>Cancel</button>}
+              <button className="btn btn-sm" onClick={() => void askConfirm("Cancel this order and refund to balance?").then((ok) => { if (ok) void act({ action: "c.order-cancel", orderId: o.id }, "Order canceled and refunded."); })}>Cancel</button>}
             {o.status === "completed" && svc?.refill_enabled !== false &&
               <button className="btn btn-sm" onClick={async () => {
                 try { const r = await run({ action: "c.order-refill", orderId: o.id }); ok(`Refill requested: ${JSON.stringify(r.provider)}`); } catch (e) { err(e); }
@@ -567,7 +630,7 @@ function Services({ data, go, run, err }: { data: R; go: (t: string) => void; ru
     </div>
     {services.length === 0 ? <Empty title="No services here." body={favOnly ? "Tap the heart on a service to favourite it." : "Try another search."} /> : (
       <div className="tbl-wrap"><table className="tbl"><thead><tr><th></th><th>ID</th><th>Service</th><th>Price</th><th>Min–Max</th><th></th></tr></thead>
-        <tbody>{services.slice(page * 25, page * 25 + 25).map((s) => <tr key={s.id}>
+        <tbody>{services.slice(page * 10, page * 10 + 10).map((s) => <tr key={s.id}>
           <td><button className="btn btn-sm" aria-label={favorites.includes(s.id) ? "Remove favourite" : "Add favourite"}
             onClick={async () => {
               try { await run({ action: "c.favorite", serviceId: s.id, favorite: !favorites.includes(s.id) },
@@ -592,13 +655,15 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
   const isGateway = method && method.gateway && method.gateway !== "manual";
   const [coupon, setCoupon] = useState("");
   const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState(0);
+  const payments: R[] = data.payments ?? [];
   return (<div className="grid grid-2" style={{ alignItems: "start" }}>
     <form className="card" onSubmit={async (e) => {
       e.preventDefault(); setBusy(true);
       try {
         const r = await run({ action: "c.add-funds", ...form, amount: Number(form.amount) });
         if (r.checkoutUrl) { location.href = r.checkoutUrl; return; }
-        alert(r.message); setForm({ ...form, proof: "", promoCode: "" });
+        notify(r.message); setForm({ ...form, proof: "", promoCode: "" });
       } catch (ex) { err(ex); } finally { setBusy(false); }
     }}>
       <h2 style={{ fontSize: "1.35rem", marginBottom: 10 }}>Add funds</h2>
@@ -628,7 +693,7 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
     <div style={{ display: "grid", gap: 16 }}>
       <form className="card" onSubmit={async (e) => {
         e.preventDefault();
-        try { const r = await run({ action: "c.coupon", code: coupon }); alert(r.message); setCoupon(""); } catch (ex) { err(ex); }
+        try { const r = await run({ action: "c.coupon", code: coupon }); notify(r.message); setCoupon(""); } catch (ex) { err(ex); }
       }}>
         <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Have a balance coupon?</h3>
         <Field label="Coupon code"><input className="input" name="coupon" spellCheck={false} value={coupon} onChange={(e) => setCoupon(e.target.value)} placeholder="WELCOME1…" /></Field>
@@ -636,22 +701,25 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
         <p className="small muted">Deposit-bonus codes go in the payment form on the left instead.</p>
       </form>
       <div className="card"><h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Your payments</h3>
-        {(data.payments ?? []).length === 0 ? <Empty title="No payments yet." /> : data.payments.map((p: R) => (
+        {payments.length === 0 ? <Empty title="No payments yet." /> : payments.slice(page * 10, page * 10 + 10).map((p: R) => (
           <div key={p.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "8px 0" }}>
             <div><strong className="tnum">{money(p.amount)}</strong> <span className="muted small">via {p.method} · {dateStr(p.created_at)}</span>
               <div className="small muted">{p.proof}{p.promo_code ? ` · promo ${p.promo_code}` : ""}</div></div>
             <span className="row"><StatusChip status={p.status} />
               {p.status === "pending" && p.gateway && p.gateway !== "manual" &&
                 <button className="btn btn-sm" onClick={async () => {
-                  try { const r = await run({ action: "c.gateway-verify", paymentId: p.id }); alert(r.message); }
+                  try { const r = await run({ action: "c.gateway-verify", paymentId: p.id }); notify(r.message); }
                   catch (e) { err(e); }
                 }}>Verify payment</button>}
             </span></div>))}
+        <Pager page={page} setPage={setPage} total={payments.length} />
       </div>
     </div>
   </div>);
 }
 function HistoryView({ data }: { data: R }) {
+  const [page, setPage] = useState(0);
+  const ledger: R[] = data.ledger ?? [];
   const downloadCsv = () => {
     const rows = [["date", "type", "amount", "balance_before", "balance_after", "reason"],
       ...(data.ledger ?? []).map((l: R) => [l.created_at, l.type, l.amount, l.balance_before, l.balance_after, `"${String(l.reason).replace(/"/g, '""')}"`])];
@@ -662,17 +730,20 @@ function HistoryView({ data }: { data: R }) {
   return (<div className="card">
     <div className="spread"><h2 style={{ fontSize: "1.3rem" }}>Transaction history</h2>
       <button className="btn btn-sm" onClick={downloadCsv}>Download CSV</button></div>
-    {(data.ledger ?? []).length === 0 ? <Empty title="No transactions yet." /> : (
+    {ledger.length === 0 ? <Empty title="No transactions yet." /> : (
       <div className="tbl-wrap"><table className="tbl"><thead><tr><th>When</th><th>Type</th><th>Amount</th><th>Balance</th><th>Reason</th></tr></thead>
-        <tbody>{data.ledger.map((l: R) => <tr key={l.id}><td>{dateStr(l.created_at)}</td><td>{l.type}</td>
+        <tbody>{ledger.slice(page * 10, page * 10 + 10).map((l: R) => <tr key={l.id}><td>{dateStr(l.created_at)}</td><td>{l.type}</td>
           <td className="tnum" style={{ color: Number(l.amount) < 0 ? "var(--red)" : "var(--green)", fontWeight: 700 }}>{Number(l.amount) > 0 ? "+" : ""}{money(l.amount)}</td>
           <td className="tnum">{money(l.balance_before)} → {money(l.balance_after)}</td><td>{l.reason}</td></tr>)}</tbody></table></div>)}
+    <Pager page={page} setPage={setPage} total={ledger.length} />
   </div>);
 }
 
 function Tickets({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void }) {
   const [form, setForm] = useState({ subject: "", message: "", orderId: "", category: "general", priority: "normal" });
   const [replies, setReplies] = useState<Record<string, string>>({});
+  const [page, setPage] = useState(0);
+  const tickets: R[] = data.tickets ?? [];
   const msgs: R[] = data.ticketMessages ?? [];
   return (<div className="grid grid-2" style={{ alignItems: "start" }}>
     <form className="card" onSubmit={async (e) => {
@@ -697,8 +768,8 @@ function Tickets({ data, run, err }: { data: R; run: (b: R, m?: string) => Promi
       <button className="btn btn-primary">Send ticket</button>
     </form>
     <div style={{ display: "grid", gap: 14 }}>
-      {(data.tickets ?? []).length === 0 && <div className="card"><Empty title="No tickets yet." /></div>}
-      {(data.tickets ?? []).map((t: R) => (
+      {tickets.length === 0 && <div className="card"><Empty title="No tickets yet." /></div>}
+      {tickets.slice(page * 10, page * 10 + 10).map((t: R) => (
         <article key={t.id} className="card">
           <div className="spread"><strong>{t.subject}</strong><span className="row"><span className="chip">{t.category || "general"}</span><span className="chip">{t.priority || "normal"}</span><StatusChip status={t.status} /></span></div>
           <div style={{ display: "grid", gap: 8, margin: "12px 0" }}>
@@ -718,6 +789,7 @@ function Tickets({ data, run, err }: { data: R; run: (b: R, m?: string) => Promi
           </form>}
         </article>
       ))}
+      <Pager page={page} setPage={setPage} total={tickets.length} />
     </div>
   </div>);
 }
@@ -753,7 +825,7 @@ function Account({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string
         {apiKey && <div className="toast toast-ok"><code style={{ overflowWrap: "anywhere" }}>{apiKey}</code>
           <button className="btn btn-sm" style={{ marginInlineStart: 10 }} onClick={() => { navigator.clipboard.writeText(apiKey); ok("API key copied."); }}><Copy size={14} aria-hidden /> Copy</button></div>}
         <button className="btn" onClick={async () => {
-          if (!confirm("Generate a new API key? The old key stops working immediately.")) return;
+          if (!(await askConfirm("Generate a new API key? The old key stops working immediately."))) return;
           try { const r = await run({ action: "c.api-key" }); setApiKey(r.apiKey); ok(r.message); } catch (ex) { err(ex); }
         }}>Generate API key</button>
       </div>
@@ -786,7 +858,7 @@ function Account({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string
             catch (e) { err(e); }
           }}>Confirm and enable</button>}
           {data.user.totp_enabled && <button className="btn btn-danger" onClick={async () => {
-            if (!confirm("Disable 2FA?")) return;
+            if (!(await askConfirm("Disable 2FA?"))) return;
             try { await run({ action: "c.totp-disable", password: totp.password, code: totp.code }, "2FA disabled."); }
             catch (e) { err(e); }
           }}>Disable 2FA</button>}
@@ -813,6 +885,8 @@ function DripFeed({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => 
   const services: R[] = (data.services ?? []).filter((s: R) => s.kind !== "custom");
   const [form, setForm] = useState({ serviceId: "", link: "", totalQuantity: "10000", runs: "10", intervalMinutes: "60" });
   const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState(0);
+  const dripOrders: R[] = data.dripOrders ?? [];
   const [idem, setIdem] = useState(() => newIdem());
   const svc = services.find((s) => s.id === form.serviceId) ?? services[0];
   const perRun = Math.floor((Number(form.totalQuantity) || 0) / Math.max(1, Number(form.runs) || 1));
@@ -851,8 +925,8 @@ function DripFeed({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => 
     </form>
     <div className="card">
       <h3 style={{ fontSize: "1.25rem", marginBottom: 10 }}>Your drip-feed orders</h3>
-      {(data.dripOrders ?? []).length === 0 ? <Empty title="No drip-feed orders yet." body="Create one and watch runs land here." /> :
-        data.dripOrders.map((d: R) => (
+      {dripOrders.length === 0 ? <Empty title="No drip-feed orders yet." body="Create one and watch runs land here." /> :
+        dripOrders.slice(page * 10, page * 10 + 10).map((d: R) => (
           <div key={d.id} style={{ borderBottom: "1px solid var(--line)", padding: "12px 0" }}>
             <div className="spread"><strong>{d.service_name}</strong><StatusChip status={d.status} /></div>
             <div className="small muted tnum" style={{ margin: "5px 0" }}>
@@ -867,10 +941,11 @@ function DripFeed({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => 
               {d.status === "active"
                 ? <button className="btn btn-sm" onClick={() => act({ action: "c.drip-status", dripId: d.id, status: "paused" }, "Drip-feed paused.")}>Pause</button>
                 : <button className="btn btn-sm btn-primary" onClick={() => act({ action: "c.drip-status", dripId: d.id, status: "active" }, "Drip-feed resumed. Next run is due now.")}>Resume</button>}
-              <button className="btn btn-sm btn-danger" onClick={() => confirm("Cancel remaining runs? Unstarted runs are not charged.") && act({ action: "c.drip-status", dripId: d.id, status: "canceled" }, "Drip-feed canceled.")}>Cancel remaining</button>
+              <button className="btn btn-sm btn-danger" onClick={() => void askConfirm("Cancel remaining runs? Unstarted runs are not charged.").then((ok) => { if (ok) void act({ action: "c.drip-status", dripId: d.id, status: "canceled" }, "Drip-feed canceled."); })}>Cancel remaining</button>
             </div>}
           </div>
         ))}
+      <Pager page={page} setPage={setPage} total={dripOrders.length} />
     </div>
   </div>);
 }
@@ -887,7 +962,7 @@ function ApiTab({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string)
       {apiKey && <div className="toast toast-ok"><code style={{ overflowWrap: "anywhere" }}>{apiKey}</code>
         <span style={{ marginInlineStart: 10 }}><CopyBtn text={apiKey} label="Copy key" /></span></div>}
       <button className="btn btn-primary" onClick={async () => {
-        if (!confirm("Generate a new API key? The old key stops working immediately.")) return;
+        if (!(await askConfirm("Generate a new API key? The old key stops working immediately."))) return;
         try { const r = await run({ action: "c.api-key" }); setApiKey(r.apiKey); ok(r.message); } catch (e) { err(e); }
       }}>Generate API key</button>
       <p className="small muted" style={{ marginTop: 12 }}>Keys are stored hashed and shown once. Balance: <strong>{money(data.balance)}</strong>.</p>
@@ -989,6 +1064,7 @@ function ChildPanelTab({ data, run, err, ok }: { data: R; run: (b: R, m?: string
   const [busy, setBusy] = useState(false);
   const [idem, setIdem] = useState(() => newIdem());
   const owned: R[] = data.childPanels ?? [];
+  const [page, setPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
     {tenant.child_panel_enabled ? (
       <form className="card" onSubmit={async (e) => {
@@ -1016,7 +1092,7 @@ function ChildPanelTab({ data, run, err, ok }: { data: R; run: (b: R, m?: string
     )}
     <div className="card">
       <h3 style={{ fontSize: "1.25rem", marginBottom: 10 }}>Your child panels</h3>
-      {owned.length === 0 ? <Empty title="No child panels yet." /> : owned.map((c) => (
+      {owned.length === 0 ? <Empty title="No child panels yet." /> : owned.slice(page * 10, page * 10 + 10).map((c) => (
         <div key={c.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
           <div><strong>{c.name}</strong><div className="small muted">{c.address}</div></div>
           <div className="row"><StatusChip status={c.status} />
@@ -1024,6 +1100,7 @@ function ChildPanelTab({ data, run, err, ok }: { data: R; run: (b: R, m?: string
             <Link className="btn btn-sm btn-primary" href={`/panel/${c.slug}/admin`}>Open admin</Link></div>
         </div>
       ))}
+      <Pager page={page} setPage={setPage} total={owned.length} />
     </div>
   </div>);
 }

@@ -139,6 +139,21 @@ ALTER TABLE categories ADD COLUMN IF NOT EXISTS icon_url text NOT NULL DEFAULT '
 ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS logo_url text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS media_assets (id text PRIMARY KEY, tenant_id text, kind text NOT NULL DEFAULT 'image', mime text NOT NULL DEFAULT 'image/png', data_url text NOT NULL DEFAULT '', storage_key text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS idx_media_tenant ON media_assets(tenant_id, created_at DESC);
+
+-- v4 integrations additions (idempotent): GTM/TikTok pixel, X/Discord socials, Discord/Slack
+-- webhooks (encrypted), Turnstile, live chat, custom head/footer code
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS gtm_id text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS tiktok_pixel_id text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS social_x text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS social_discord text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS discord_webhook_enc text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS slack_webhook_enc text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS turnstile_site_key text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS turnstile_secret_enc text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS livechat_provider text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS livechat_id text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS custom_head_code text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS custom_footer_code text NOT NULL DEFAULT '';
 `;
 export const RLS_SQL = `
 -- Row-level security policies for a least-privilege (non-owner) app role.
