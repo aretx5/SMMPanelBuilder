@@ -416,3 +416,12 @@ Backend only (core/schema/route/tests); frontend in parallel.
   boot, Loading component, providers list); centered circle-dots +
   "Processing Request" only for busy actions (BusyBtn forces that label).
 - No schema change. Tests 264/264 (17 new).
+- Owner env seeding fix: `ensureOwnerFromEnv` runs on every boot (was:
+  only when the users table was empty, so an existing production DB never
+  applied OWNER_EMAIL/OWNER_PASSWORD). Existing platform user with that
+  email is promoted to role=owner and password reset to the env value
+  (hashed, never logged); new email creates the owner; panel customers
+  with the same email are untouched; idempotent. Rotating the owner
+  password = update OWNER_PASSWORD in Vercel env + redeploy.
+- Webhook status page now names missing credential keys (e.g. Razorpay
+  webhookSecret) instead of a generic "keys saved".

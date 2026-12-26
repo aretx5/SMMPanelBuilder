@@ -251,7 +251,10 @@ async function gatewayStatusPage(req: NextRequest, kind: "webhook" | "callback",
   const method = tenant && info
     ? await gatewayMethodFor(tenant, gateway, methodName).catch(() => null) : null;
   const isManual = gateway === "manual" || gateway === "custom";
-  const keysSaved = method ? Object.keys(gatewayConfig(method)).length > 0 : false;
+  const cfgSaved = method ? gatewayConfig(method) : {};
+  const missingKeys = info && method
+    ? info.configKeys.filter((k) => !["mode", "currency", "baseUrl", "fxRate"].includes(k) && !cfgSaved[k])
+    : [];
   let badge = "Endpoint active";
   let badgeKind = "ok";
   let headline = "";
@@ -280,10 +283,10 @@ async function gatewayStatusPage(req: NextRequest, kind: "webhook" | "callback",
     badge = "Method disabled"; badgeKind = "warn";
     headline = `${info.label} endpoint is active — waiting for POST from gateway, but method “${s(method.name)}” is disabled.`;
     detail = "Enable this method in Admin → Payment Methods so customers can pay with it. Verified gateway payments still credit exactly once; opening this page never credits anyone.";
-  } else if (!keysSaved) {
-    badge = "Keys not saved"; badgeKind = "warn";
-    headline = `${info.label} endpoint is active — waiting for POST from gateway, but merchant keys are not saved yet.`;
-    detail = `Method “${s(method.name)}” exists on panel “${s(tenant.slug)}”, but no gateway credentials are saved, so payments cannot be verified yet. Add the exact keys from your ${info.label} dashboard in Admin → Payment Methods, save, then use Test in Gateway Operations.`;
+  } else if (missingKeys.length) {
+    badge = "Keys incomplete"; badgeKind = "warn";
+    headline = `${info.label} endpoint is active — waiting for POST from gateway, but setup is incomplete: missing ${missingKeys.join(", ")}.`;
+    detail = `Method “${s(method.name)}” exists on panel “${s(tenant.slug)}”, but these credentials are not saved yet: ${missingKeys.join(", ")}. Until they are saved, gateway payments cannot be verified and will be rejected safely (no credit). Add the exact keys from your ${info.label} dashboard in Admin → Payment Methods, save, then use Test connection in Gateway Operations.`;
   } else {
     headline = kind === "webhook"
       ? `${info.label} webhook endpoint active — waiting for POST from gateway.`

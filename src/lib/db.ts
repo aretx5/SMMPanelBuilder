@@ -1,5 +1,5 @@
 import { SCHEMA_SQL, SCHEMA_VERSION } from "./schema";
-import { hashPassword, id } from "./crypto";
+import { hashPassword, verifyPassword, id } from "./crypto";
 
 export type Row = Record<string, unknown>;
 export type QueryFn = (sql: string, params?: unknown[]) => Promise<Row[]>;
@@ -71,6 +71,50 @@ export async function tx<T>(fn: (q: QueryFn) => Promise<T>): Promise<T> {
 }
 export const one = async (sql: string, params?: unknown[]): Promise<Row | null> => (await query(sql, params))[0] ?? null;
 
+/** Platform owner from OWNER_EMAIL / OWNER_PASSWORD env (set in Vercel,
+ *  never in code/chat). Runs on every boot and is idempotent:
+ *  - no platform user with that email -> create owner (hashed password)
+ *  - existing platform user -> promote to role=owner and reset the
+ *    password to the env value (hashed), so rotating the env var +
+ *    redeploy is the supported way to change the owner password.
+ *  A customer account with the same email on a panel (different scope)
+ *  is never touched. The password is never logged or returned. */
+export async function ensureOwnerFromEnv(q: QueryFn): Promise<boolean> {
+  const demo = isDemo() || process.env.SEED_DEMO === "true";
+  const email = (process.env.OWNER_EMAIL || (demo ? "owner@panelforge.local" : "")).trim().toLowerCase();
+  const pw = process.env.OWNER_PASSWORD || (demo ? "Owner123!" : "");
+  if (!email || !pw) return false;
+  const rows = await q(
+    "SELECT id,role,status,panel_limit,password_hash FROM users WHERE email=$1 AND scope_key='platform'",
+    [email]);
+  const existing = rows[0];
+  if (existing) {
+    const pwOk = verifyPassword(pw, String(existing.password_hash || ""));
+    if (existing.role !== "owner" || existing.status !== "active"
+        || Number(existing.panel_limit ?? 0) < 99 || !pwOk) {
+      await q(`UPDATE users SET role='owner', status='active',
+          panel_limit=GREATEST(panel_limit,99)
+          ${pwOk ? "" : ", password_hash=$2"} WHERE id=$1`,
+        pwOk ? [existing.id] : [existing.id, hashPassword(pw)]);
+    }
+    await q("INSERT INTO wallets(user_id,balance) VALUES($1,0) ON CONFLICT(user_id) DO NOTHING",
+      [existing.id]);
+    return true;
+  }
+  const ownerId = id();
+  await q(`INSERT INTO users(id,email,scope_key,name,password_hash,role,panel_limit,referral_code)
+      VALUES($1,$2,'platform',$3,$4,'owner',99,$5)
+      ON CONFLICT(email,scope_key) DO NOTHING`,
+    [ownerId, email, process.env.OWNER_NAME || "Platform Owner", hashPassword(pw),
+     "OWNER" + ownerId.slice(0, 6).toUpperCase()]);
+  const created = await q(
+    "SELECT id FROM users WHERE email=$1 AND scope_key='platform'", [email]);
+  if (created[0])
+    await q("INSERT INTO wallets(user_id,balance) VALUES($1,0) ON CONFLICT(user_id) DO NOTHING",
+      [created[0].id]);
+  return true;
+}
+
 async function seed(q: QueryFn): Promise<void> {
   const plans: [string, string, string, string, string, number, string][] = [
     ["free", "Free", "free", "0", "0", 1, "Up to 1000 services, fast customer support, live chat, all payment gateways, no commission, Built on SmmBuild watermark"],
@@ -79,17 +123,13 @@ async function seed(q: QueryFn): Promise<void> {
     ["scale", "Scale", "monthly", "49", "0", 10, "10 panels, custom domains, no commission, API + webhooks"],
   ];
   for (const p of plans) await q("INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING", p);
-  const existing = await q("SELECT id FROM users LIMIT 1");
-  if (existing.length) return;
+  // Owner env seeding runs even when users already exist (existing
+  // production DB): promote/reset the env owner on every boot.
+  await ensureOwnerFromEnv(q);
   const demo = isDemo() || process.env.SEED_DEMO === "true";
-  const ownerEmail = process.env.OWNER_EMAIL || (demo ? "owner@panelforge.local" : "");
-  const ownerPw = process.env.OWNER_PASSWORD || (demo ? "Owner123!" : "");
-  if (!ownerEmail || !ownerPw) return;
-  const ownerId = id();
-  await q("INSERT INTO users(id,email,scope_key,name,password_hash,role,panel_limit,referral_code) VALUES($1,$2,'platform',$3,$4,'owner',99,$5)",
-    [ownerId, ownerEmail.toLowerCase(), process.env.OWNER_NAME || "Platform Owner", hashPassword(ownerPw), "OWNER" + ownerId.slice(0, 6).toUpperCase()]);
-  await q("INSERT INTO wallets(user_id,balance) VALUES($1,0)", [ownerId]);
   if (!demo) return;
+  const existing = await q("SELECT id FROM tenants LIMIT 1");
+  if (existing.length) return;
   // Seeded demo panel so every screen can be tried without setup.
   const tenantUserId = id(); const tenantId = id(); const customerId = id();
   await q("INSERT INTO users(id,email,scope_key,name,password_hash,role,referral_code) VALUES($1,'tenant@demo.local','platform','Demo Tenant',$2,'tenant','TENANT01')", [tenantUserId, hashPassword("Tenant123!")]);

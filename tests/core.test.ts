@@ -1,7 +1,7 @@
 /* Core money + tenant-isolation tests. Run: npm test (demo PGlite, no DATABASE_URL). */
 process.env.DATABASE_URL = "";
 import assert from "node:assert";
-import { query, one } from "../src/lib/db";
+import { query, one, ensureOwnerFromEnv } from "../src/lib/db";
 import {
   signupPlatform, signupCustomer, createPanel, tenantBySlug, slugAvailable, placeOrder,
   refundOrder, completeOrder, approvePayment, adjustBalance, walletBalance, providerCall, s,
@@ -1426,6 +1426,36 @@ async function main() {
     customPay.status === 200 && customPayRow?.status === "pending"
     && customPayRow?.gateway === "custom" && customPayRow?.txn_id === "CUST-1"
     && String(customPayRow?.proof).startsWith("data:image/png"));
+
+
+  // ---- Owner env seeding: promote existing platform user + reset pw ----
+  const promoteEmail = `promote-${suffix}@test.local`;
+  await signupPlatform(promoteEmail, "Promote Me", "Password123!");
+  const promoteCust = await signupCustomer(s(panelA.slug), promoteEmail, "Cust Same Email", "Password123!");
+  process.env.OWNER_EMAIL = promoteEmail;
+  process.env.OWNER_PASSWORD = "OwnerEnv123!";
+  try {
+    check("ensureOwnerFromEnv promotes existing platform user",
+      await ensureOwnerFromEnv(query) === true);
+    const promoted = await one(
+      "SELECT id,role,panel_limit FROM users WHERE email=$1 AND scope_key='platform'", [promoteEmail]);
+    check("promoted user role=owner panel_limit>=99",
+      promoted?.role === "owner" && Number(promoted?.panel_limit) >= 99);
+    const ownerLogin2 = await login(null, promoteEmail, "OwnerEnv123!", "");
+    check("owner login works with env password", Boolean(ownerLogin2.session));
+    await assert.rejects(() => login(null, promoteEmail, "Password123!", ""), /incorrect/);
+    check("old password no longer works after env reset", true);
+    await ensureOwnerFromEnv(query);
+    const promoted2 = await one(
+      "SELECT id,role FROM users WHERE email=$1 AND scope_key='platform'", [promoteEmail]);
+    check("ensureOwnerFromEnv idempotent (same user, still owner)",
+      promoted2?.id === promoted?.id && promoted2?.role === "owner");
+    const custSame = await one("SELECT role FROM users WHERE id=$1", [promoteCust.user.id]);
+    check("panel customer with same email untouched", custSame?.role === "customer");
+  } finally {
+    delete process.env.OWNER_EMAIL;
+    delete process.env.OWNER_PASSWORD;
+  }
 
   console.log(`\n${passed}/${passed} tests passed`);
 }
