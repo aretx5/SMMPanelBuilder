@@ -234,7 +234,7 @@ export function Home() {
         <p className="pf6-band-sub">Everything is grouped and phone-friendly — add and edit in popups, clear lists, nothing cut off on mobile or desktop.</p>
         <div className="pf6-admin-grid">
           {([[ListOrdered, "Orders", "Resend, change provider, partial or cancel with refund and reason, order log timeline, mass order and drip-feed runs."],
-            [Users, "Users", "Balances, per-user discounts, login-as-user with audit banner, 2FA for customers, affiliate referrals and child panels."],
+            [Users, "Users", "Balances, per-user discounts, login-as-user with audit banner, 2FA for customers, affiliate referrals, statuses and top-10 leaderboard."],
             [Store, "Services & providers", "Categories, bulk edit, refill/cancel toggles per service, provider sync, priority routing and low-balance alerts."],
             [Code2, "API", "SMM API v2 for resellers plus a separate Tenant Admin API key for stats, wallet, orders and users. Keys hashed, shown once."],
             [LifeBuoy, "Support", "Tickets with statuses, FAQ manager, announcements and scheduled pop-ups targeted at guests or customers, with view stats."],
@@ -346,10 +346,10 @@ export function Home() {
 
 export function Features() {
   const groups: [string, string[]][] = [
-    ["Selling", ["New order with live server-priced total and per-user discounts", "Mass order (service|link|quantity per line)", "Drip-feed & subscriptions with runs and intervals", "Fast/guest order on the landing page when enabled", "Favourites, affiliate referrals and child-panel purchase", "Refill/cancel toggles per service, order log timeline"]],
+    ["Selling", ["New order with live server-priced total and per-user discounts", "Mass order (service|link|quantity per line)", "Drip-feed & subscriptions with runs and intervals", "Fast/guest order on the landing page when enabled", "Favourites, affiliate referrals with withdrawals and promo materials", "Refill/cancel toggles per service, order log timeline"]],
     ["Money", ["Free forever — no commission, no activation fee", "Premium $0.99 lifetime: unlimited panels + services, no watermark", "Custom domain included on Free and Premium (5 free panels per email)", "All payment gateways: bank, card, PayPal, crypto + Stripe/NOWPayments", "Per-method fee, bonus, min/max and countries", "Promocodes: balance or deposit bonus with full rules", "Wallet ledger, statistics and CSV exports"]],
     ["Management", ["Users, Orders, Services, Support, Statistics, Top Providers", "Setup: General, Providers, Payment Methods, Design, Managers, Language", "Support & FAQ, Integrations, Notifications, Pop-ups, Pages", "Orders: resend, change provider, partial/cancel refund with reason", "Services: profit calculator, category reorder, bulk edit, price-rise warning", "Providers: priority, low-balance alerts, API error log"]],
-    ["Growth & trust", ["Child panels you sell to your customers", "Managers with server-enforced permissions and audit log", "Login-as-user / login-as-tenant with banner and audit", "2FA authenticator for customers", "PWA installable panel with offline shell", "Tenant isolation: same email can join different panels"]],
+    ["Growth & trust", ["Status discounts, top-10 leaderboard and social login (Google, Discord, Telegram, VK)", "Managers with server-enforced permissions and audit log", "Login-as-user / login-as-tenant with banner and audit", "2FA authenticator for customers", "PWA installable panel with offline shell", "Tenant isolation: same email can join different panels"]],
   ];
   return (<><Header /><main>
     <section className="hero" style={{ paddingBottom: 30 }}><div className="wrap-wide">
@@ -500,7 +500,7 @@ export function Pakistan() {
         <div className="card"><h2 style={{ fontSize: "1.25rem" }}>Questions</h2>
           <p className="muted"><strong>Do I need a domain?</strong> No — start on your panel link, or attach your own custom domain any time, free on both plans.</p>
           <p className="muted"><strong>Is there an activation fee?</strong> No. The Free plan is free forever with no commission. Premium ($0.99 lifetime) removes the watermark and unlocks unlimited panels and services, IP/country blacklist and priority support. Custom domain is already included free.</p>
-          <p className="muted" style={{ margin: 0 }}><strong>Can I sell child panels?</strong> Yes — sell ready sub-panels with your catalogue copied at your markup.</p></div>
+          <p className="muted" style={{ margin: 0 }}><strong>Can customers log in with Google?</strong> Yes — enable Google, Discord, Telegram or VK login in Integrations with your own app credentials.</p></div>
       </div>
     </div></section>
   </main><Footer /></>);
@@ -547,7 +547,7 @@ const FAQS: [string, string][] = [
   ["What is drip-feed?", "An order split into runs over time — for example 10,000 views in 10 runs of 1,000 every hour. Each run is charged when it starts; you can pause or cancel any time, and it pauses itself if balance runs out."],
   ["Can the same customer join two panels?", "Yes. Each panel has separate accounts, balances and orders, even for the same email address."],
   ["Do you offer APIs?", "Every panel has SMM API v2 (services, balance, add, drip-feed, multi-status/cancel/refill up to 100) plus a separate Tenant Admin API key for stats, wallet, orders and users. Your provider and cost are never exposed to resellers."],
-  ["Can I sell child panels or invite managers?", "Yes. Enable Child Panels with your price and markup and customers buy a working sub-panel from their account. Invite managers by email with per-area permissions enforced on the server and audit-logged."],
+  ["Can I invite managers?", "Yes. Invite managers by email with per-area permissions enforced on the server and audit-logged."],
   ["What if a provider order times out?", "The order is marked needs review and is never resent automatically, so you cannot be charged twice by accident. You check the provider, then complete, cancel or refund from admin."],
 ];
 export function Faq() {
@@ -601,7 +601,7 @@ key=YOUR_KEY&action=cancel&order=ORDER_ID`}</pre>
         <li>Balances are stored in USD; other currencies are display conversions at live rates.</li>
         <li>Every balance change writes a ledger entry with before/after amounts.</li>
         <li>Refunds and payment credits happen exactly once, even on double-clicks.</li>
-        <li>Neither plan takes commission: Free is free forever (5 panels per email, custom domain, up to 1,000 services, watermark shown) and Premium is $0.99 lifetime (unlimited panels and services, custom domain, no watermark, IP/country blacklist, priority support). Drip-feed runs charge when each run starts. Child-panel catalogue copies parent prices + markup; child fulfilment is manual unless the child connects a provider.</li>
+        <li>Neither plan takes commission: Free is free forever (5 panels per email, custom domain, up to 1,000 services, watermark shown) and Premium is $0.99 lifetime (unlimited panels and services, custom domain, no watermark, IP/country blacklist, priority support). Drip-feed runs charge when each run starts.</li>
       </ul></section>
   </div></main><Footer /></>);
 }

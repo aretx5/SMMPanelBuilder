@@ -1,6 +1,6 @@
 import { query, one, tx, type Row, type QueryFn } from "./db";
 import { id, token, sha256, hashPassword, verifyPassword, encryptSecret, decryptSecret, verifyTotp } from "./crypto";
-import { createHmac } from "node:crypto";
+import { createHmac, createHash, timingSafeEqual } from "node:crypto";
 import { toMicro, fromMicro, chargeFor } from "./money";
 import { RESERVED, themeBySlug } from "./themes";
 import { parseTenantHost, panelAddress } from "./host";
@@ -99,6 +99,9 @@ export type ServiceSettings = Record<string, unknown> & {
   cancelFailedAuto: boolean; avgTimeEnabled: boolean; fastOrderEnabled: boolean;
   discountEnabled: boolean; discountTiers: DiscountTier[];
   affiliateEnabled: boolean; top10Enabled: boolean; displayCurrencies: string[];
+  top10Sort: "payments" | "spent" | "orders"; top10PrizesEnabled: boolean; top10Prizes: number[];
+  affiliateWithdrawEnabled: boolean; affiliateMinWithdrawal: number;
+  affiliatePayoutSystems: string[]; affiliatePromoMaterials: { title: string; body: string }[];
 };
 export const DEFAULT_DISPLAY_CURRENCIES = ["USD", "PKR", "CAD", "EUR", "BDT", "INR"];
 export const DEFAULT_SERVICE_SETTINGS: ServiceSettings = {
@@ -109,6 +112,10 @@ export const DEFAULT_SERVICE_SETTINGS: ServiceSettings = {
   cancelFailedAuto: false, avgTimeEnabled: true, fastOrderEnabled: true,
   discountEnabled: false, discountTiers: [],
   affiliateEnabled: true, top10Enabled: false,
+  top10Sort: "payments", top10PrizesEnabled: false, top10Prizes: [0, 0, 0, 0, 0],
+  affiliateWithdrawEnabled: true, affiliateMinWithdrawal: 5,
+  affiliatePayoutSystems: ["Panel balance", "Bank transfer", "PayPal", "Crypto (USDT)"],
+  affiliatePromoMaterials: [],
   displayCurrencies: [...DEFAULT_DISPLAY_CURRENCIES],
 };
 const asRecord = (v: unknown): Record<string, unknown> | null => {
@@ -161,7 +168,25 @@ export function normalizeServiceSettings(input: unknown): ServiceSettings {
   const fastOrderEnabled = pickBool(o, ["fastOrderEnabled", "fast_order_enabled", "showFastOrder", "fastOrder"]);
   const discountEnabled = pickBool(o, ["discountEnabled", "discount_enabled", "discountsEnabled", "showDiscount"]);
   const affiliateEnabled = pickBool(o, ["affiliateEnabled", "affiliate_enabled", "showAffiliate", "affiliatesEnabled"]);
+  const affiliateWithdrawEnabled = pickBool(o, ["affiliateWithdrawEnabled", "affiliate_withdraw_enabled", "affiliateWithdrawing"]);
+  const affiliateMinWithdrawalRaw = pickNum(o, ["affiliateMinWithdrawal", "affiliate_min_withdrawal", "minWithdrawal"]);
+  const payoutList = pickList(o, ["affiliatePayoutSystems", "affiliate_payout_systems", "payoutSystems"]);
+  const affiliatePayoutSystems = payoutList === undefined
+    ? [...DEFAULT_SERVICE_SETTINGS.affiliatePayoutSystems]
+    : [...new Set(payoutList.map((x) => s(x).trim().slice(0, 60)).filter(Boolean))].slice(0, 12);
+  let promoRaw: unknown = o.affiliatePromoMaterials ?? o.affiliate_promo_materials ?? o.promoMaterials;
+  if (typeof promoRaw === "string" && promoRaw.trim()) { try { promoRaw = JSON.parse(promoRaw); } catch { promoRaw = []; } }
+  const affiliatePromoMaterials = (Array.isArray(promoRaw) ? promoRaw : [])
+    .map((m) => { const r = asRecord(m); return r ? { title: s(r.title).trim().slice(0, 80),
+      body: s(r.body).trim().slice(0, 2000) } : null; })
+    .filter((m): m is { title: string; body: string } => Boolean(m && (m.title || m.body))).slice(0, 10);
   const top10Enabled = pickBool(o, ["top10Enabled", "top10_enabled", "top_10_enabled", "showTop10", "show_top_10", "topUsersEnabled"]);
+  const top10SortRaw = s(o.top10Sort ?? o.top10_sort ?? o.topUsersSort).trim().toLowerCase();
+  const top10Sort = (["payments", "spent", "orders"].includes(top10SortRaw) ? top10SortRaw : "payments") as ServiceSettings["top10Sort"];
+  const top10PrizesEnabled = pickBool(o, ["top10PrizesEnabled", "top10_prizes_enabled", "top10PrizesOn"]);
+  const prizesRaw = pickList(o, ["top10Prizes", "top10_prizes", "topUsersPrizes"]) ?? [];
+  const top10Prizes = [0, 1, 2, 3, 4].map((i) =>
+    Math.min(1000000, Math.max(0, Math.round(Number(prizesRaw[i]) * 100) / 100 || 0)));
   // Discount tiers: [{spent,pct}] (aliases threshold/min_spent, percent/discount_pct).
   let rawTiers: unknown = o.discountTiers ?? o.discount_tiers ?? o.discount_tier_list;
   if (typeof rawTiers === "string" && rawTiers.trim()) {
@@ -198,7 +223,13 @@ export function normalizeServiceSettings(input: unknown): ServiceSettings {
     discountEnabled: discountEnabled ?? false,
     discountTiers,
     affiliateEnabled: affiliateEnabled ?? true,
-    top10Enabled: top10Enabled ?? false,
+    affiliateWithdrawEnabled: affiliateWithdrawEnabled ?? true,
+    affiliateMinWithdrawal: Math.min(100000, Math.max(0,
+      Math.round((affiliateMinWithdrawalRaw ?? 5) * 100) / 100)),
+    affiliatePayoutSystems: affiliatePayoutSystems.length ? affiliatePayoutSystems : ["Panel balance"],
+    affiliatePromoMaterials,
+    top10Enabled: top10Enabled ?? false, top10Sort,
+    top10PrizesEnabled: top10PrizesEnabled ?? false, top10Prizes,
     displayCurrencies,
   });
   return out as ServiceSettings;
@@ -206,7 +237,8 @@ export function normalizeServiceSettings(input: unknown): ServiceSettings {
 export function parseServiceSettings(raw: unknown): ServiceSettings {
   try { return normalizeServiceSettings(asRecord(raw) ?? {}); }
   catch { return { ...DEFAULT_SERVICE_SETTINGS, packageQuantities: [...DEFAULT_SERVICE_SETTINGS.packageQuantities],
-    discountTiers: [], displayCurrencies: [...DEFAULT_DISPLAY_CURRENCIES] }; }
+    discountTiers: [], top10Prizes: [0, 0, 0, 0, 0], affiliatePayoutSystems: [...DEFAULT_SERVICE_SETTINGS.affiliatePayoutSystems],
+    affiliatePromoMaterials: [], displayCurrencies: [...DEFAULT_DISPLAY_CURRENCIES] }; }
 }
 
 /** Tier discount % for a buyer who has spent `spent` so far. 0 when the
@@ -228,13 +260,53 @@ export function effectiveDiscountPct(
   settings: Pick<ServiceSettings, "discountEnabled" | "discountTiers"> | null | undefined,
   userDiscountPct: number,
   spent: number,
+  statusPct = 0,
 ): number {
   const userPct = Math.min(90, Math.max(0, Number(userDiscountPct) || 0));
-  return Math.min(90, Math.max(userPct, discountTierPct(settings, spent)));
+  const stPct = Math.min(90, Math.max(0, Number(statusPct) || 0));
+  return Math.min(90, Math.max(userPct, discountTierPct(settings, spent), stPct));
+}
+// ---- Status discount system (SocPanel-style) ----
+// Admin statuses: name, icon, expenses (lifetime total spent) from-to range,
+// discount %. A customer's status is automatic from total spent; its discount
+// applies on orders (best of user %, spent tier, status % — never worse).
+export type CustomerStatus = { id: string; name: string; icon_url: string;
+  expenses_from: number; expenses_to: number | null; discount_pct: number };
+export function statusForSpent(statuses: CustomerStatus[], spent: number): CustomerStatus | null {
+  const sorted = [...statuses].sort((a, b) => a.expenses_from - b.expenses_from);
+  let current: CustomerStatus | null = null;
+  for (const st of sorted)
+    if (spent >= st.expenses_from && (st.expenses_to === null || spent <= st.expenses_to)) current = st;
+  return current;
+}
+export function normalizeCustomerStatus(input: Record<string, unknown>) {
+  const name = s(input.name).trim().slice(0, 60);
+  if (!name) throw new HttpError(400, "Status name is required.");
+  const from = Number(input.expensesFrom ?? input.expenses_from);
+  if (!Number.isFinite(from) || from < 0) throw new HttpError(400, "Expenses from must be 0 or more.");
+  const toRaw = input.expensesTo ?? input.expenses_to;
+  const to = toRaw === undefined || toRaw === null || s(toRaw).trim() === "" ? null : Number(toRaw);
+  if (to !== null && (!Number.isFinite(to) || to < from))
+    throw new HttpError(400, "Expenses to must be blank (no limit) or at least the from amount.");
+  const pct = Number(input.discountPct ?? input.discount_pct ?? 0);
+  if (!Number.isFinite(pct) || pct < 0 || pct > 90)
+    throw new HttpError(400, "Discount % must be between 0 and 90.");
+  return { name, iconUrl: s(input.iconUrl ?? input.icon_url).trim().slice(0, 500),
+    expensesFrom: Math.round(from * 100) / 100,
+    expensesTo: to === null ? null : Math.round(to * 100) / 100,
+    discountPct: Math.round(pct * 100) / 100 };
+}
+export async function customerStatusesFor(tenantId: string): Promise<CustomerStatus[]> {
+  const rows = await query(`SELECT id,name,icon_url,expenses_from,expenses_to,discount_pct
+    FROM customer_statuses WHERE tenant_id=$1 ORDER BY expenses_from, sort, created_at`, [tenantId]).catch(() => []);
+  return rows.map((r) => ({ id: s(r.id), name: s(r.name), icon_url: s(r.icon_url),
+    expenses_from: Number(r.expenses_from ?? 0),
+    expenses_to: r.expenses_to === null || r.expenses_to === undefined ? null : Number(r.expenses_to),
+    discount_pct: Number(r.discount_pct ?? 0) }));
 }
 export type EffectiveRate = {
   ratePer1000: string; listCharge: string; charge: string;
-  discountPct: number; tierPct: number; customPrice: boolean;
+  discountPct: number; tierPct: number; statusPct: number; customPrice: boolean;
 };
 /** Pure pricing helper shared by placeOrder (and therefore drip runs, which
  *  place real orders). A per-user custom price replaces the list rate; for
@@ -244,7 +316,7 @@ export function effectiveRate(opts: {
   listRate: string | number; customRate?: string | number | null;
   kind?: string; quantity: number; userDiscountPct?: number;
   settings?: Pick<ServiceSettings, "discountEnabled" | "discountTiers"> | null;
-  spent?: number;
+  spent?: number; statusPct?: number;
 }): EffectiveRate {
   const customPrice = opts.customRate != null && s(opts.customRate).trim() !== ""
     && Number.isFinite(Number(opts.customRate)) && Number(opts.customRate) > 0;
@@ -256,11 +328,12 @@ export function effectiveRate(opts: {
       ? fromMicro(toMicro(ratePer1000) * BigInt(Math.max(0, qty)))
       : chargeFor(ratePer1000, qty);
   const tierPct = discountTierPct(opts.settings, Number(opts.spent ?? 0));
-  const discountPct = effectiveDiscountPct(opts.settings, Number(opts.userDiscountPct ?? 0), Number(opts.spent ?? 0));
+  const statusPct = Math.min(90, Math.max(0, Number(opts.statusPct ?? 0)));
+  const discountPct = effectiveDiscountPct(opts.settings, Number(opts.userDiscountPct ?? 0), Number(opts.spent ?? 0), statusPct);
   const chargeMicro = discountPct > 0
     ? (toMicro(listCharge) * BigInt(Math.round((100 - discountPct) * 100))) / 10000n
     : toMicro(listCharge);
-  return { ratePer1000, listCharge, charge: fromMicro(chargeMicro), discountPct, tierPct, customPrice };
+  return { ratePer1000, listCharge, charge: fromMicro(chargeMicro), discountPct, tierPct, statusPct, customPrice };
 }
 
 export type RegistrationField = {
@@ -391,7 +464,7 @@ async function makeSession(userId: string): Promise<string> {
   await query("UPDATE users SET last_seen_at=now() WHERE id=$1", [userId]).catch(() => []);
   return raw;
 }
-export const publicUser = (u: Row) => ({ id: u.id, email: u.email, name: u.name, role: u.role, tenant_id: u.tenant_id, panel_limit: u.panel_limit, referral_code: u.referral_code, currency: u.currency, language: u.language, status: u.status, discount_pct: u.discount_pct ?? 0, totp_enabled: Boolean(u.totp_enabled), custom_fields: parseCustomFields(u.custom_fields_json) });
+export const publicUser = (u: Row) => ({ id: u.id, email: u.email, name: u.name, role: u.role, tenant_id: u.tenant_id, panel_limit: u.panel_limit, referral_code: u.referral_code, currency: u.currency, language: u.language, status: u.status, discount_pct: u.discount_pct ?? 0, affiliate_balance: u.affiliate_balance ?? "0", totp_enabled: Boolean(u.totp_enabled), custom_fields: parseCustomFields(u.custom_fields_json) });
 
 async function createUser(email: string, name: string, password: string, role: string, scope: string, tenantId: string | null, refCode?: string, customFields: Record<string, string | boolean> = {}): Promise<Row> {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Enter a valid email address.");
@@ -492,13 +565,12 @@ export const publicTenant = (t: Row) => ({
   landing_layout: s(t.landing_layout) || themeBySlug(s(t.theme)).landing,
   logo_text: t.logo_text || "", hero_title: t.hero_title || "", hero_subtitle: t.hero_subtitle || "",
   faq_json: t.faq_json || "", min_deposit: t.min_deposit ?? "1",
+  landing_text: parseLandingText(t.landing_text_json),
+  oauth_providers: oauthProvidersFor(t),
   ga_id: t.ga_id || "", meta_pixel_id: t.meta_pixel_id || "",
   social_instagram: t.social_instagram || "", social_tiktok: t.social_tiktok || "",
   social_youtube: t.social_youtube || "", social_facebook: t.social_facebook || "",
   support_email: t.support_email || "", activated_at: t.activated_at ?? null,
-  parent_tenant_id: t.parent_tenant_id ?? null,
-  child_panel_enabled: Boolean(t.child_panel_enabled), child_panel_price: t.child_panel_price ?? "25",
-  child_panel_commission_pct: t.child_panel_commission_pct ?? "5", child_panel_markup_pct: t.child_panel_markup_pct ?? "20",
   guest_order_enabled: Boolean(t.guest_order_enabled), referral_bonus_pct: t.referral_bonus_pct ?? "0",
   low_balance_threshold: t.low_balance_threshold ?? "2",
   commission_pct_override: t.commission_pct_override ?? null,
@@ -760,16 +832,23 @@ export async function placeOrder(opts: { tenant: Row; userId: string; serviceId:
     const customRow = (await q(`SELECT rate_per_1000 FROM user_service_prices
       WHERE tenant_id=$1 AND user_id=$2 AND service_id=$3`, [tenant.id, userId, svc.id]).catch(() => []))[0];
     // Tier base: buyer's lifetime spent on this panel (SUM of order charges).
+    const statusRows = await q(`SELECT id,name,icon_url,expenses_from,expenses_to,discount_pct
+      FROM customer_statuses WHERE tenant_id=$1 ORDER BY expenses_from`, [tenant.id]).catch(() => []);
     let spentSoFar = 0;
-    if (settings.discountEnabled && settings.discountTiers.length) {
+    if ((settings.discountEnabled && settings.discountTiers.length) || statusRows.length) {
       const spentRow = (await q(`SELECT coalesce(sum(charge),0) AS total FROM orders
-        WHERE tenant_id=$1 AND user_id=$2`, [tenant.id, userId]))[0];
+        WHERE tenant_id=$1 AND user_id=$2 AND status<>'canceled'`, [tenant.id, userId]))[0];
       spentSoFar = Number(spentRow?.total ?? 0);
     }
+    const buyerStatus = statusForSpent(statusRows.map((r) => ({ id: s(r.id), name: s(r.name),
+      icon_url: s(r.icon_url), expenses_from: Number(r.expenses_from ?? 0),
+      expenses_to: r.expenses_to === null ? null : Number(r.expenses_to),
+      discount_pct: Number(r.discount_pct ?? 0) })), spentSoFar);
     const pricing = effectiveRate({
       listRate: s(svc.rate_per_1000), customRate: customRow ? s(customRow.rate_per_1000) : null,
       kind: s(svc.kind), quantity: qty,
       userDiscountPct: Number(buyer?.discount_pct ?? 0), settings, spent: spentSoFar,
+      statusPct: buyerStatus?.discount_pct ?? 0,
     });
     const { discountPct, charge } = pricing;
     const chargeMicro = toMicro(charge);
@@ -817,7 +896,7 @@ export async function placeOrder(opts: { tenant: Row; userId: string; serviceId:
     }
     const priceNotes = [
       pricing.customPrice ? `custom price $${pricing.ratePer1000}${svc.kind === "custom" ? " fixed" : "/1000"}` : "",
-      discountPct > 0 ? `${discountPct}% discount${pricing.tierPct >= discountPct && pricing.tierPct > 0 ? " (spent tier)" : " (user)"}` : "",
+      discountPct > 0 ? `${discountPct}% discount${pricing.statusPct >= discountPct && pricing.statusPct > 0 ? ` (status ${buyerStatus?.name ?? ""})` : pricing.tierPct >= discountPct && pricing.tierPct > 0 ? " (spent tier)" : " (user)"}` : "",
     ].filter(Boolean).join(", ");
     await logOrderEvent(s(tenant.id), orderId, "created", `${s(svc.name)} x ${qty}; charged $${charge}${priceNotes ? ` (${priceNotes})` : ""}`, userId, q);
     if (instant) await logOrderEvent(s(tenant.id), orderId, "delivered", `${qty} item(s) delivered instantly (${deliveryMode}).`, userId, q);
@@ -1128,9 +1207,20 @@ export async function approvePayment(tenantId: string, paymentId: string): Promi
       if (buyer?.referred_by) {
         const refMicro = (netMicro * BigInt(Math.round(referralPct * 100))) / 10000n;
         if (refMicro > 0n) {
-          await moveMoney(q, tenantId, s(buyer.referred_by), refMicro, "referral_bonus",
-            `referral:${paymentId}`, `${referralPct}% referral bonus from a friend's deposit`);
-          await notify(q, tenantId, s(buyer.referred_by), "Referral bonus", `$${fromMicro(refMicro)} credited from your referral's deposit.`);
+          const ref = `referral:${paymentId}`;
+          const seen = await q("SELECT id FROM ledger WHERE reference=$1", [ref]);
+          if (!seen.length) {
+            const rows = await q("SELECT affiliate_balance FROM users WHERE id=$1 FOR UPDATE", [buyer.referred_by]);
+            const before = toMicro(s(rows[0]?.affiliate_balance ?? "0"));
+            const after = before + refMicro;
+            await q("UPDATE users SET affiliate_balance=$1 WHERE id=$2", [fromMicro(after), buyer.referred_by]);
+            await q(`INSERT INTO ledger(id,tenant_id,user_id,amount,balance_before,balance_after,type,reference,reason)
+              VALUES($1,$2,$3,$4,$5,$6,'referral_bonus',$7,$8)`,
+              [id(), tenantId, s(buyer.referred_by), fromMicro(refMicro), fromMicro(before),
+               fromMicro(after), ref, `${referralPct}% referral bonus from a friend's deposit`]);
+            await notify(q, tenantId, s(buyer.referred_by), "Referral bonus",
+              `$${fromMicro(refMicro)} added to your affiliate balance from your referral's deposit.`);
+          }
         }
       }
     }
@@ -1856,76 +1946,166 @@ export async function panelVerificationMetas(tenantId: string): Promise<{ name: 
   return rows.map((r) => parseVerificationMeta(s(r.verification_meta))).filter(Boolean) as { name: string; content: string }[];
 }
 
-// ---- Child panels (customer buys a working sub-panel on parent catalogue) ----
-export async function createChildPanel(opts: {
-  parent: Row; buyer: Row; name: string; slug: string; idempotencyKey: string;
-}): Promise<Row> {
-  const { parent, buyer } = opts;
-  if (!parent.child_panel_enabled) throw new HttpError(403, "Child panels are not enabled on this panel.");
-  const name = opts.name.trim();
-  if (name.length < 2) throw new HttpError(400, "Give your child panel a name.");
-  const slug = opts.slug.trim().toLowerCase();
-  const price = s(parent.child_panel_price || "25");
-  const reference = `child:${s(buyer.id)}:${opts.idempotencyKey}`;
-  const existing = await one("SELECT * FROM child_panel_purchases WHERE reference=$1", [reference]);
-  if (existing?.child_tenant_id) {
-    const child = await one("SELECT * FROM tenants WHERE id=$1", [existing.child_tenant_id]);
-    if (child) return publicTenant(child);
+
+// ---- Editable landing text (admin Design -> Landing page) ----
+export type LandingText = {
+  topText: string; ctaText: string; secondaryCtaText: string;
+  servicesHeading: string; whyHeading: string; faqHeading: string;
+  feature1Title: string; feature1Body: string; feature2Title: string; feature2Body: string;
+  feature3Title: string; feature3Body: string;
+};
+export const LANDING_TEXT_DEFAULTS: LandingText = {
+  topText: "", ctaText: "Register free", secondaryCtaText: "See prices",
+  servicesHeading: "Popular services", whyHeading: "", faqHeading: "Frequently asked questions",
+  feature1Title: "Fast automatic start", feature1Body: "Orders submit instantly and statuses update in your dashboard. Drip-feed available for natural growth.",
+  feature2Title: "Refund protection", feature2Body: "Canceled or partial orders refund to your wallet automatically — exactly once, with a full ledger.",
+  feature3Title: "Honest prices", feature3Body: "Real per-1000 prices shown before you register. Coupons and deposit bonuses when available.",
+};
+export function parseLandingText(raw: unknown): LandingText {
+  const o = asRecord(raw) ?? {};
+  const out = { ...LANDING_TEXT_DEFAULTS };
+  for (const k of Object.keys(out) as (keyof LandingText)[])
+    if (typeof o[k] === "string" && s(o[k]).trim()) out[k] = s(o[k]).trim().slice(0, 300);
+    else if (k === "topText" && typeof o[k] === "string") out[k] = "";
+  return out;
+}
+export function normalizeLandingText(input: unknown): LandingText {
+  const o = asRecord(input);
+  if (!o) throw new HttpError(400, "Landing text must be an object.");
+  const out = { ...LANDING_TEXT_DEFAULTS };
+  for (const k of Object.keys(out) as (keyof LandingText)[])
+    if (o[k] !== undefined) out[k] = s(o[k]).trim().slice(0, 300);
+  return out;
+}
+
+// ---- Social login (Google / Discord / VK / Telegram) ----
+// Per-panel credentials saved by the panel admin in Integrations (secrets
+// encrypted). Customer-panel login only: each panel registers its own app
+// with its own callback URL. Telegram uses the official Login Widget
+// (bot-token HMAC verification), the rest are OAuth 2.0 / VK ID OAuth 2.1+PKCE.
+export type OAuthProvider = "google" | "discord" | "vk" | "telegram";
+export const OAUTH_PROVIDERS: OAuthProvider[] = ["google", "discord", "vk", "telegram"];
+export function oauthProvidersFor(t: Row): { provider: OAuthProvider; label: string; botUsername?: string }[] {
+  const out: { provider: OAuthProvider; label: string; botUsername?: string }[] = [];
+  if (t.oauth_google_enabled && s(t.oauth_google_client_id)) out.push({ provider: "google", label: "Google" });
+  if (t.oauth_discord_enabled && s(t.oauth_discord_client_id)) out.push({ provider: "discord", label: "Discord" });
+  if (t.oauth_vk_enabled && s(t.oauth_vk_client_id)) out.push({ provider: "vk", label: "VK" });
+  if (t.oauth_telegram_enabled && s(t.oauth_telegram_bot_username))
+    out.push({ provider: "telegram", label: "Telegram", botUsername: s(t.oauth_telegram_bot_username).replace(/^@/, "") });
+  return out;
+}
+export function oauthConfigFor(t: Row, provider: OAuthProvider) {
+  const dec = (v: unknown) => { try { return v ? decryptSecret(s(v)) : ""; } catch { return ""; } };
+  if (provider === "google") return { enabled: Boolean(t.oauth_google_enabled),
+    clientId: s(t.oauth_google_client_id), clientSecret: dec(t.oauth_google_secret_enc) };
+  if (provider === "discord") return { enabled: Boolean(t.oauth_discord_enabled),
+    clientId: s(t.oauth_discord_client_id), clientSecret: dec(t.oauth_discord_secret_enc) };
+  if (provider === "vk") return { enabled: Boolean(t.oauth_vk_enabled),
+    clientId: s(t.oauth_vk_client_id), clientSecret: dec(t.oauth_vk_secret_enc) };
+  return { enabled: Boolean(t.oauth_telegram_enabled),
+    clientId: s(t.oauth_telegram_bot_username).replace(/^@/, ""), clientSecret: dec(t.oauth_telegram_bot_token_enc) };
+}
+/** Verify a Telegram Login Widget payload (official HMAC check). Pure. */
+export function verifyTelegramLogin(params: Record<string, string>, botToken: string): boolean {
+  const hash = params.hash || "";
+  if (!hash || !botToken || !params.id) return false;
+  const authDate = Number(params.auth_date || 0);
+  if (!authDate || Math.abs(Date.now() / 1000 - authDate) > 86400) return false;
+  const check = Object.keys(params).filter((k) => k !== "hash" && params[k] !== "")
+    .sort().map((k) => `${k}=${params[k]}`).join("\n");
+  const secret = createHash("sha256").update(botToken).digest();
+  const calc = createHmac("sha256", secret).update(check).digest("hex");
+  const a = Buffer.from(calc), b = Buffer.from(hash);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+/** Find or create the customer account for a verified social profile and
+ *  return a session. Links by verified email when the account exists. */
+export async function oauthLoginCustomer(tenant: Row, provider: OAuthProvider, profile: {
+  subject: string; email?: string; emailVerified?: boolean; name?: string;
+}): Promise<{ user: Row; session: string; created: boolean }> {
+  if (tenant.status !== "active") throw new HttpError(403, "This panel is currently suspended.");
+  const subject = s(profile.subject).trim();
+  if (!subject) throw new HttpError(400, "Social login did not return an account id.");
+  let user = await one("SELECT * FROM users WHERE scope_key=$1 AND oauth_provider=$2 AND oauth_subject=$3",
+    [tenant.id, provider, subject]);
+  let created = false;
+  if (!user && profile.email && profile.emailVerified) {
+    user = await one("SELECT * FROM users WHERE scope_key=$1 AND email=$2",
+      [tenant.id, cleanEmail(profile.email)]);
+    if (user) await query("UPDATE users SET oauth_provider=$1,oauth_subject=$2 WHERE id=$3",
+      [provider, subject, user.id]);
   }
-  const avail = await slugAvailable(slug);
-  if (!avail.available) throw new HttpError(400, avail.reason || "Subdomain unavailable.");
-  const childId = id();
-  const markup = Number(parent.child_panel_markup_pct ?? 20);
-  await tx(async (q) => {
-    await moveMoney(q, s(parent.id), s(buyer.id), -toMicro(price), "child_panel", reference,
-      `Child panel ${name} (${slug})`);
-    // Parent owner receives the sale price in their wallet (ledger-visible).
-    if (s(parent.owner_user_id) !== s(buyer.id)) {
-      const ownerWallet = await q("SELECT user_id FROM wallets WHERE user_id=$1", [parent.owner_user_id]);
-      if (ownerWallet.length) {
-        await moveMoney(q, s(parent.id), s(parent.owner_user_id), toMicro(price), "child_panel_sale",
-          `${reference}:sale`, `Child panel sold: ${name} (${slug})`);
-      }
-    }
-    await q(`INSERT INTO tenants(id,owner_user_id,name,slug,theme,accent,language,currency,payment_details,
-        landing_layout,logo_text,hero_title,hero_subtitle,faq_json,announcement,parent_tenant_id,
-        commission_pct_override,activated_at,platform_balance,markup_pct)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now(),0,$18)`,
-      [childId, buyer.id, name, slug, parent.theme, parent.accent, parent.language, parent.currency,
-       "Add your own payment methods in Admin → Payment Methods so customers know where to pay.",
-       parent.landing_layout || "", name, `Grow your accounts with ${name}`,
-       "Followers, likes and views at honest prices. Register, add funds, and order in minutes.",
-       parent.faq_json || "[]", `Welcome to ${name}.`, parent.id,
-       0, markup]); // commission is zero on every panel
-    await q("INSERT INTO child_panel_purchases(id,parent_tenant_id,buyer_user_id,child_tenant_id,price,reference) VALUES($1,$2,$3,$4,$5,$6)",
-      [id(), parent.id, buyer.id, childId, price, reference]);
-    const cats = await q("SELECT * FROM categories WHERE tenant_id=$1 ORDER BY sort,name", [parent.id]);
-    const catMap = new Map<string, string>();
-    for (const c of cats) {
-      const cid = id(); catMap.set(s(c.id), cid);
-      await q("INSERT INTO categories(id,tenant_id,name,sort) VALUES($1,$2,$3,$4)", [cid, childId, c.name, c.sort ?? 0]);
-    }
-    const services = await q("SELECT * FROM services WHERE tenant_id=$1 AND status='active'", [parent.id]);
-    for (const sv of services) {
-      const parentRate = Number(sv.rate_per_1000);
-      const rate = sv.kind === "custom" ? parentRate * (1 + markup / 100) : parentRate * (1 + markup / 100);
-      await q(`INSERT INTO services(id,tenant_id,category_id,name,description,rate_per_1000,cost_per_1000,
-          min_qty,max_qty,avg_time,kind,packages,status,sort,refill_enabled,cancel_enabled,drip_enabled,service_type,parent_service_id)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'active',$13,$14,$15,$16,$17,$18)`,
-        [id(), childId, sv.category_id ? catMap.get(s(sv.category_id)) ?? null : null, sv.name, sv.description,
-         rate.toFixed(6), parentRate.toFixed(6), sv.min_qty, sv.max_qty, sv.avg_time, sv.kind, sv.packages,
-         sv.sort ?? 0, sv.refill_enabled ?? true, sv.cancel_enabled ?? true, sv.drip_enabled ?? true,
-         sv.service_type || "default", sv.id]);
-    }
-    const methods = await q("SELECT * FROM payment_methods WHERE tenant_id=$1 AND gateway='manual'", [parent.id]);
-    for (const m of methods) {
-      await q(`INSERT INTO payment_methods(id,tenant_id,name,details,instructions,min_amount,bonus_pct,status,sort,gateway,fee_pct,max_amount,countries,description,fee_fixed,min_total_amount,daily_limit)
-        VALUES($1,$2,$3,$4,$5,$6,$7,'disabled',$8,'manual',$9,$10,$11,$12,$13,$14,$15) ON CONFLICT(tenant_id,name) DO NOTHING`,
-        [id(), childId, m.name, "", m.instructions, m.min_amount, m.bonus_pct, m.sort ?? 0, m.fee_pct ?? 0, m.max_amount ?? 0, m.countries ?? "",
-         m.description ?? "", m.fee_fixed ?? 0, m.min_total_amount ?? 0, m.daily_limit ?? 0]);
-    }
+  if (!user) {
+    if (tenant.registration_enabled === false)
+      throw new HttpError(403, "Registration is closed on this panel. Contact support.");
+    const email = profile.email && profile.emailVerified ? cleanEmail(profile.email)
+      : `${provider}_${subject.replace(/[^a-zA-Z0-9._-]/g, "")}@oauth.local`;
+    const name = s(profile.name).trim() || `${provider[0].toUpperCase()}${provider.slice(1)} user`;
+    user = await createUser(email, name, token(), "customer", s(tenant.id), s(tenant.id));
+    await query("UPDATE users SET oauth_provider=$1,oauth_subject=$2 WHERE id=$3", [provider, subject, user.id]);
+    created = true;
+  }
+  if (user.status !== "active") throw new HttpError(403, "This account is suspended. Contact support to appeal.");
+  await audit(s(user.id), s(tenant.id), "customer.oauth_login", provider).catch(() => {});
+  return { user: publicUser(user), session: await makeSession(s(user.id)), created };
+}
+
+/** Request an affiliate withdrawal: holds the amount from affiliate balance
+ *  immediately; admin approve pays out (wallet credit for "Panel balance",
+ *  external systems are paid by the admin outside), reject refunds the hold. */
+export async function requestAffiliateWithdrawal(opts: {
+  tenant: Row; userId: string; amount: number; payoutSystem: string; details: string;
+}): Promise<Row> {
+  const settings = parseServiceSettings(opts.tenant.service_settings_json);
+  if (!settings.affiliateEnabled) throw new HttpError(403, "Affiliate system is disabled on this panel.");
+  if (!settings.affiliateWithdrawEnabled) throw new HttpError(403, "Affiliate withdrawals are currently disabled.");
+  const amountMicro = toMicro(String(opts.amount));
+  if (amountMicro <= 0n) throw new HttpError(400, "Enter a withdrawal amount.");
+  if (Number(opts.amount) < settings.affiliateMinWithdrawal)
+    throw new HttpError(400, `Minimum withdrawal is $${settings.affiliateMinWithdrawal}.`);
+  const system = s(opts.payoutSystem).trim() || settings.affiliatePayoutSystems[0];
+  if (!settings.affiliatePayoutSystems.includes(system))
+    throw new HttpError(400, "Choose one of the available payout systems.");
+  if (system !== "Panel balance" && !s(opts.details).trim())
+    throw new HttpError(400, "Enter your payout details (account / wallet address).");
+  return tx(async (q) => {
+    const rows = await q("SELECT affiliate_balance FROM users WHERE id=$1 FOR UPDATE", [opts.userId]);
+    const before = toMicro(s(rows[0]?.affiliate_balance ?? "0"));
+    if (before < amountMicro) throw new HttpError(400, "Amount is more than your affiliate balance.");
+    await q("UPDATE users SET affiliate_balance=$1 WHERE id=$2",
+      [fromMicro(before - amountMicro), opts.userId]);
+    const wid = id();
+    await q(`INSERT INTO affiliate_withdrawals(id,tenant_id,user_id,amount,payout_system,details)
+      VALUES($1,$2,$3,$4,$5,$6)`,
+      [wid, opts.tenant.id, opts.userId, fromMicro(amountMicro), system, s(opts.details).trim().slice(0, 500)]);
+    await notify(q, s(opts.tenant.id), s(opts.tenant.owner_user_id), "Affiliate withdrawal request",
+      `$${fromMicro(amountMicro)} via ${system} is waiting for approval.`);
+    return (await q("SELECT * FROM affiliate_withdrawals WHERE id=$1", [wid]))[0];
   });
-  await ensureSystemPages({ id: childId, name } as Row).catch(() => {});
-  await audit(s(buyer.id), childId, "child_panel.created", `${slug} from parent ${s(parent.slug)}`);
-  return publicTenant(await tenantBySlug(slug));
+}
+export async function decideAffiliateWithdrawal(tenantId: string, withdrawalId: string, approve: boolean): Promise<Row> {
+  return tx(async (q) => {
+    const rows = await q("SELECT * FROM affiliate_withdrawals WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
+      [withdrawalId, tenantId]);
+    if (!rows.length) throw new HttpError(404, "Withdrawal request not found.");
+    const w = rows[0];
+    if (w.status !== "pending") throw new HttpError(409, `This request is already ${w.status}.`);
+    const amountMicro = toMicro(s(w.amount));
+    if (approve && s(w.payout_system) === "Panel balance")
+      await moveMoney(q, tenantId, s(w.user_id), amountMicro, "affiliate_withdrawal",
+        `affiliate-withdrawal:${w.id}`, "Affiliate balance withdrawal to panel balance");
+    if (!approve) {
+      const u = await q("SELECT affiliate_balance FROM users WHERE id=$1 FOR UPDATE", [w.user_id]);
+      await q("UPDATE users SET affiliate_balance=$1 WHERE id=$2",
+        [fromMicro(toMicro(s(u[0]?.affiliate_balance ?? "0")) + amountMicro), w.user_id]);
+    }
+    await q("UPDATE affiliate_withdrawals SET status=$1,decided_at=now() WHERE id=$2",
+      [approve ? "approved" : "rejected", w.id]);
+    await notify(q, tenantId, s(w.user_id), approve ? "Withdrawal approved" : "Withdrawal rejected",
+      approve ? (s(w.payout_system) === "Panel balance"
+          ? `$${s(w.amount)} added to your panel balance.`
+          : `$${s(w.amount)} payout via ${s(w.payout_system)} was approved.`)
+        : `$${s(w.amount)} returned to your affiliate balance.`);
+    return (await q("SELECT * FROM affiliate_withdrawals WHERE id=$1", [w.id]))[0];
+  });
 }

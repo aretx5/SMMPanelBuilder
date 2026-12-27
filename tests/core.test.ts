@@ -6,7 +6,9 @@ import {
   signupPlatform, signupCustomer, createPanel, tenantBySlug, slugAvailable, placeOrder,
   refundOrder, completeOrder, approvePayment, adjustBalance, walletBalance, providerCall, s,
   splitDrip, createDripOrder, processDripRun, isPopupActive, ensurePaymentMethods,
-  platformWalletState, createChildPanel, activePopup, sanitizePopupHtml, normalizePopupInput, login,
+  platformWalletState, activePopup, sanitizePopupHtml, normalizePopupInput, login,
+  verifyTelegramLogin, oauthLoginCustomer, oauthProvidersFor, parseLandingText, normalizeLandingText,
+  statusForSpent, normalizeCustomerStatus, requestAffiliateWithdrawal, decideAffiliateWithdrawal,
   normalizeServiceSettings, normalizeRegistrationFields, validateCustomFields, ensureSystemPages,
   paymentQuote, parseVerificationMeta, GATEWAYS, GATEWAY_IDS,
   discountTierPct, effectiveRate,
@@ -322,7 +324,7 @@ async function main() {
   await query("UPDATE payment_methods SET fee_pct=10, bonus_pct=0 WHERE tenant_id=$1 AND name='Bank transfer'", [tenantA.id]);
   const refCode = s((await one("SELECT referral_code FROM users WHERE id=$1", [custA.user.id]))?.referral_code);
   const referred = await signupCustomer(s(panelA.slug), `referred-${suffix}@test.local`, "Referred", "Password123!", refCode);
-  const referrerBefore = Number(await walletBalance(s(custA.user.id)));
+  const referrerBefore = Number((await one("SELECT affiliate_balance FROM users WHERE id=$1", [custA.user.id]))?.affiliate_balance ?? 0);
   const promoPayId = id();
   await query("INSERT INTO payments(id,tenant_id,user_id,method,amount,proof,reference,promo_code) VALUES($1,$2,$3,'Bank transfer',10,'TIDPROMO',$4,$5)",
     [promoPayId, tenantA.id, referred.user.id, `pay:${promoPayId}`, `BONUS-${suffix}`.toUpperCase()]);
@@ -330,28 +332,12 @@ async function main() {
   await approvePayment(s(tenantA.id), promoPayId);
   // $10 - 10% fee = $9 net + 20% promo on net ($1.80) = $10.80; referrer +10% of net ($0.90), once.
   check("fee + deposit promo credited exactly once", Math.abs(Number(await walletBalance(s(referred.user.id))) - 10.8) < 0.000001);
-  check("referral bonus credited exactly once", Math.abs(Number(await walletBalance(s(custA.user.id))) - (referrerBefore + 0.9)) < 0.000001);
+  check("referral bonus to affiliate balance exactly once",
+    Math.abs(Number((await one("SELECT affiliate_balance FROM users WHERE id=$1", [custA.user.id]))?.affiliate_balance ?? 0) - (referrerBefore + 0.9)) < 0.000001);
   await query("UPDATE payment_methods SET fee_pct=0 WHERE tenant_id=$1 AND name='Bank transfer'", [tenantA.id]);
   await query("UPDATE tenants SET referral_bonus_pct=0 WHERE id=$1", [tenantA.id]);
 
-  // ---- Checklist: child panel purchase ----
-  await query("UPDATE tenants SET child_panel_enabled=true, child_panel_price=5, child_panel_commission_pct=7, child_panel_markup_pct=20 WHERE id=$1", [tenantA.id]);
-  const buyerRow = (await one("SELECT * FROM users WHERE id=$1", [custA.user.id]))!;
   const parentFresh = await tenantBySlug(s(panelA.slug));
-  const buyerBefore = Number(await walletBalance(s(custA.user.id)));
-  const child = await createChildPanel({ parent: parentFresh, buyer: buyerRow, name: "Child Shop",
-    slug: `child-${suffix}`, idempotencyKey: `buy-${suffix}` });
-  check("child panel created with address", String(child.slug) === `child-${suffix}`);
-  check("child price debited once", Math.abs(Number(await walletBalance(s(custA.user.id))) - (buyerBefore - 5)) < 0.000001);
-  const childAgain = await createChildPanel({ parent: parentFresh, buyer: buyerRow, name: "Child Shop",
-    slug: `child-${suffix}`, idempotencyKey: `buy-${suffix}` });
-  check("child purchase idempotent", childAgain.id === child.id &&
-    Math.abs(Number(await walletBalance(s(custA.user.id))) - (buyerBefore - 5)) < 0.000001);
-  const childServices = await query("SELECT * FROM services WHERE tenant_id=$1", [child.id]);
-  check("child catalogue copied with markup, no provider mapping",
-    childServices.length >= 1 && childServices.every((x) => !x.provider_id) &&
-    Math.abs(Number(childServices[0].rate_per_1000) - 1.2) < 0.000001);
-
   // ---- Checklist: popups targeting, TOTP, blocked identity ----
   await query("INSERT INTO popups(id,tenant_id,title,body,target,enabled) VALUES($1,$2,'Guest sale','Guests only','guest',true)",
     [id(), tenantA.id]);
@@ -379,7 +365,7 @@ async function main() {
   check("blocked domain signup rejected", true);
 
   // ---- Checklist: statistics reconcile with ledger ----
-  const ledgerSum = await one("SELECT COALESCE(SUM(amount),0) AS total FROM ledger WHERE user_id=$1", [custA.user.id]);
+  const ledgerSum = await one("SELECT COALESCE(SUM(amount),0) AS total FROM ledger WHERE user_id=$1 AND type<>'referral_bonus'", [custA.user.id]);
   check("wallet balance equals ledger sum", Math.abs(Number(ledgerSum?.total) - Number(await walletBalance(s(custA.user.id)))) < 0.000001);
   const commSum = await one("SELECT COALESCE(SUM(commission_amount),0) AS total FROM orders WHERE tenant_id=$1", [tenantA.id]);
   const commTx = await one("SELECT COALESCE(SUM(-amount),0) AS total FROM platform_transactions WHERE tenant_id=$1 AND type='commission'", [tenantA.id]);
@@ -720,7 +706,7 @@ async function main() {
   const v12cols = await one(`SELECT count(*)::int AS c FROM information_schema.columns
     WHERE table_name='popups' AND column_name IN
       ('icon','kind','service_ids','discount_pct','promo_code','only_customers')`);
-  check("v12 popup columns exist + schema version 18 (auto delivery)", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 18);
+  check("v12 popup columns exist + schema version 19", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 19);
   check("plan seed: free 5 panels + custom domain, premium unlimited panels",
     Number(freePlan?.panel_limit) === 5 && Number(premiumPlan?.panel_limit) === PREMIUM_PANEL_LIMIT &&
     String(freePlan?.features).includes("5 panels") && String(freePlan?.features).includes("custom domain") &&
@@ -1832,6 +1818,105 @@ async function main() {
     check("auto delivery UI present (tab, stock popup, availability)",
       adm.includes("Auto delivery") && adm.includes("StockPopup") &&
       rf2("src/components/panel.tsx", "utf8").includes("Out of stock"));
+  }
+
+  // ---- v19: child removal, OAuth, landing text, status, affiliate, top10, managers, pages, SEO ----
+  {
+    const { readFileSync: rf3 } = await import("node:fs");
+    const adm = rf3("src/components/admin.tsx", "utf8");
+    const pan = rf3("src/components/panel.tsx", "utf8");
+    const route = rf3("src/app/api/[...path]/route.ts", "utf8");
+    check("child panel removed from admin/user/routes/marketing",
+      !adm.includes("ChildPanelsAdmin") && !pan.includes("ChildPanelTab") &&
+      !route.includes("child-panel-buy") && !route.includes("a.child-settings") &&
+      !rf3("src/components/marketing.tsx", "utf8").toLowerCase().includes("child panel"));
+    check("landing: no eyebrow tag, join section, editable text, social login",
+      !pan.includes('className="eyebrow"><Star') && pan.includes('id="join"') &&
+      pan.includes("landing_text") && pan.includes("SocialLogin") &&
+      adm.includes("Landing text") && adm.includes("Social login") &&
+      adm.includes("callbackUrl") && pan.includes("pf-customer"));
+    check("affiliate default on + withdraw/promo UI; top10 prizes; status UI",
+      normalizeServiceSettings({}).affiliateEnabled === true &&
+      adm.includes("Balance withdrawing") && adm.includes("Promo materials") &&
+      pan.includes("Withdraw affiliate balance") && pan.includes("Promo materials") &&
+      adm.includes("Sort top users by") && pan.includes("Prize") &&
+      adm.includes("Customer statuses") && pan.includes("Your status"));
+    check("managers roles + pages type/visibility + seo warnings + integrations rows",
+      adm.includes("MANAGER_ROLE_ART") && adm.includes("Accessible panels") &&
+      adm.includes("Visibility") && adm.includes("SeoWarnings") &&
+      adm.includes("SEO warnings") && adm.includes("Not connected") &&
+      adm.includes("Generate") && route.includes("a.seo-optimize"));
+    // Telegram HMAC verify (official algorithm)
+    const botToken = "123456:test-token";
+    const params: Record<string, string> = { id: "42", first_name: "Test",
+      auth_date: String(Math.floor(Date.now() / 1000)) };
+    const checkStr = Object.keys(params).sort().map((k) => `${k}=${params[k]}`).join("\n");
+    params.hash = createHmac("sha256", createHash("sha256").update(botToken).digest())
+      .update(checkStr).digest("hex");
+    check("telegram login hash verifies, tamper rejected",
+      verifyTelegramLogin(params, botToken) &&
+      !verifyTelegramLogin({ ...params, id: "43" }, botToken) &&
+      !verifyTelegramLogin(params, "wrong-token"));
+    // OAuth find-or-create / link / synthetic
+    const tenantRow = await tenantBySlug(s(panelA.slug));
+    const o1 = await oauthLoginCustomer(tenantRow, "google",
+      { subject: `g-${suffix}`, email: `oauth-${suffix}@test.local`, emailVerified: true, name: "OAuth User" });
+    const o2 = await oauthLoginCustomer(tenantRow, "google",
+      { subject: `g-${suffix}`, email: `oauth-${suffix}@test.local`, emailVerified: true, name: "OAuth User" });
+    check("oauth creates once then reuses account", o1.created && !o2.created && o1.user.id === o2.user.id && Boolean(o1.session));
+    const o3 = await oauthLoginCustomer(tenantRow, "discord",
+      { subject: `d-${suffix}`, email: "same@test.local", emailVerified: true, name: "Same" });
+    check("oauth verified email links existing customer", !o3.created && o3.user.email === "same@test.local");
+    const o4 = await oauthLoginCustomer(tenantRow, "vk",
+      { subject: `99${suffix}`, email: "unverified@test.local", emailVerified: false, name: "VK User" });
+    check("oauth unverified email gets synthetic account", o4.created && String(o4.user.email).endsWith("@oauth.local"));
+    check("oauth providers list only enabled+configured",
+      oauthProvidersFor({ oauth_google_enabled: true, oauth_google_client_id: "x",
+        oauth_discord_enabled: true, oauth_discord_client_id: "",
+        oauth_telegram_enabled: true, oauth_telegram_bot_username: "@bot" } as never)
+        .map((x) => x.provider).join() === "google,telegram");
+    // Landing text
+    const lt = normalizeLandingText({ topText: " Hello ", ctaText: "Join now" });
+    check("landing text normalize/parse defaults",
+      lt.topText === "Hello" && lt.ctaText === "Join now" &&
+      parseLandingText(JSON.stringify(lt)).ctaText === "Join now" &&
+      parseLandingText("{}").topText === "");
+    // Status discount
+    const statuses = [
+      { id: "1", name: "Bronze", icon_url: "", expenses_from: 0, expenses_to: 99, discount_pct: 0 },
+      { id: "2", name: "Gold", icon_url: "", expenses_from: 100, expenses_to: null, discount_pct: 10 },
+    ];
+    check("status by spent range + normalize validation",
+      statusForSpent(statuses, 50)?.name === "Bronze" &&
+      statusForSpent(statuses, 150)?.name === "Gold" &&
+      normalizeCustomerStatus({ name: "Gold", expensesFrom: 100, expensesTo: "", discountPct: 10 }).expensesTo === null);
+    check("effectiveRate status discount applies",
+      effectiveRate({ listRate: "10", quantity: 1000, statusPct: 10 }).charge === "9.000000" &&
+      effectiveRate({ listRate: "10", quantity: 1000, statusPct: 10 }).statusPct === 10);
+    // Top10 settings parse
+    const t10 = normalizeServiceSettings({ top10Enabled: true, top10Sort: "payments",
+      top10PrizesEnabled: true, top10Prizes: [50, 30, 20, 10, 5, 999] });
+    check("top10 sort/prizes settings", t10.top10Sort === "payments" &&
+      t10.top10Prizes.join() === "50,30,20,10,5" && t10.affiliateWithdrawEnabled === true &&
+      t10.affiliateMinWithdrawal === 5);
+    // Affiliate withdrawal approve (wallet) + reject refund
+    await query("UPDATE users SET affiliate_balance=20 WHERE id=$1", [custA.user.id]);
+    const w1 = await requestAffiliateWithdrawal({ tenant: tenantRow, userId: s(custA.user.id),
+      amount: 8, payoutSystem: "Panel balance", details: "" });
+    const balAfterHold = Number((await one("SELECT affiliate_balance FROM users WHERE id=$1", [custA.user.id]))?.affiliate_balance);
+    const walletBefore = Number(await walletBalance(s(custA.user.id)));
+    await decideAffiliateWithdrawal(s(tenantA.id), s(w1.id), true);
+    check("affiliate withdrawal hold + approve credits wallet",
+      balAfterHold === 12 && Math.abs(Number(await walletBalance(s(custA.user.id))) - (walletBefore + 8)) < 0.000001);
+    const w2 = await requestAffiliateWithdrawal({ tenant: tenantRow, userId: s(custA.user.id),
+      amount: 5, payoutSystem: "PayPal", details: "me@test.local" });
+    await decideAffiliateWithdrawal(s(tenantA.id), s(w2.id), false);
+    check("affiliate withdrawal reject refunds hold",
+      Number((await one("SELECT affiliate_balance FROM users WHERE id=$1", [custA.user.id]))?.affiliate_balance) === 12);
+    let minBlocked = false;
+    try { await requestAffiliateWithdrawal({ tenant: tenantRow, userId: s(custA.user.id),
+      amount: 1, payoutSystem: "Panel balance", details: "" }); } catch { minBlocked = true; }
+    check("affiliate min withdrawal enforced", minBlocked);
   }
 
   console.log(`\n${passed}/${passed} tests passed`);

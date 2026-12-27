@@ -1,8 +1,11 @@
--- PanelForge SMM Panel Builder — complete idempotent schema v18 (safe to re-run, additive only)
--- App also auto-creates/updates tables on first load (auto-migrates to v18).
+-- PanelForge SMM Panel Builder — complete idempotent schema v19 (safe to re-run, additive only)
+-- App also auto-creates/updates tables on first load (auto-migrates to v19). No manual SQL run needed.
 -- v16: Free = 5 panels per email + custom domain included; Premium = unlimited panels (9999).
 -- v17: Premium LIFETIME — one-time $0.99, premium_lifetime flag, no expiry/renewal.
 -- v18: Auto-delivery services (inventory/unlimited/webhook) + order deliveries.
+-- v19: Social login OAuth (Google/Discord/VK/Telegram), editable landing text,
+--      customer statuses, affiliate balance + withdrawals, manager roles,
+--      extra pages type/visibility/SEO. Child-panel tables kept (feature removed).
 CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 5, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 5, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
 CREATE TABLE IF NOT EXISTS tenants (id text PRIMARY KEY, owner_user_id text NOT NULL, name text NOT NULL, slug text UNIQUE NOT NULL, theme text NOT NULL DEFAULT 'harbour', accent text NOT NULL DEFAULT '#0f766e', language text NOT NULL DEFAULT 'en', currency text NOT NULL DEFAULT 'USD', status text NOT NULL DEFAULT 'active', plan_id text NOT NULL DEFAULT 'free', platform_balance numeric(18,6) NOT NULL DEFAULT 0, custom_domain text, domain_status text NOT NULL DEFAULT 'none', domain_token text, announcement text NOT NULL DEFAULT '', payment_details text NOT NULL DEFAULT '', whatsapp text NOT NULL DEFAULT '', telegram text NOT NULL DEFAULT '', markup_pct numeric(10,4) NOT NULL DEFAULT 30, created_at timestamptz NOT NULL DEFAULT now());
@@ -287,6 +290,53 @@ CREATE TABLE IF NOT EXISTS order_deliveries (
   created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS idx_deliveries_order ON order_deliveries(order_id, position, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_deliveries_inventory_once ON order_deliveries(inventory_id) WHERE inventory_id IS NOT NULL;
+-- v19 social login + editable landing text (additive/idempotent).
+-- Child-panel columns/tables stay (no drops); the feature is removed in code.
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS landing_text_json text NOT NULL DEFAULT '{}';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_google_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_google_client_id text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_google_secret_enc text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_discord_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_discord_client_id text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_discord_secret_enc text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_vk_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_vk_client_id text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_vk_secret_enc text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_telegram_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_telegram_bot_username text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS oauth_telegram_bot_token_enc text NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS oauth_provider text NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS oauth_subject text NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oauth ON users(scope_key, oauth_provider, oauth_subject) WHERE oauth_subject <> '';
+CREATE TABLE IF NOT EXISTS oauth_states (
+  id text PRIMARY KEY, state_hash text UNIQUE NOT NULL, tenant_id text NOT NULL,
+  provider text NOT NULL, code_verifier text NOT NULL DEFAULT '',
+  expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_oauth_states_expiry ON oauth_states(expires_at);
+-- Status discount system (SocPanel-style): admin statuses with icon, expenses
+-- (total spent) from-to range and discount %; user status is automatic.
+CREATE TABLE IF NOT EXISTS customer_statuses (
+  id text PRIMARY KEY, tenant_id text NOT NULL, name text NOT NULL,
+  icon_url text NOT NULL DEFAULT '', expenses_from numeric NOT NULL DEFAULT 0,
+  expenses_to numeric, discount_pct numeric NOT NULL DEFAULT 0,
+  sort int NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_customer_statuses_tenant ON customer_statuses(tenant_id, expenses_from);
+-- Affiliate system: separate affiliate balance + withdrawal requests.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS affiliate_balance numeric NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS affiliate_withdrawals (
+  id text PRIMARY KEY, tenant_id text NOT NULL, user_id text NOT NULL,
+  amount numeric NOT NULL, payout_system text NOT NULL DEFAULT 'Panel balance',
+  details text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'pending',
+  created_at timestamptz NOT NULL DEFAULT now(), decided_at timestamptz);
+CREATE INDEX IF NOT EXISTS idx_affiliate_withdrawals_tenant ON affiliate_withdrawals(tenant_id, status, created_at);
+-- Manager roles (Admin/Moderator/Agent/SEO): role column + one row per
+-- accessible panel (selection syncs rows across the owner's panels).
+ALTER TABLE tenant_managers ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'agent';
+-- Extra pages: Page/Link type, visibility, SEO keywords.
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS page_type text NOT NULL DEFAULT 'page';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS link_url text NOT NULL DEFAULT '';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'footer';
+ALTER TABLE tenant_pages ADD COLUMN IF NOT EXISTS meta_keywords text NOT NULL DEFAULT '';
 -- Row-level security policies for a least-privilege (non-owner) app role.
 -- The app also enforces tenant_id in every query. To enforce RLS in production,
 -- create a non-owner role, grant it DML on these tables, connect with it, and run:
@@ -306,4 +356,4 @@ DROP POLICY IF EXISTS tenant_isolation ON tickets;
 CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
 
 CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,18) ON CONFLICT(id) DO UPDATE SET version=18;
+INSERT INTO pf_schema_meta(id,version) VALUES(1,19) ON CONFLICT(id) DO UPDATE SET version=19;

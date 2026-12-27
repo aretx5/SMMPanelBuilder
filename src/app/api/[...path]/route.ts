@@ -6,7 +6,10 @@ import {
   completeOrder, approvePayment, adjustBalance, providerCall, importProviderServices, syncOrderFromProvider, normalizeProviderUrl,
   getRates, verifyDomain, audit, walletBalance, encryptSecret, ensurePaymentMethods,
   isPopupActive, createDripOrder, processDueDrips, platformSetting, baseDomain,
-  activePopup, normalizePopupInput, sanitizePopupHtml, gatewayConfig, publicPaymentMethod, createChildPanel, platformWalletState,
+  activePopup, normalizePopupInput, sanitizePopupHtml, gatewayConfig, publicPaymentMethod, platformWalletState,
+  normalizeLandingText, oauthConfigFor, oauthLoginCustomer, verifyTelegramLogin, OAUTH_PROVIDERS, type OAuthProvider,
+  normalizeCustomerStatus, customerStatusesFor, statusForSpent,
+  requestAffiliateWithdrawal, decideAffiliateWithdrawal,
   submitOrderToProvider, logOrderEvent, attachDeliveries, addInventoryItems, inventoryCounts,
   normalizeServiceSettings, normalizeRegistrationFields, ensureSystemPages, SYSTEM_PAGES,
   parseServiceSettings, discountTierPct, effectiveDiscountPct,
@@ -55,7 +58,9 @@ const strip = (rows: Row[]) => rows.map((r) => {
   const c = { ...r };
   for (const k of ["password_hash", "key_enc", "api_key_hash", "admin_api_key_hash", "config_enc",
     "smtp_enc", "webhook_secret_enc", "telegram_bot_token_enc", "totp_secret_enc", "domain_token",
-    "discord_webhook_enc", "slack_webhook_enc", "turnstile_secret_enc"]) delete c[k];
+    "discord_webhook_enc", "slack_webhook_enc", "turnstile_secret_enc",
+    "oauth_google_secret_enc", "oauth_discord_secret_enc", "oauth_vk_secret_enc",
+    "oauth_telegram_bot_token_enc"]) delete c[k];
   return c;
 });
 // v4 integrations: non-secret tenant fields exposed on every public/admin tenant
@@ -68,6 +73,11 @@ const publicTenant = (t: Row) => ({ ...publicTenantBase(t),
   turnstile_site_key: t.turnstile_site_key || "",
   livechat_provider: t.livechat_provider || "", livechat_id: t.livechat_id || "",
   custom_head_code: t.custom_head_code || "", custom_footer_code: t.custom_footer_code || "",
+  oauth_google_enabled: Boolean(t.oauth_google_enabled), oauth_google_client_id: t.oauth_google_client_id || "",
+  oauth_discord_enabled: Boolean(t.oauth_discord_enabled), oauth_discord_client_id: t.oauth_discord_client_id || "",
+  oauth_vk_enabled: Boolean(t.oauth_vk_enabled), oauth_vk_client_id: t.oauth_vk_client_id || "",
+  oauth_telegram_enabled: Boolean(t.oauth_telegram_enabled),
+  oauth_telegram_bot_username: t.oauth_telegram_bot_username || "",
 });
 const integrationsConfiguredFor = (tenant: Row) => ({
   smtp: Boolean(tenant.smtp_enc), webhook: Boolean(tenant.webhook_url),
@@ -86,6 +96,10 @@ const integrationsConfiguredFor = (tenant: Row) => ({
   socialX: Boolean(tenant.social_x), socialDiscord: Boolean(tenant.social_discord),
   customHeadCode: Boolean(tenant.custom_head_code),
   customFooterCode: Boolean(tenant.custom_footer_code),
+  oauthGoogle: Boolean(tenant.oauth_google_client_id), oauthGoogleSecret: Boolean(tenant.oauth_google_secret_enc),
+  oauthDiscord: Boolean(tenant.oauth_discord_client_id), oauthDiscordSecret: Boolean(tenant.oauth_discord_secret_enc),
+  oauthVk: Boolean(tenant.oauth_vk_client_id), oauthVkSecret: Boolean(tenant.oauth_vk_secret_enc),
+  oauthTelegram: Boolean(tenant.oauth_telegram_bot_username), oauthTelegramToken: Boolean(tenant.oauth_telegram_bot_token_enc),
 });
 const GA_RE = /^G-[A-Z0-9-]+$/i;
 const GTM_RE = /^GTM-[A-Z0-9]+$/i;
@@ -123,22 +137,29 @@ async function makeSessionFor(userId: string, impersonator?: Row, returnPath = "
   return raw;
 }
 const MANAGER_PERMISSIONS = ["orders", "services", "providers", "users", "payments", "promocodes",
-  "popups", "announcements", "appearance", "integrations", "tickets", "statistics", "settings", "child_panels", "pages"];
+  "popups", "announcements", "appearance", "integrations", "tickets", "statistics", "settings", "pages"];
+// SocPanel-style manager roles: preset permission areas, owner can fine-tune.
+const MANAGER_ROLES: Record<string, { label: string; hint: string; permissions: string[] }> = {
+  admin: { label: "Admin", hint: "Full access to the selected panels", permissions: [...MANAGER_PERMISSIONS] },
+  moderator: { label: "Moderator", hint: "Orders, users, payments and support", permissions: ["orders", "users", "payments", "tickets", "statistics"] },
+  agent: { label: "Agent", hint: "Support tickets and order help", permissions: ["orders", "tickets"] },
+  seo: { label: "SEO", hint: "Design, pages and meta only", permissions: ["appearance", "pages", "statistics"] },
+};
 function permissionForAction(action: string): string {
   if (action.startsWith("a.order") || action.startsWith("a.drip")) return "orders";
   if (action === "a.service-settings" || action.startsWith("a.service") || action.startsWith("a.category") || action.startsWith("a.inventory") || action === "a.bulk-markup") return "services";
   if (action === "a.registration-fields") return "settings";
   if (action.startsWith("a.provider")) return "providers";
   if (action.startsWith("a.customer")) return "users";
-  if (action.startsWith("a.payment")) return "payments";
+  if (action.startsWith("a.payment") || action.startsWith("a.affiliate")) return "payments";
+  if (action.startsWith("a.status")) return "settings";
   if (action.startsWith("a.coupon")) return "promocodes";
   if (action.startsWith("a.popup")) return "popups";
   if (action === "a.announce") return "announcements";
   if (action === "a.appearance" || action.startsWith("a.media")) return "appearance";
   if (action === "a.integrations" || action.startsWith("a.integration")) return "integrations";
   if (action.startsWith("a.ticket") || action.startsWith("a.canned")) return "tickets";
-  if (action.startsWith("a.child")) return "child_panels";
-  if (action.startsWith("a.page")) return "pages";
+  if (action.startsWith("a.page") || action.startsWith("a.seo")) return "pages";
   if (action.startsWith("a.manager") || action.startsWith("a.domain") || action.startsWith("a.api-key")) return "settings";
   return "settings";
 }
@@ -150,14 +171,17 @@ const publicCustomPrice = (r: Row) => ({
   service_id: r.service_id, rate_per_1000: s(r.rate_per_1000), rate: Number(r.rate_per_1000),
   created_at: r.created_at, updated_at: r.updated_at,
 });
-async function topUsersFor(tenantId: string) {
+async function topUsersFor(tenantId: string, sort: string = "payments") {
+  const orderBy = sort === "orders" ? "orders DESC, payments DESC"
+    : sort === "spent" ? "spent DESC, payments DESC" : "payments DESC, spent DESC";
   const rows = await query(`SELECT u.id, u.name,
-      coalesce(sum(o.charge) FILTER (WHERE o.status<>'canceled'),0) AS spent,
-      count(o.id) FILTER (WHERE o.status<>'canceled')::int AS orders
-    FROM users u LEFT JOIN orders o ON o.user_id=u.id AND o.tenant_id=$1
-    WHERE u.tenant_id=$1 GROUP BY u.id, u.name
-    ORDER BY spent DESC, orders DESC LIMIT 10`, [tenantId]).catch(() => []);
-  return rows.map((r) => ({ id: r.id, name: r.name, spent: s(r.spent), orders: Number(r.orders ?? 0) }));
+      coalesce((SELECT sum(o.charge) FROM orders o WHERE o.user_id=u.id AND o.tenant_id=$1 AND o.status<>'canceled'),0) AS spent,
+      coalesce((SELECT count(*) FROM orders o WHERE o.user_id=u.id AND o.tenant_id=$1 AND o.status<>'canceled'),0)::int AS orders,
+      coalesce((SELECT sum(p.amount) FROM payments p WHERE p.user_id=u.id AND p.tenant_id=$1 AND p.status='approved'),0) AS payments
+    FROM users u WHERE u.tenant_id=$1
+    ORDER BY ${orderBy} LIMIT 10`, [tenantId]).catch(() => []);
+  return rows.map((r) => ({ id: r.id, name: r.name, spent: s(r.spent),
+    payments: s(r.payments), orders: Number(r.orders ?? 0) }));
 }
 async function requireUser(req: NextRequest): Promise<Row> {
   const user = await userFromSession(req.cookies.get(COOKIE)?.value);
@@ -428,6 +452,140 @@ async function runCron() {
   return { ok: true, synced, checked: open.length, dripRuns, providerAlerts };
 }
 
+// ---- Social login (OAuth) start/callback ----
+// Path shape: /api/oauth/<provider>/start/<slug> and .../callback/<slug>
+// (path-based, no query string, so VK trusted redirect URI matches exactly).
+function oauthRedirectUri(req: NextRequest, provider: string, slug: string) {
+  const proto = (req.headers.get("x-forwarded-proto") || "").split(",")[0].trim()
+    || new URL(req.url).protocol.replace(":", "");
+  const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || new URL(req.url).host;
+  return `${proto}://${host}/api/oauth/${provider}/callback/${slug}`;
+}
+function oauthFail(req: NextRequest, slug: string, message: string) {
+  const url = new URL(`/panel/${slug}/login`, req.url);
+  url.searchParams.set("oauth_error", message.slice(0, 200));
+  return NextResponse.redirect(url);
+}
+async function oauthStart(req: NextRequest, provider: OAuthProvider, slug: string) {
+  const tenant = await tenantBySlug(slug).catch(() => null);
+  if (!tenant) return oauthFail(req, slug, "Panel not found.");
+  const cfg = oauthConfigFor(tenant, provider);
+  if (!cfg.enabled || !cfg.clientId)
+    return oauthFail(req, slug, `${provider} login is not enabled on this panel.`);
+  if (provider === "telegram")
+    return oauthFail(req, slug, "Use the Telegram button on the login page.");
+  const state = token();
+  const verifier = token() + token();
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  await query("DELETE FROM oauth_states WHERE expires_at < now()").catch(() => []);
+  await query(`INSERT INTO oauth_states(id,state_hash,tenant_id,provider,code_verifier,expires_at)
+    VALUES($1,$2,$3,$4,$5,now() + interval '10 minutes')`,
+    [id(), sha256(state), tenant.id, provider, provider === "vk" ? verifier : ""]);
+  const redirectUri = oauthRedirectUri(req, provider, slug);
+  let authorize = "";
+  if (provider === "google") {
+    const q = new URLSearchParams({ client_id: cfg.clientId, redirect_uri: redirectUri,
+      response_type: "code", scope: "openid email profile", state, prompt: "select_account" });
+    authorize = `https://accounts.google.com/o/oauth2/v2/auth?${q}`;
+  } else if (provider === "discord") {
+    const q = new URLSearchParams({ client_id: cfg.clientId, redirect_uri: redirectUri,
+      response_type: "code", scope: "identify email", state });
+    authorize = `https://discord.com/oauth2/authorize?${q}`;
+  } else {
+    const q = new URLSearchParams({ client_id: cfg.clientId, redirect_uri: redirectUri,
+      response_type: "code", scope: "vkid.personal_info email", state,
+      code_challenge: challenge, code_challenge_method: "S256" });
+    authorize = `https://id.vk.com/authorize?${q}`;
+  }
+  return NextResponse.redirect(authorize);
+}
+async function oauthCallback(req: NextRequest, provider: OAuthProvider, slug: string) {
+  const url = new URL(req.url);
+  const tenant = await tenantBySlug(slug).catch(() => null);
+  if (!tenant) return oauthFail(req, slug, "Panel not found.");
+  try {
+    const cfg = oauthConfigFor(tenant, provider);
+    if (!cfg.enabled || !cfg.clientId)
+      return oauthFail(req, slug, `${provider} login is not enabled on this panel.`);
+    let profile: { subject: string; email?: string; emailVerified?: boolean; name?: string };
+    if (provider === "telegram") {
+      const params: Record<string, string> = {};
+      url.searchParams.forEach((v, k) => { params[k] = v; });
+      if (!verifyTelegramLogin(params, cfg.clientSecret))
+        return oauthFail(req, slug, "Telegram login could not be verified. Try again.");
+      profile = { subject: params.id,
+        name: [params.first_name, params.last_name].filter(Boolean).join(" ") || params.username || "" };
+    } else {
+      const code = url.searchParams.get("code") || "";
+      const state = url.searchParams.get("state") || "";
+      if (url.searchParams.get("error") || !code || !state)
+        return oauthFail(req, slug, "Social login was cancelled or failed. Try again.");
+      const stateRows = await query(
+        "DELETE FROM oauth_states WHERE state_hash=$1 AND tenant_id=$2 AND provider=$3 AND expires_at>now() RETURNING code_verifier",
+        [sha256(state), tenant.id, provider]);
+      if (!stateRows.length)
+        return oauthFail(req, slug, "Social login link expired. Please try again.");
+      const redirectUri = oauthRedirectUri(req, provider, slug);
+      if (provider === "google") {
+        const tok = await fetch("https://oauth2.googleapis.com/token", { method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ code, client_id: cfg.clientId, client_secret: cfg.clientSecret,
+            redirect_uri: redirectUri, grant_type: "authorization_code" }) });
+        const tokJson = await tok.json().catch(() => ({})) as Record<string, unknown>;
+        if (!tok.ok || !tokJson.access_token) throw new Error("Google token exchange failed.");
+        const info = await fetch("https://openidconnect.googleapis.com/v1/userinfo",
+          { headers: { authorization: `Bearer ${s(tokJson.access_token)}` } });
+        const u = await info.json().catch(() => ({})) as Record<string, unknown>;
+        if (!info.ok || !u.sub) throw new Error("Google profile fetch failed.");
+        profile = { subject: s(u.sub), email: s(u.email),
+          emailVerified: u.email_verified === true || s(u.email_verified) === "true", name: s(u.name) };
+      } else if (provider === "discord") {
+        const tok = await fetch("https://discord.com/api/oauth2/token", { method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ code, client_id: cfg.clientId, client_secret: cfg.clientSecret,
+            redirect_uri: redirectUri, grant_type: "authorization_code" }) });
+        const tokJson = await tok.json().catch(() => ({})) as Record<string, unknown>;
+        if (!tok.ok || !tokJson.access_token) throw new Error("Discord token exchange failed.");
+        const info = await fetch("https://discord.com/api/users/@me",
+          { headers: { authorization: `Bearer ${s(tokJson.access_token)}` } });
+        const u = await info.json().catch(() => ({})) as Record<string, unknown>;
+        if (!info.ok || !u.id) throw new Error("Discord profile fetch failed.");
+        profile = { subject: s(u.id), email: s(u.email), emailVerified: u.verified === true,
+          name: s(u.global_name) || s(u.username) };
+      } else {
+        const deviceId = url.searchParams.get("device_id") || "";
+        const tok = await fetch("https://id.vk.com/oauth2/auth", { method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ grant_type: "authorization_code", code,
+            code_verifier: s(stateRows[0].code_verifier), client_id: cfg.clientId,
+            device_id: deviceId, redirect_uri: redirectUri, state }) });
+        const tokJson = await tok.json().catch(() => ({})) as Record<string, unknown>;
+        if (tokJson.error || !tokJson.access_token)
+          throw new Error(`VK token exchange failed${tokJson.error_description ? `: ${s(tokJson.error_description)}` : "."}`);
+        const info = await fetch("https://id.vk.com/oauth2/user_info", { method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ access_token: s(tokJson.access_token), client_id: cfg.clientId }) });
+        const infoJson = await info.json().catch(() => ({})) as { user?: Record<string, unknown> };
+        const u = infoJson.user ?? {};
+        if (!u.user_id) throw new Error("VK profile fetch failed.");
+        // VK does not flag email verification, so never auto-link by email.
+        profile = { subject: s(u.user_id), email: s(u.email), emailVerified: false,
+          name: [s(u.first_name), s(u.last_name)].filter(Boolean).join(" ") };
+      }
+    }
+    const { session } = await oauthLoginCustomer(tenant, provider, profile);
+    const res = NextResponse.redirect(new URL(`/panel/${slug}`, req.url));
+    const proto = (req.headers.get("x-forwarded-proto") || "").split(",")[0].trim()
+      || new URL(req.url).protocol.replace(":", "");
+    res.cookies.set(customerCookie(slug), session, { httpOnly: true, sameSite: "lax", path: "/",
+      maxAge: SESSION_MAX_AGE, expires: new Date(Date.now() + SESSION_MAX_AGE * 1000),
+      secure: proto === "https", priority: "high" });
+    return res;
+  } catch (ex) {
+    return oauthFail(req, slug, ex instanceof Error ? ex.message : "Social login failed. Try again.");
+  }
+}
+
 export async function GET(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const earlyPath = (await ctx.params).path.join("/");
   if (earlyPath.startsWith("media/")) {
@@ -462,6 +620,15 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
       if (!row) return new NextResponse("Not found", { status: 404, headers: { "content-type": "text/plain" } });
       return new NextResponse(String(row.verification_file_content),
         { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+    }
+    if (path.startsWith("oauth/")) {
+      const parts = path.split("/");
+      const provider = parts[1] as OAuthProvider;
+      if (!OAUTH_PROVIDERS.includes(provider) || !parts[3])
+        return oauthFail(req, parts[3] || "", "Unknown social login provider.");
+      if (parts[2] === "start") return oauthStart(req, provider, parts[3]);
+      if (parts[2] === "callback") return oauthCallback(req, provider, parts[3]);
+      return oauthFail(req, parts[3], "Unknown social login action.");
     }
     if (path.startsWith("webhooks/")) return gatewayWebhookGet(req, path.slice("webhooks/".length));
     if (path.startsWith("gateway/callback/")) return gatewayCallback(req, path.slice("gateway/callback/".length));
@@ -517,14 +684,15 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         query("SELECT * FROM categories WHERE tenant_id=$1 ORDER BY sort,name", [tenant.id]),
         ensurePaymentMethods(tenant),
       ]);
-      let pages = await query("SELECT id,slug,title,body,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer,created_at,updated_at FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]);
+      let pages = await query("SELECT id,slug,title,body,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer,page_type,link_url,visibility,meta_keywords,created_at,updated_at FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]);
       if (SYSTEM_PAGES.some((pg) => !pages.some((row) => s(row.slug) === pg.slug))) {
         await ensureSystemPages(tenant);
-        pages = await query("SELECT id,slug,title,body,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer,created_at,updated_at FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]);
+        pages = await query("SELECT id,slug,title,body,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer,page_type,link_url,visibility,meta_keywords,created_at,updated_at FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]);
       }
       return json({ tenant: publicTenant(tenant), services: strip(services), stats, categories: strip(categories),
         paymentMethods: methods.filter((m) => m.status === "active").map((m) => methodView(req, tenant, m)),
-        pages: strip(pages), popup: await activePopup(tenant, "guest") });
+        pages: strip(pages.filter((pg) => !["customers", "hidden"].includes(s(pg.visibility || "footer")))),
+        popup: await activePopup(tenant, "guest") });
     }
     if (path.startsWith("customer/")) {
       const { user, tenant } = await requireCustomer(req, path.slice(9));
@@ -541,20 +709,23 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         ensurePaymentMethods(tenant),
       ]);
       const spent = await one("SELECT coalesce(sum(charge),0) AS total FROM orders WHERE tenant_id=$1 AND user_id=$2 AND status<>'canceled'", [tenant.id, user.id]);
-      const [favorites, childPanels, referralStats, pages] = await Promise.all([
+      const [favorites, referralStats, pages, affiliateWithdrawals] = await Promise.all([
         query("SELECT service_id FROM favorites WHERE tenant_id=$1 AND user_id=$2", [tenant.id, user.id]),
-        query("SELECT * FROM tenants WHERE owner_user_id=$1 AND parent_tenant_id=$2 ORDER BY created_at", [user.id, tenant.id]),
         one(`SELECT count(*)::int AS referrals,
           (SELECT coalesce(sum(amount),0) FROM ledger WHERE user_id=$1 AND type='referral_bonus') AS earnings
           FROM users WHERE referred_by=$1`, [user.id]),
-        query("SELECT id,slug,title,body,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer,created_at,updated_at FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]),
+        query("SELECT id,slug,title,body,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer,page_type,link_url,visibility,meta_keywords,created_at,updated_at FROM tenant_pages WHERE tenant_id=$1 AND status='published' ORDER BY sort,title", [tenant.id]),
+        query("SELECT * FROM affiliate_withdrawals WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 50", [tenant.id, user.id]).catch(() => []),
       ]);
       const msgs = tickets.length ? await query("SELECT * FROM ticket_messages WHERE ticket_id = ANY($1) ORDER BY created_at", [tickets.map((t) => t.id)]) : [];
       const guestOrders = await query("SELECT * FROM guest_orders WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 20", [tenant.id, user.id]);
       // v9: custom prices, top-10 (only when enabled), effective discount.
       const svcSettings = parseServiceSettings(tenant.service_settings_json);
       const spentAll = await one("SELECT coalesce(sum(charge),0) AS total FROM orders WHERE tenant_id=$1 AND user_id=$2", [tenant.id, user.id]);
-      const myDiscountPct = effectiveDiscountPct(svcSettings, Number(user.discount_pct ?? 0), Number(spentAll?.total ?? 0));
+      const customerStatuses = await customerStatusesFor(s(tenant.id));
+      const myStatus = statusForSpent(customerStatuses, Number(spentAll?.total ?? 0));
+      const myDiscountPct = effectiveDiscountPct(svcSettings, Number(user.discount_pct ?? 0),
+        Number(spentAll?.total ?? 0), myStatus?.discount_pct ?? 0);
       const myCustomPrices = (await query(`SELECT * FROM user_service_prices
         WHERE tenant_id=$1 AND user_id=$2 ORDER BY service_id`, [tenant.id, user.id]).catch(() => [])).map(publicCustomPrice);
       const discountInfo = {
@@ -566,7 +737,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
       };
       return json({ user: publicUser(user), tenant: publicTenant(tenant), balance: await walletBalance(s(user.id)), spent: spent?.total ?? "0", guestOrders: strip(guestOrders),
         myCustomPrices, customPrices: myCustomPrices,
-        topUsers: svcSettings.top10Enabled ? await topUsersFor(s(tenant.id)) : [],
+        topUsers: svcSettings.top10Enabled ? await topUsersFor(s(tenant.id), svcSettings.top10Sort) : [],
+        customerStatuses, myStatus, mySpent: s(spentAll?.total ?? 0),
+        affiliateWithdrawals: strip(affiliateWithdrawals),
         myDiscountPct, discountEnabled: svcSettings.discountEnabled,
         discountTiers: discountInfo.tiers, discountInfo,
         orders: strip(await attachDeliveries(orders)), ledger: strip(ledger), payments: strip(payments), tickets: strip(tickets), ticketMessages: strip(msgs),
@@ -577,8 +750,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
           ? Boolean(await one("SELECT 1 AS x FROM announcement_dismissals WHERE user_id=$1 AND announcement_id=$2", [user.id, tenant.announcement_id]).catch(() => null))
           : false,
         favorites: favorites.map((f) => s(f.service_id)),
-        childPanels: childPanels.map(publicTenant),
-        referralStats, pages: strip(pages),
+        referralStats, pages: strip(pages.filter((pg) => s(pg.visibility || "footer") !== "hidden")),
         impersonation: await sessionInfo(req),
         popup: await activePopup(tenant, "customer") });
     }
@@ -622,26 +794,25 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         query("SELECT d.*,u.email AS customer_email FROM drip_orders d JOIN users u ON u.id=d.user_id WHERE d.tenant_id=$1 ORDER BY d.created_at DESC LIMIT 200", [tenant.id]),
       ]);
       const msgs = tickets.length ? await query("SELECT * FROM ticket_messages WHERE ticket_id = ANY($1) ORDER BY created_at", [tickets.map((t) => t.id)]) : [];
-      const [orderEvents, providerLogs, popups, pages, managers, topProviders, childPanels, platformTx, topups, wallet, activationFee, impersonation, customPriceRows, topUsers, media] = await Promise.all([
+      const [orderEvents, providerLogs, popups, pages, managers, topProviders, platformTx, topups, wallet, activationFee, impersonation, customPriceRows, topUsers, media, affiliateWithdrawals] = await Promise.all([
         query("SELECT * FROM order_events WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 200", [tenant.id]),
         query("SELECT * FROM provider_logs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50", [tenant.id]),
         query("SELECT * FROM popups WHERE tenant_id=$1 ORDER BY created_at DESC", [tenant.id]),
         query("SELECT * FROM tenant_pages WHERE tenant_id=$1 ORDER BY sort,title", [tenant.id]),
         query("SELECT * FROM tenant_managers WHERE tenant_id=$1 ORDER BY created_at", [tenant.id]),
         query("SELECT * FROM top_providers WHERE status='active' ORDER BY sort,name"),
-        query(`SELECT t.*, u.email AS buyer_email FROM tenants t LEFT JOIN users u ON u.id=t.owner_user_id
-          WHERE t.parent_tenant_id=$1 ORDER BY t.created_at DESC`, [tenant.id]),
         query("SELECT * FROM platform_transactions WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 200", [tenant.id]),
         query("SELECT * FROM platform_topups WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50", [tenant.id]),
         platformWalletState(tenant),
         platformSetting("activation_fee", "10"),
         sessionInfo(req),
         query("SELECT * FROM user_service_prices WHERE tenant_id=$1 ORDER BY user_id,service_id", [tenant.id]).catch(() => []),
-        topUsersFor(s(tenant.id)),
+        topUsersFor(s(tenant.id), parseServiceSettings(tenant.service_settings_json).top10Sort),
         query(`SELECT id,kind,mime,coalesce(nullif(name,''),'Uploaded image') AS name,created_at,
           '/api/media/' || id AS url FROM media_assets WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 500`, [tenant.id])
           .catch(() => query(`SELECT id,kind,mime,'Uploaded image' AS name,created_at,
           '/api/media/' || id AS url FROM media_assets WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 500`, [tenant.id]).catch(() => [])),
+        query(`SELECT w.*, u.email AS customer_email, u.name AS customer_name FROM affiliate_withdrawals w JOIN users u ON u.id=w.user_id WHERE w.tenant_id=$1 ORDER BY (w.status='pending') DESC, w.created_at DESC LIMIT 100`, [tenant.id]).catch(() => []),
       ]);
       const customerRows = strip(customers);
       let cannedReplies: string[] = [];
@@ -650,6 +821,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
       try { notificationMatrix = JSON.parse(s(tenant.notification_matrix) || "{}"); } catch { notificationMatrix = {}; }
       return json({ tenant: publicTenant(tenant), customers: customerRows, users: customerRows,
         customPrices: customPriceRows.map(publicCustomPrice), topUsers, media: strip(media),
+        customerStatuses: await customerStatusesFor(s(tenant.id)),
         providers: strip(providers), services: strip(services).map((x) => { x.delivery_webhook_secret_set = Boolean(x.delivery_webhook_secret_enc); delete x.delivery_webhook_secret_enc; return x; }),
         categories: strip(categories), orders: strip(await attachDeliveries(orders)), payments: strip(payments), coupons: strip(coupons),
         tickets: strip(tickets), ticketMessages: strip(msgs), stats, daily: strip(daily),
@@ -662,7 +834,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         activationFee, wallet,
         orderEvents: strip(orderEvents), providerLogs: strip(providerLogs), popups: strip(popups),
         pages: strip(pages), managers: strip(managers), managerPermissions: MANAGER_PERMISSIONS,
-        topProviders: strip(topProviders), childPanels: childPanels.map((c) => ({ ...publicTenant(c), buyer_email: c.buyer_email })),
+        managerRoles: MANAGER_ROLES,
+        ownerPanels: await query("SELECT id,name,slug FROM tenants WHERE owner_user_id=$1 ORDER BY created_at", [tenant.owner_user_id]).catch(() => []),
+        topProviders: strip(topProviders), affiliateWithdrawals: strip(affiliateWithdrawals),
         platformTx: strip(platformTx), topups: strip(topups), cannedReplies, notificationMatrix,
         integrationsConfigured: integrationsConfiguredFor(tenant),
         impersonation });
@@ -1117,11 +1291,10 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         else await query("DELETE FROM favorites WHERE user_id=$1 AND service_id=$2", [uid, svc.id]);
         return { ok: true, favorite: Boolean(b.favorite) };
       }
-      case "c.child-panel-buy": {
-        const child = await createChildPanel({ parent: tenant, buyer: user, name: s(b.name), slug: s(b.childSlug),
-          idempotencyKey: s(b.idempotencyKey) || token() });
-        return { ok: true, child, balance: await walletBalance(uid),
-          message: `Child panel created at ${s(child.address)}. Open its admin to set payment details and prices.` };
+      case "c.affiliate-withdraw": {
+        const w = await requestAffiliateWithdrawal({ tenant, userId: uid,
+          amount: Number(b.amount), payoutSystem: s(b.payoutSystem), details: s(b.details) });
+        return { ok: true, withdrawal: w, message: "Withdrawal request sent. Admin will review it." };
       }
       case "c.guest-order-confirm": {
         const guest = await one("SELECT * FROM guest_orders WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [s(b.guestOrderId), tid, uid]);
@@ -1859,8 +2032,10 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
             .map((f) => ({ q: s(f.q).trim(), a: s(f.a).trim() })).filter((f) => f.q && f.a);
           faqJson = JSON.stringify(clean);
         }
+        const landingText = b.landingText === undefined ? s(tenant.landing_text_json) || "{}"
+          : JSON.stringify(normalizeLandingText(b.landingText));
         await query(`UPDATE tenants SET theme=$1,accent=$2,landing_layout=$3,logo_text=$4,hero_title=$5,hero_subtitle=$6,faq_json=$7,
-          logo_url=$9,seo_title=$10,seo_description=$11,seo_keywords=$12,og_image_url=$13,favicon_url=$14 WHERE id=$8`,
+          logo_url=$9,seo_title=$10,seo_description=$11,seo_keywords=$12,og_image_url=$13,favicon_url=$14,landing_text_json=$15 WHERE id=$8`,
           [resolveThemeSlug(s(b.theme) || String(tenant.theme ?? "")), /^#[0-9a-fA-F]{6}$/.test(s(b.accent)) ? s(b.accent) : tenant.accent,
            landing, b.logoText === undefined ? s(tenant.logo_text) : s(b.logoText).trim().slice(0, 80),
            s(b.heroTitle).trim(), s(b.heroSubtitle).trim(), faqJson, tid,
@@ -1868,7 +2043,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
            s(b.seoTitle).trim().slice(0,120), s(b.seoDescription).trim().slice(0,320),
            s(b.seoKeywords).trim().slice(0,300),
            b.ogImageUrl === undefined ? s(tenant.og_image_url) : s(b.ogImageUrl).slice(0,500),
-           b.faviconUrl === undefined ? s(tenant.favicon_url) : s(b.faviconUrl).slice(0,500)]);
+           b.faviconUrl === undefined ? s(tenant.favicon_url) : s(b.faviconUrl).slice(0,500), landingText]);
         await audit(s(user.id), tid, "appearance.save", `${s(b.theme)}/${landing}`);
         return { ok: true };
       }
@@ -1919,6 +2094,19 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           (v) => { if (!TURNSTILE_KEY_RE.test(v)) throw new HttpError(400, "Turnstile secret key looks invalid (copy it from Cloudflare)."); return v; });
         secret("webhookSecret", "webhook_secret_enc", "clearWebhookSecret");
         secret("telegramBotToken", "telegram_bot_token_enc", "clearTelegramBotToken");
+        // Social login (OAuth): client IDs plain, secrets encrypted blank=keep.
+        for (const [key, col] of [["oauthGoogleClientId", "oauth_google_client_id"],
+            ["oauthDiscordClientId", "oauth_discord_client_id"], ["oauthVkClientId", "oauth_vk_client_id"],
+            ["oauthTelegramBotUsername", "oauth_telegram_bot_username"]] as [string, string][])
+          if (has(key)) setCol(col, s(b[key]).trim().replace(/^@/, "").slice(0, 200));
+        for (const [key, col] of [["oauthGoogleEnabled", "oauth_google_enabled"],
+            ["oauthDiscordEnabled", "oauth_discord_enabled"], ["oauthVkEnabled", "oauth_vk_enabled"],
+            ["oauthTelegramEnabled", "oauth_telegram_enabled"]] as [string, string][])
+          if (has(key)) setCol(col, b[key] === true || s(b[key]) === "true");
+        secret("oauthGoogleSecret", "oauth_google_secret_enc", "clearOauthGoogleSecret");
+        secret("oauthDiscordSecret", "oauth_discord_secret_enc", "clearOauthDiscordSecret");
+        secret("oauthVkSecret", "oauth_vk_secret_enc", "clearOauthVkSecret");
+        secret("oauthTelegramBotToken", "oauth_telegram_bot_token_enc", "clearOauthTelegramBotToken");
         if (b.clearWebhook && !s(b.webhookSecret).trim()) setCol("webhook_secret_enc", "");
         // Webhook URL / Telegram chat ID are not echoed back to the UI, so
         // blank keeps the saved value too; clear flags remove them.
@@ -2255,7 +2443,18 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         const pageSlug = s(b.pageSlug ?? b.slug).trim().toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/^-|-$/g, "");
         if (!pageSlug || !s(b.title).trim()) throw new HttpError(400, "Page slug and title required.");
         const kindRaw = b.kind === undefined ? null : s(b.kind).trim().toLowerCase();
-        if (kindRaw !== null && !["page", "blog"].includes(kindRaw)) throw new HttpError(400, "Page kind must be page or blog.");
+        if (kindRaw !== null && !["page", "blog", "system"].includes(kindRaw)) throw new HttpError(400, "Page kind must be page or blog.");
+        const pageType = b.pageType === undefined && b.page_type === undefined ? null
+          : s(b.pageType ?? b.page_type).trim().toLowerCase();
+        if (pageType !== null && !["page", "link"].includes(pageType))
+          throw new HttpError(400, "Page type must be page or link.");
+        const linkUrl = b.linkUrl === undefined && b.link_url === undefined ? null
+          : s(b.linkUrl ?? b.link_url).trim().slice(0, 2000);
+        if (pageType === "link" && linkUrl !== null && !/^(https?:\/\/|\/)/.test(linkUrl))
+          throw new HttpError(400, "Link URL must start with https:// or /.");
+        const visibility = b.visibility === undefined ? null : s(b.visibility).trim().toLowerCase();
+        if (visibility !== null && !["footer", "sidebar", "customers", "hidden"].includes(visibility))
+          throw new HttpError(400, "Visibility must be footer, sidebar, customers or hidden.");
         const coverUrl = b.coverUrl === undefined && b.cover_url === undefined ? null
           : s(b.coverUrl ?? b.cover_url).trim().slice(0, 2000);
         if (coverUrl && !/^(https?:\/\/|\/)/.test(coverUrl)) throw new HttpError(400, "Cover must be an https:// URL or an uploaded media path.");
@@ -2266,23 +2465,67 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           Math.floor(Number(b.sort) || 0), kindRaw,
           opt(b.metaTitle ?? b.meta_title, 160), opt(b.metaDescription ?? b.meta_description, 320),
           opt(b.excerpt, 500), coverUrl,
-          b.showInFooter === undefined && b.show_in_footer === undefined ? null : Boolean(b.showInFooter ?? b.show_in_footer)];
+          visibility !== null ? visibility === "footer"
+            : b.showInFooter === undefined && b.show_in_footer === undefined ? null : Boolean(b.showInFooter ?? b.show_in_footer),
+          pageType, linkUrl, visibility, opt(b.metaKeywords ?? b.meta_keywords, 300)];
         if (b.pageId) {
           const upd = await query(`UPDATE tenant_pages SET slug=$2,title=$3,body=$4,status=$5,sort=$6,
               kind=COALESCE($7,kind),meta_title=COALESCE($8,meta_title),meta_description=COALESCE($9,meta_description),
               excerpt=COALESCE($10,excerpt),cover_url=COALESCE($11,cover_url),show_in_footer=COALESCE($12,show_in_footer),
+              page_type=COALESCE($13,page_type),link_url=COALESCE($14,link_url),
+              visibility=COALESCE($15,visibility),meta_keywords=COALESCE($16,meta_keywords),
               updated_at=now()
-            WHERE id=$13 AND tenant_id=$1 RETURNING id`, [...fields, s(b.pageId)]);
+            WHERE id=$17 AND tenant_id=$1 RETURNING id`, [...fields, s(b.pageId)]);
           if (!upd.length) throw new HttpError(404, "Page not found.");
         } else {
           try {
-            await query(`INSERT INTO tenant_pages(id,tenant_id,slug,title,body,status,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer)
-              VALUES($13,$1,$2,$3,$4,$5,$6,COALESCE($7,'page'),COALESCE($8,''),COALESCE($9,''),COALESCE($10,''),COALESCE($11,''),COALESCE($12,true))`,
+            await query(`INSERT INTO tenant_pages(id,tenant_id,slug,title,body,status,sort,kind,meta_title,meta_description,excerpt,cover_url,show_in_footer,page_type,link_url,visibility,meta_keywords)
+              VALUES($17,$1,$2,$3,$4,$5,$6,COALESCE($7,'page'),COALESCE($8,''),COALESCE($9,''),COALESCE($10,''),COALESCE($11,''),COALESCE($12,true),COALESCE($13,'page'),COALESCE($14,''),COALESCE($15,'footer'),COALESCE($16,''))`,
               [...fields, id()]);
           } catch { throw new HttpError(409, "A page with that slug already exists."); }
         }
         await audit(s(user.id), tid, "page.save", `${kindRaw || "page"}:${pageSlug}`);
         return { ok: true };
+      }
+      case "a.seo-optimize": {
+        // One-tap SEO fixes: fill missing meta with sensible generated text.
+        const fix = s(b.fix);
+        const name = s(tenant.name);
+        if (fix === "meta") {
+          await query(`UPDATE tenants SET
+            seo_title=CASE WHEN seo_title='' THEN $1 ELSE seo_title END,
+            seo_description=CASE WHEN seo_description='' THEN $2 ELSE seo_description END,
+            seo_keywords=CASE WHEN seo_keywords='' THEN $3 ELSE seo_keywords END
+            WHERE id=$4`,
+            [`${name} — Cheap SMM Panel | Followers, Likes, Views`,
+             `Buy Instagram followers, TikTok views and YouTube subscribers at honest prices on ${name}. Fast start, secure payments, refund protection.`,
+             "smm panel, instagram followers, tiktok views, youtube subscribers, cheap smm", tid]);
+          await audit(s(user.id), tid, "seo.optimize", "meta");
+          return { ok: true, message: "Panel meta title, description and keywords filled." };
+        }
+        if (fix === "blog-meta" || fix === "page-meta") {
+          const kind = fix === "blog-meta" ? "blog" : "page";
+          const rows = await query(
+            "SELECT id,title,body,excerpt FROM tenant_pages WHERE tenant_id=$1 AND kind=$2 AND status='published'", [tid, kind]);
+          let fixed = 0;
+          for (const pg of rows) {
+            const plain = s(pg.body).replace(/[#*\[\]()]/g, "").replace(/\s+/g, " ").trim();
+            const desc = (s(pg.excerpt) || plain).slice(0, 155);
+            const upd = await query(`UPDATE tenant_pages SET
+              meta_title=CASE WHEN meta_title='' THEN $1 ELSE meta_title END,
+              meta_description=CASE WHEN meta_description='' THEN $2 ELSE meta_description END,
+              excerpt=CASE WHEN excerpt='' THEN $3 ELSE excerpt END,
+              meta_keywords=CASE WHEN meta_keywords='' THEN $4 ELSE meta_keywords END
+              WHERE id=$5 RETURNING id`,
+              [`${s(pg.title)} | ${name}`, desc, plain.slice(0, 160),
+               s(pg.title).toLowerCase().replace(/[^a-z0-9 ]/g, "").split(" ").filter(Boolean).slice(0, 6).join(", "),
+               pg.id]);
+            if (upd.length) fixed++;
+          }
+          await audit(s(user.id), tid, "seo.optimize", fix);
+          return { ok: true, message: `SEO meta checked on ${fixed} ${kind} page(s) — missing fields filled.` };
+        }
+        throw new HttpError(400, "Unknown SEO fix.");
       }
       case "a.page-delete": {
         await query("DELETE FROM tenant_pages WHERE id=$1 AND tenant_id=$2", [s(b.pageId), tid]);
@@ -2291,32 +2534,62 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "a.manager-save": {
         const email = s(b.email).trim().toLowerCase();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Enter the manager's platform-account email.");
-        const perms = Array.isArray(b.permissions)
-          ? b.permissions.map(s).filter((x) => MANAGER_PERMISSIONS.includes(x)) : [];
-        await query(`INSERT INTO tenant_managers(id,tenant_id,email,role,permissions,status,invited_by)
-          VALUES($1,$2,$3,$4,$5,'invited',$6)
-          ON CONFLICT(tenant_id,email) DO UPDATE SET role=$4,permissions=$5,updated_at=now()`,
-          [id(), tid, email, s(b.role) || "manager", JSON.stringify(perms), user.id]);
+        const role = MANAGER_ROLES[s(b.role).toLowerCase()] ? s(b.role).toLowerCase() : "agent";
+        const perms = Array.isArray(b.permissions) && b.permissions.length
+          ? b.permissions.map(s).filter((x) => MANAGER_PERMISSIONS.includes(x))
+          : MANAGER_ROLES[role].permissions;
+        // Accessible panels: owner selects from their own panels; one manager
+        // row per panel, deselected panels lose access.
+        const ownerPanels = await query("SELECT id,name FROM tenants WHERE owner_user_id=$1", [tenant.owner_user_id]);
+        const wanted = Array.isArray(b.panelIds) && b.panelIds.length
+          ? ownerPanels.filter((pn) => (b.panelIds as unknown[]).map(s).includes(s(pn.id)))
+          : ownerPanels.filter((pn) => s(pn.id) === tid);
+        if (!wanted.length) throw new HttpError(400, "Select at least one accessible panel.");
+        for (const pn of wanted)
+          await query(`INSERT INTO tenant_managers(id,tenant_id,email,role,permissions,status,invited_by)
+            VALUES($1,$2,$3,$4,$5,'invited',$6)
+            ON CONFLICT(tenant_id,email) DO UPDATE SET role=$4,permissions=$5,updated_at=now()`,
+            [id(), pn.id, email, role, JSON.stringify(perms), user.id]);
+        const removeIds = ownerPanels.filter((pn) => !wanted.some((w) => s(w.id) === s(pn.id))).map((pn) => pn.id);
+        if (removeIds.length)
+          await query("DELETE FROM tenant_managers WHERE email=$1 AND tenant_id = ANY($2)", [email, removeIds]);
         const existing = await one("SELECT id FROM users WHERE email=$1 AND scope_key='platform'", [email]);
         if (existing) await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Manager invite',$4)",
-          [id(), tid, existing.id, `You can now manage ${s(tenant.name)} admin with ${perms.length} permission area(s).`]);
-        await audit(s(user.id), tid, "manager.save", `${email} ${perms.join(",")}`);
+          [id(), tid, existing.id, `You can now manage ${wanted.map((pn) => s(pn.name)).join(", ")} as ${MANAGER_ROLES[role].label}.`]);
+        await audit(s(user.id), tid, "manager.save", `${email} ${role} panels=${wanted.length} ${perms.join(",")}`);
         return { ok: true, message: existing
-          ? "Manager saved and notified. They open this panel admin while logged in with that email."
-          : "Invite saved. Ask them to create a platform account with this exact email, then open this panel admin." };
+          ? `Manager saved as ${MANAGER_ROLES[role].label} for ${wanted.length} panel(s) and notified.`
+          : "Invite saved. Ask them to create a platform account with this exact email, then open the panel admin." };
       }
       case "a.manager-delete": {
         await query("DELETE FROM tenant_managers WHERE id=$1 AND tenant_id=$2", [s(b.managerId), tid]);
         await audit(s(user.id), tid, "manager.delete", s(b.managerId));
         return { ok: true };
       }
-      case "a.child-settings": {
-        await query(`UPDATE tenants SET child_panel_enabled=$1,child_panel_price=$2,child_panel_commission_pct=$3,child_panel_markup_pct=$4 WHERE id=$5`,
-          [Boolean(b.enabled), Math.max(0, Number(b.price) || 0),
-           0, // commission is zero on every panel
-           Math.max(0, Number(b.markupPct) || 0), tid]);
-        await audit(s(user.id), tid, "child_panels.settings", s(b.enabled));
-        return { ok: true };
+      case "a.status-save": {
+        const st = normalizeCustomerStatus(b);
+        if (s(b.id)) {
+          const rows = await query(`UPDATE customer_statuses SET name=$1,icon_url=$2,expenses_from=$3,
+            expenses_to=$4,discount_pct=$5 WHERE id=$6 AND tenant_id=$7 RETURNING id`,
+            [st.name, st.iconUrl, st.expensesFrom, st.expensesTo, st.discountPct, s(b.id), tid]);
+          if (!rows.length) throw new HttpError(404, "Status not found.");
+        } else {
+          await query(`INSERT INTO customer_statuses(id,tenant_id,name,icon_url,expenses_from,expenses_to,discount_pct)
+            VALUES($1,$2,$3,$4,$5,$6,$7)`,
+            [id(), tid, st.name, st.iconUrl, st.expensesFrom, st.expensesTo, st.discountPct]);
+        }
+        await audit(s(user.id), tid, "status.save", st.name);
+        return { ok: true, statuses: await customerStatusesFor(tid) };
+      }
+      case "a.status-delete": {
+        await query("DELETE FROM customer_statuses WHERE id=$1 AND tenant_id=$2", [s(b.id), tid]);
+        await audit(s(user.id), tid, "status.delete", s(b.id));
+        return { ok: true, statuses: await customerStatusesFor(tid) };
+      }
+      case "a.affiliate-withdrawal-decide": {
+        const w = await decideAffiliateWithdrawal(tid, s(b.id), b.approve === true);
+        await audit(s(user.id), tid, "affiliate.withdrawal_decide", `${w.id} ${w.status}`);
+        return { ok: true, withdrawal: w };
       }
       case "a.api-key-admin": {
         const key = "pf_admin_" + token();

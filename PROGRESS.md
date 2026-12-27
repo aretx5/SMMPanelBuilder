@@ -585,3 +585,28 @@ Backend only (core/schema/route/tests); frontend in parallel.
 - Paytm System Error hardening: trim MID/key, 16-char key check, alphanumeric custId, websiteName default; customer sees clean message, raw resultCode/resultMsg in gateway log.
 - Logs button (Gateway Operations header + per connectivity card) opens popup with top 10 newest logs only.
 - Custom icon click fixed: iconCustom state keeps upload field open; ImageUpload uses explicit button + file input ref.
+
+## 2026-12-27 round 2: auto-delivery live + SocPanel feature round (schema v19)
+- Auto-delivery services (inventory/unlimited/webhook), atomic claim, stock
+  popup, delivered items in orders; library images auto-compress ~50KB silent.
+  Event log section removed (Logs popup top 10 only). Commit 908a99d live.
+- Child panel option removed entirely (admin/user/routes/marketing; DB kept).
+- Social login: Google/Discord/VK OAuth + Telegram Login Widget, per-panel
+  credentials encrypted in Integrations (top group, clean connect rows, real
+  logos, copyable callback URL, simple steps), functional customer login.
+- Landing: AI/eyebrow tag removed all themes, landing text editable
+  (Design -> Landing page), dedicated Join section + separate login/signup pages.
+- Customer panel distinct clean classic style; SocPanel clean fields/buttons site-wide.
+- Affiliate ON by default (admin can disable -> hidden): referral %, affiliate
+  balance, withdrawing toggle, min amount, payout systems, promo materials,
+  user withdraw requests, admin approve/reject.
+- Top-10: sort by payments/spent/orders, prizes toggle + 1st-5th prize money.
+- Status discount: name/icon upload/expenses from-to/discount %, auto by spent.
+- Services settings: all toggles + Package 1-5/default/price-per/popular applied.
+- Managers: Admin/Moderator/Agent/SEO roles with SVG art, accessible panels
+  selection, per-role permissions enforced server-side.
+- Promo code form clean SocPanel style (type cards, generate, limits, summary).
+- Extra pages: Page/Link type, visibility (footer/sidebar/customers/hidden),
+  SEO fields incl. keywords, content editor toolbar + markdown-lite rendering.
+- Meta SEO Blog: indexing checks + warnings list + one-tap Optimize buttons.
+- Schema v19 additive/idempotent, app auto-migrates; schema.sql mirror updated.

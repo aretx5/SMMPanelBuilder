@@ -67,7 +67,6 @@ export function Admin({ slug }: { slug: string }) {
     { key: "support-faq", label: "Support & FAQ", icon: <MessageSquare size={20} aria-hidden /> },
     { key: "extra-pages", label: "Extra pages", icon: <FileText key="FileText" size={20} aria-hidden /> },
     { key: "seo-blog", label: "Meta SEO Blog", icon: <Newspaper key="Newspaper" size={20} aria-hidden /> },
-    { key: "child-panels", label: "Child panels", icon: <Store size={20} aria-hidden /> },
     { key: "managers", label: "Managers", icon: <UserCog key="UserCog" size={20} aria-hidden /> },
     { key: "language", label: "Languages", icon: <Languages key="Languages" size={20} aria-hidden /> },
     { key: "domain", label: "Domain", icon: <Globe key="Globe" size={20} aria-hidden /> },
@@ -106,7 +105,6 @@ export function Admin({ slug }: { slug: string }) {
         {tab === "support-faq" && <SupportFaq data={data} run={run} err={err} go={setTab} />}
         {tab === "notifications" && <NotificationSettings data={data} run={run} err={err} />}
         {tab === "popups" && <Popups data={data} run={run} err={err} />}
-        {tab === "child-panels" && <ChildPanelsAdmin data={data} run={run} err={err} />}
         {(tab === "extra-pages" || tab === "pages") && <PagesAdmin data={data} run={run} err={err} slug={slug} mode="pages" go={setTab} />}
         {tab === "seo-blog" && <PagesAdmin data={data} run={run} err={err} slug={slug} mode="blog" go={setTab} />}
         {tab === "services-settings" && <ServicesSettings data={data} run={run} err={err} />}
@@ -304,11 +302,22 @@ function readSvcSettings(tenant: R) {
       spent: String(t?.spent ?? ""), pct: String(t?.pct ?? ""),
     })),
     affiliateEnabled: bool(true, "affiliateEnabled", "affiliate_enabled"),
+    affiliateWithdrawEnabled: bool(true, "affiliateWithdrawEnabled", "affiliate_withdraw_enabled"),
+    affiliateMinWithdrawal: String(Math.max(0, Number(raw.affiliateMinWithdrawal ?? raw.affiliate_min_withdrawal ?? 5) || 0)),
+    affiliatePayoutSystems: (Array.isArray(raw.affiliatePayoutSystems) ? raw.affiliatePayoutSystems.map(String)
+      : ["Panel balance", "Bank transfer", "PayPal", "Crypto (USDT)"]),
+    affiliatePromoMaterials: (Array.isArray(raw.affiliatePromoMaterials) ? raw.affiliatePromoMaterials : [])
+      .map((m: R) => ({ title: String(m?.title ?? ""), body: String(m?.body ?? "") })),
     top10Enabled: bool(false, "top10Enabled", "top10_enabled", "topTenEnabled"),
+    top10Sort: ["payments", "spent", "orders"].includes(String(raw.top10Sort)) ? String(raw.top10Sort) : "payments",
+    top10PrizesEnabled: bool(false, "top10PrizesEnabled", "top10_prizes_enabled"),
+    top10Prizes: [0, 1, 2, 3, 4].map((i) => String(
+      Math.max(0, Number((Array.isArray(raw.top10Prizes) ? raw.top10Prizes : [])[i]) || 0))),
     displayCurrencies,
     darkLogoUrl: String(raw.darkLogoUrl ?? raw.dark_logo_url ?? ""),
-    priceDisplay: (raw.priceDisplay ?? raw.price_display) === "per1" ? "per1" : "per1000",
-    showPopularMark: bool(false, "showPopularMark", "show_popular_mark", "popularMark"),
+    priceDisplay: ["per100", "per10000"].includes(String(raw.priceDisplay ?? raw.price_display))
+      ? String(raw.priceDisplay ?? raw.price_display) : "per1000",
+    showPopularMark: bool(true, "showPopularMark", "show_popular_mark", "popularMark", "showPopularBadge"),
   };
   return { raw, cfg };
 }
@@ -335,10 +344,18 @@ function svcPayload(raw: R, cfg: SvcCfg): R {
     fastOrderEnabled: cfg.fastOrderEnabled,
     discountEnabled: cfg.discountEnabled, discountTiers: tiers,
     affiliateEnabled: cfg.affiliateEnabled,
-    top10Enabled: cfg.top10Enabled,
+    affiliateWithdrawEnabled: cfg.affiliateWithdrawEnabled,
+    affiliateMinWithdrawal: Math.max(0, Number(cfg.affiliateMinWithdrawal) || 0),
+    affiliatePayoutSystems: cfg.affiliatePayoutSystems,
+    affiliatePromoMaterials: cfg.affiliatePromoMaterials
+      .filter((m) => m.title.trim() || m.body.trim()),
+    top10Enabled: cfg.top10Enabled, top10Sort: cfg.top10Sort,
+    top10PrizesEnabled: cfg.top10PrizesEnabled,
+    top10Prizes: cfg.top10Prizes.map((x) => Math.max(0, Number(x) || 0)),
     displayCurrencies: [...new Set(["USD", ...cfg.displayCurrencies])],
     darkLogoUrl: cfg.darkLogoUrl,
-    priceDisplay: cfg.priceDisplay, showPopularMark: cfg.showPopularMark,
+    priceDisplay: cfg.priceDisplay, showPricePer1000: cfg.priceDisplay === "per1000",
+    showPopularMark: cfg.showPopularMark, showPopularBadge: cfg.showPopularMark,
   };
 }
 
@@ -375,7 +392,7 @@ const SEARCH_INDEX: [string, string, string][] = [
   ["add user customer balance", "customers", "Users"], ["add service price", "services", "Services"],
   ["provider api key import", "providers", "Providers"], ["promocode coupon", "coupons", "Promocodes"],
   ["domain subdomain dns", "domain", "Domain"], ["manager permissions", "managers", "Managers"],
-  ["child panel sell", "child-panels", "Child Panels"], ["wallet top up announcement charges balance", "wallet", "Profile / Wallet"],
+  ["wallet top up announcement charges balance", "wallet", "Profile / Wallet"],
   ["announcement banner", "announce", "Announcements"], ["popup pop-up", "popups", "Pop-ups"],
   ["faq canned replies support", "support-faq", "Support & FAQ"], ["language currency", "language", "Language & Currency"],
   ["api key reseller", "api", "API Settings"], ["notifications matrix", "notifications", "Notifications"],
@@ -1501,28 +1518,48 @@ function Coupons({ data, run, err }: { data: R; run: Run; err: (e: unknown) => v
       if (await act({ action: "a.coupon-add", ...form, amount: Number(form.amount), percent: Number(form.percent),
         minAmount: Number(form.minAmount), maxUses: Number(form.maxUses), maxPerUser: Number(form.maxPerUser),
         expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : "" }, "Promocode created.")) setForm(empty);
-    }}>
-      <p className="muted small"><strong>Balance coupon</strong> credits wallet when redeemed in Add funds.
-        <strong> Deposit bonus</strong> is entered during Add funds and credits on approval (percent or fixed).</p>
-      <Field label="Code"><input className="input" name="code" spellCheck={false} required value={form.code}
-        onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="EID2026…" /></Field>
+    }} style={{ display: "grid", gap: 14 }}>
+      <Field label="Promo code">
+        <div className="row" style={{ gap: 8 }}>
+          <input className="input" name="code" spellCheck={false} required value={form.code} style={{ flex: 1, textTransform: "uppercase", letterSpacing: 1 }}
+            onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, "") })} placeholder="EID2026…" />
+          <button type="button" className="btn" onClick={() => setForm({ ...form,
+            code: Array.from({ length: 8 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("") })}>Generate</button>
+        </div></Field>
+      <Field label="Type">
+        <div className="grid grid-2" style={{ gap: 10 }} role="radiogroup" aria-label="Promocode type">
+          {([["balance", "Balance coupon", "Credits wallet when redeemed in Add funds"],
+             ["deposit_bonus", "Deposit bonus", "Entered during Add funds, credits on approval"]] as const).map(([kind, label, hint]) => (
+            <button key={kind} type="button" role="radio" aria-checked={form.kind === kind}
+              className="int-card" style={form.kind === kind ? { outline: "2px solid var(--accent, #2563eb)" } : undefined}
+              onClick={() => setForm({ ...form, kind })}>
+              <strong>{label}</strong><span className="small muted">{hint}</span>
+            </button>
+          ))}
+        </div></Field>
       <div className="grid grid-2">
-        <Field label="Kind"><select className="input" name="kind" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-          <option value="balance">Balance coupon</option><option value="deposit_bonus">Deposit bonus %</option></select></Field>
-        <Field label={form.kind === "deposit_bonus" ? "Fixed bonus (0 = use %)" : "Amount"}>
+        <Field label={form.kind === "deposit_bonus" ? "Fixed bonus ($, 0 = use %)" : "Amount ($)"}>
           <MoneyInput name="amount" value={String(form.amount ?? "")} onChange={(v) => setForm({ ...form, amount: v })} /></Field>
         {form.kind === "deposit_bonus" && <Field label="Bonus % of deposit">
           <input className="input" name="percent" inputMode="decimal" value={form.percent} onChange={(e) => setForm({ ...form, percent: e.target.value })} /></Field>}
-        <Field label="Minimum deposit"><MoneyInput name="minAmount" value={String(form.minAmount ?? "")} onChange={(v) => setForm({ ...form, minAmount: v })} /></Field>
-        <Field label="Expires"><input className="input" type="datetime-local" name="expiresAt" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} /></Field>
+        <Field label="Minimum deposit ($)" hint="0 = no minimum">
+          <MoneyInput name="minAmount" value={String(form.minAmount ?? "")} onChange={(v) => setForm({ ...form, minAmount: v })} /></Field>
+        <Field label="Expiry date" hint="Blank = never expires">
+          <input className="input" type="datetime-local" name="expiresAt" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} /></Field>
         <Field label="Max total uses"><input className="input" name="maxUses" inputMode="numeric" value={form.maxUses} onChange={(e) => setForm({ ...form, maxUses: e.target.value })} /></Field>
-        <Field label="Max per user"><input className="input" name="maxPerUser" inputMode="numeric" value={form.maxPerUser} onChange={(e) => setForm({ ...form, maxPerUser: e.target.value })} /></Field>
+        <Field label="Max uses per user"><input className="input" name="maxPerUser" inputMode="numeric" value={form.maxPerUser} onChange={(e) => setForm({ ...form, maxPerUser: e.target.value })} /></Field>
       </div>
-      <label className="row" style={{ marginBottom: 16 }}>
-        <input type="checkbox" checked={form.firstDepositOnly} onChange={(e) => setForm({ ...form, firstDepositOnly: e.target.checked })} />
-        First deposit only
-      </label>
-      <button className="btn btn-primary">Create promocode</button>
+      <SwitchRow label="First deposit only" hint="Only customers who have never deposited can use this code."
+        checked={Boolean(form.firstDepositOnly)} onChange={(v) => setForm({ ...form, firstDepositOnly: v })} />
+      <p className="small muted" style={{ margin: 0 }}>
+        {form.code ? <><code>{form.code}</code> gives </> : "This code gives "}
+        {form.kind === "deposit_bonus"
+          ? (Number(form.percent) > 0 ? `${form.percent}% bonus on deposits` : `${money(form.amount || 0)} bonus on deposits`)
+          : `${money(form.amount || 0)} balance`}
+        {Number(form.minAmount) > 0 ? ` on deposits of ${money(form.minAmount)}+` : ""}, up to {form.maxUses || "∞"} uses
+        ({form.maxPerUser || 1} per user){form.expiresAt ? `, expires ${form.expiresAt.replace("T", " ")}` : ""}.
+      </p>
+      <button className="btn btn-primary" style={{ width: "100%", minHeight: 50 }}>Create promocode</button>
     </form></AddGate>} />
     <div className="card">
       {(data.coupons ?? []).length === 0 ? <Empty title="No promocodes yet." body="Tap + Create promocode to make your first coupon." /> : (data.coupons as R[]).slice(page * 10, page * 10 + 10).map((c: R) => (
@@ -1680,6 +1717,102 @@ function Tickets({ data, run, err, slug, reload }: {
     <Pager page={page} setPage={setPage} total={tickets.length} />
   </div>);
 }
+/** Status discount system (SocPanel-style): name, icon upload, expenses
+ *  from-to, discount %. Customer status is automatic by total spent. */
+function StatusManager({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
+  const [statuses, setStatuses] = useState<R[]>(data.customerStatuses ?? []);
+  const [form, setForm] = useState({ id: "", name: "", iconUrl: "", expensesFrom: "0", expensesTo: "", discountPct: "0" });
+  const [editTick, setEditTick] = useState(0);
+  const [page, setPage] = useState(0);
+  const act = async (b: R, m: string) => {
+    try { const r = await run(b); if (r.statuses) setStatuses(r.statuses); notify(m); return true; }
+    catch (e) { err(e); return false; }
+  };
+  return (<section className="card" style={{ display: "grid", gap: 12 }}>
+    <div className="spread"><div>
+      <strong>Customer statuses</strong>
+      <p className="small muted" style={{ margin: "4px 0 0" }}>Like Bronze / Silver / Gold. A customer's status is automatic from their total spent (expenses), and its discount applies on new orders.</p>
+    </div>
+    <AddGate label="+ Add status" title={form.id ? "Edit status" : "Add status"} openSignal={editTick}>
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        if (await act({ action: "a.status-save", ...form,
+          expensesFrom: Number(form.expensesFrom), expensesTo: form.expensesTo === "" ? null : Number(form.expensesTo),
+          discountPct: Number(form.discountPct) }, "Status saved."))
+          setForm({ id: "", name: "", iconUrl: "", expensesFrom: "0", expensesTo: "", discountPct: "0" });
+      }} style={{ display: "grid", gap: 10 }}>
+        <Field label="Status name"><input className="input" name="name" required value={form.name}
+          onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Gold…" /></Field>
+        <Field label="Status icon (upload from device)">
+          <ImageUpload slug={data.tenant.slug} kind="status icon" value={form.iconUrl}
+            onChange={(url) => setForm({ ...form, iconUrl: url })} label="Upload icon" /></Field>
+        <div className="grid grid-3">
+          <Field label="Expenses from ($)"><input className="input" name="expensesFrom" inputMode="decimal" required
+            value={form.expensesFrom} onChange={(e) => setForm({ ...form, expensesFrom: e.target.value })} /></Field>
+          <Field label="Expenses to ($)" hint="Blank = no upper limit">
+            <input className="input" name="expensesTo" inputMode="decimal"
+              value={form.expensesTo} onChange={(e) => setForm({ ...form, expensesTo: e.target.value })} /></Field>
+          <Field label="Discount %"><input className="input" name="discountPct" inputMode="decimal" required
+            value={form.discountPct} onChange={(e) => setForm({ ...form, discountPct: e.target.value })} /></Field>
+        </div>
+        <button className="btn btn-primary">Save status</button>
+      </form>
+    </AddGate></div>
+    {statuses.length === 0 ? <Empty title="No statuses yet." body="Add your first status, e.g. Bronze from $0 with 0%, Silver from $100 with 5%." />
+      : statuses.slice(page * 10, page * 10 + 10).map((st: R) => (
+        <div key={st.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
+          <span className="row" style={{ gap: 10 }}>
+            {st.icon_url ? <img src={st.icon_url} alt="" style={{ width: 34, height: 34, objectFit: "contain", borderRadius: 8 }} />
+              : <span className="soc-rank top">{String(st.name || "?").slice(0, 1)}</span>}
+            <span><strong>{st.name}</strong>
+              <span className="small muted" style={{ display: "block" }}>
+                Expenses {money(st.expenses_from)} – {st.expenses_to === null || st.expenses_to === undefined ? "∞" : money(st.expenses_to)} · {Number(st.discount_pct)}% discount</span></span>
+          </span>
+          <span className="row">
+            <button type="button" className="btn btn-sm" onClick={() => {
+              setForm({ id: st.id, name: st.name, iconUrl: st.icon_url || "",
+                expensesFrom: String(st.expenses_from ?? 0),
+                expensesTo: st.expenses_to === null || st.expenses_to === undefined ? "" : String(st.expenses_to),
+                discountPct: String(st.discount_pct ?? 0) });
+              setEditTick((x) => x + 1);
+            }}>Edit</button>
+            <button type="button" className="btn btn-sm btn-danger"
+              onClick={() => void askConfirm(`Delete status ${st.name}?`).then((ok) => {
+                if (ok) void act({ action: "a.status-delete", id: st.id }, "Status deleted."); })}>Delete</button>
+          </span>
+        </div>))}
+    <Pager page={page} setPage={setPage} total={statuses.length} />
+  </section>);
+}
+
+/** Affiliate withdrawal requests waiting for admin approval. */
+function AffiliateWithdrawalsAdmin({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
+  const [rows, setRows] = useState<R[]>(data.affiliateWithdrawals ?? []);
+  const [page, setPage] = useState(0);
+  const decide = async (w: R, approve: boolean) => {
+    try {
+      const r = await run({ action: "a.affiliate-withdrawal-decide", id: w.id, approve });
+      setRows((x) => x.map((y) => y.id === w.id ? { ...y, status: r.withdrawal?.status ?? (approve ? "approved" : "rejected") } : y));
+      notify(approve ? "Withdrawal approved." : "Withdrawal rejected and refunded to affiliate balance.");
+    } catch (e) { err(e); }
+  };
+  if (!rows.length) return null;
+  return (<section className="card" style={{ display: "grid", gap: 8 }}>
+    <strong>Withdrawal requests</strong>
+    {rows.slice(page * 10, page * 10 + 10).map((w: R) => (
+      <div key={w.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
+        <div><strong>{money(w.amount)}</strong> <StatusChip status={w.status} />
+          <div className="small muted">{w.customer_name || w.customer_email} · {w.payout_system}
+            {w.details ? ` · ${w.details}` : ""} · {dateStr(w.created_at)}</div></div>
+        {w.status === "pending" && <div className="row">
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => void decide(w, true)}>Approve</button>
+          <button type="button" className="btn btn-sm btn-danger" onClick={() => void decide(w, false)}>Reject</button>
+        </div>}
+      </div>))}
+    <Pager page={page} setPage={setPage} total={rows.length} />
+  </section>);
+}
+
 function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unknown) => void; ok: (t: string) => void; go: (t: string) => void }) {
   const t = data.tenant;
   const { raw, cfg: cfg0 } = readSvcSettings(t);
@@ -1900,25 +2033,78 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
       <button type="button" className="btn" onClick={() =>
         setC({ discountTiers: [...cfg.discountTiers, { spent: "", pct: "" }] })}>+ Add tier</button>
       <p className="small muted" style={{ margin: 0 }}>Example: spent ≥ {money(100)} → 5% off, spent ≥ {money(500)} → 10% off. The highest tier a customer reaches applies.</p>
-    </section>{saveBtn("Save discount system", () => saveSvc("Discount system saved."))}</>}
+    </section>{saveBtn("Save discount system", () => saveSvc("Discount system saved."))}
+    <StatusManager data={data} run={run} err={err} /></>}
     {section === "affiliate" && <><section className="card" style={{ display: "grid", gap: 12 }}>
-      <SwitchRow label="Affiliate system" hint="Customers get a referral link and earn a bonus when people they invite deposit. Turn off to hide the Affiliate section."
+      <SwitchRow label="Affiliate system" hint="On by default. Customers get a referral link and earn a bonus when people they invite deposit. Turn off to hide Affiliate in the user panel."
         checked={cfg.affiliateEnabled} onChange={(v) => setC({ affiliateEnabled: v })} />
-      <Field label="Referral bonus % of deposits" hint="Credited to the referrer's wallet exactly once per approved deposit.">
+      <Field label="Referral bonus % of deposits" hint="Added to the referrer's affiliate balance exactly once per approved deposit.">
         <input className="input" name="referralBonusPct" inputMode="decimal" value={form.referralBonusPct}
           onChange={(e) => set("referralBonusPct", e.target.value)} /></Field>
-    </section>{saveBtn("Save affiliate system", async () => { await saveGeneral("Referral bonus saved."); await saveSvc("Affiliate system saved."); })}</>}
+      <SwitchRow label="Balance withdrawing" hint="Customers can request withdrawal of their affiliate balance. You approve each request below."
+        checked={cfg.affiliateWithdrawEnabled} onChange={(v) => setC({ affiliateWithdrawEnabled: v })} />
+      <Field label="Minimum withdrawal amount ($)">
+        <input className="input" name="affiliateMinWithdrawal" inputMode="decimal" value={cfg.affiliateMinWithdrawal}
+          onChange={(e) => setC({ affiliateMinWithdrawal: e.target.value })} /></Field>
+      <Field label="Payout systems" hint="Systems customers can choose when withdrawing. Panel balance credits their wallet on approval; others you pay outside and then approve.">
+        <div className="grid grid-2" style={{ gap: 8 }}>
+          {["Panel balance", "Bank transfer", "PayPal", "Crypto (USDT)", "JazzCash", "Easypaisa"].map((sys) => (
+            <label key={sys} className="row small">
+              <input type="checkbox" checked={cfg.affiliatePayoutSystems.includes(sys)}
+                onChange={(e) => setC({ affiliatePayoutSystems: e.target.checked
+                  ? [...cfg.affiliatePayoutSystems, sys]
+                  : cfg.affiliatePayoutSystems.filter((x) => x !== sys) })} /> {sys}
+            </label>
+          ))}
+        </div></Field>
+      <div style={{ display: "grid", gap: 10 }}>
+        <strong className="small">Promo materials for users</strong>
+        <p className="small muted" style={{ margin: 0 }}>Ready-to-copy texts shown in the user Affiliate page. Use {"{link}"} — it is replaced with each customer's referral link. Leave empty for the built-in templates.</p>
+        {cfg.affiliatePromoMaterials.map((m, i) => (
+          <div key={i} style={{ display: "grid", gap: 8 }}>
+            <input className="input" name={`promoTitle${i}`} value={m.title} placeholder="Template title…"
+              onChange={(e) => setC({ affiliatePromoMaterials: cfg.affiliatePromoMaterials.map((x, j) => j === i ? { ...x, title: e.target.value } : x) })} />
+            <textarea className="input" name={`promoBody${i}`} value={m.body} placeholder="Join with my link {link} …"
+              onChange={(e) => setC({ affiliatePromoMaterials: cfg.affiliatePromoMaterials.map((x, j) => j === i ? { ...x, body: e.target.value } : x) })} />
+            <button type="button" className="btn btn-sm btn-danger" style={{ justifySelf: "start" }}
+              onClick={() => setC({ affiliatePromoMaterials: cfg.affiliatePromoMaterials.filter((_, j) => j !== i) })}>Remove template</button>
+          </div>
+        ))}
+        <button type="button" className="btn" style={{ justifySelf: "start" }}
+          onClick={() => setC({ affiliatePromoMaterials: [...cfg.affiliatePromoMaterials, { title: "", body: "" }] })}>+ Add promo template</button>
+      </div>
+    </section>{saveBtn("Save affiliate system", async () => { await saveGeneral("Referral bonus saved."); await saveSvc("Affiliate system saved."); })}
+    <AffiliateWithdrawalsAdmin data={data} run={run} err={err} /></>}
     {section === "top10" && <><section className="card" style={{ display: "grid", gap: 12 }}>
-      <SwitchRow label="Top-10 users" hint="Show a leaderboard of your biggest customers (by total spent) in the customer panel."
+      <SwitchRow label="Top-10 users" hint="Show a leaderboard of your top 10 customers in the user panel."
         checked={cfg.top10Enabled} onChange={(v) => setC({ top10Enabled: v })} />
+      <Field label="Sort top users by">
+        <select className="input" name="top10Sort" value={cfg.top10Sort}
+          onChange={(e) => setC({ top10Sort: e.target.value })}>
+          <option value="payments">Total payments (deposits)</option>
+          <option value="spent">Total spent on orders</option>
+          <option value="orders">Number of orders</option>
+        </select></Field>
+      <SwitchRow label="Prizes" hint="Show prize money for 1st–5th place on the leaderboard. Prizes are display only — pay winners yourself (e.g. wallet adjustment)."
+        checked={cfg.top10PrizesEnabled} onChange={(v) => setC({ top10PrizesEnabled: v })} />
+      {cfg.top10PrizesEnabled && <div className="grid grid-3">
+        {cfg.top10Prizes.map((prize, i) => (
+          <Field key={i} label={`${["1st", "2nd", "3rd", "4th", "5th"][i]} place prize ($)`}>
+            <input className="input" name={`top10Prize${i + 1}`} inputMode="decimal" value={prize}
+              onChange={(e) => setC({ top10Prizes: cfg.top10Prizes.map((x, j) => j === i ? e.target.value : x) })} />
+          </Field>
+        ))}
+      </div>}
       <div>
         <strong className="small">Preview</strong>
         {topUsers.length === 0 ? <Empty title="No customers yet." />
           : topUsers.slice(0, 10).map((u: R, i: number) => (
             <div key={u.id ?? i} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
               <span className="row"><span className={`soc-rank${i < 3 ? " top" : ""}`}>{i + 1}</span>
-                <strong>{u.name || u.email}</strong></span>
-              <span className="small muted tnum">Spent {money(u.spent ?? 0)} · {u.orders ?? u.orders_count ?? 0} orders</span>
+                <strong>{u.name || u.email}</strong>
+                {cfg.top10PrizesEnabled && i < 5 && Number(cfg.top10Prizes[i]) > 0 &&
+                  <span className="chip chip-accent">Prize {money(cfg.top10Prizes[i])}</span>}</span>
+              <span className="small muted tnum">Payments {money(u.payments ?? 0)} · Spent {money(u.spent ?? 0)} · {u.orders ?? u.orders_count ?? 0} orders</span>
             </div>))}
       </div>
     </section>{saveBtn("Save", () => saveSvc("Top-10 setting saved."))}</>}
@@ -2631,6 +2817,17 @@ function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: 
     darkLogoUrl: readSvcSettings(t).cfg.darkLogoUrl,
   });
   const [faq, setFaq] = useState(faq0);
+  const lt0 = (t.landing_text ?? {}) as R;
+  const [landingText, setLandingText] = useState({
+    topText: String(lt0.topText ?? ""), ctaText: String(lt0.ctaText ?? "Register free"),
+    secondaryCtaText: String(lt0.secondaryCtaText ?? "See prices"),
+    servicesHeading: String(lt0.servicesHeading ?? "Popular services"),
+    whyHeading: String(lt0.whyHeading ?? ""), faqHeading: String(lt0.faqHeading ?? "Frequently asked questions"),
+    feature1Title: String(lt0.feature1Title ?? ""), feature1Body: String(lt0.feature1Body ?? ""),
+    feature2Title: String(lt0.feature2Title ?? ""), feature2Body: String(lt0.feature2Body ?? ""),
+    feature3Title: String(lt0.feature3Title ?? ""), feature3Body: String(lt0.feature3Body ?? ""),
+  });
+  const setLT = (k: string, v: string) => setLandingText((x) => ({ ...x, [k]: v }));
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [dark, setDark] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -2638,7 +2835,7 @@ function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: 
     e.preventDefault(); setBusy(true);
     try {
       // Logo, dark logo, favicon and OG image are free — always send form values.
-      await run({ action: "a.appearance", ...form, faq }, "Appearance saved.");
+      await run({ action: "a.appearance", ...form, faq, landingText }, "Appearance saved.");
       const { raw, cfg } = readSvcSettings(t);
       if (cfg.darkLogoUrl !== form.darkLogoUrl)
         await run({ action: "a.service-settings", settings: svcPayload(raw, { ...cfg, darkLogoUrl: form.darkLogoUrl }) });
@@ -2671,7 +2868,7 @@ function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: 
       </div>
       <div className="row" style={{ marginTop: 18 }}>
         <button type="button" className="btn btn-sm" onClick={() => {
-          const blob = new Blob([JSON.stringify({ kind: "panelforge-theme", version: 1, ...form, faq }, null, 2)], { type: "application/json" });
+          const blob = new Blob([JSON.stringify({ kind: "panelforge-theme", version: 1, ...form, faq, landingText }, null, 2)], { type: "application/json" });
           const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
           a.download = `${slug}-theme-backup.json`; a.click(); URL.revokeObjectURL(a.href);
         }}>Export theme backup</button>
@@ -2688,6 +2885,9 @@ function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: 
                 seoTitle: pick("seoTitle", ""), seoDescription: pick("seoDescription", ""), seoKeywords: pick("seoKeywords", ""),
                 ogImageUrl: pick("ogImageUrl", ""), faviconUrl: pick("faviconUrl", ""), darkLogoUrl: pick("darkLogoUrl", form.darkLogoUrl) });
               if (Array.isArray(j.faq)) setFaq(j.faq.filter((x: R) => x && typeof x.q === "string" && typeof x.a === "string"));
+              if (j.landingText && typeof j.landingText === "object")
+                setLandingText((x) => ({ ...x, ...Object.fromEntries(Object.entries(j.landingText)
+                  .filter(([k, v]) => k in x && typeof v === "string")) }));
               notify("Theme backup loaded — press Save to apply it.");
             } catch (ex) { err(ex); }
           }} />
@@ -2708,6 +2908,31 @@ function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: 
         <p className="small muted" style={{ marginTop: 12 }}>
           Preview live: <Link href={`/panel/${slug}`} target="_blank">open landing page</Link> after saving.
         </p>
+        <div style={{ display: "grid", gap: 12, marginTop: 16 }}>
+          <strong>Landing text</strong>
+          <p className="small muted" style={{ margin: 0 }}>Every heading and button on your landing page, in your words. Blank fields use the default text.</p>
+          <Field label="Top line (small text above the title)" hint="Blank = nothing shown.">
+            <input className="input" name="topText" value={landingText.topText} onChange={(e) => setLT("topText", e.target.value)} placeholder="e.g. Trusted by 5,000+ customers" /></Field>
+          <Field label="Hero title"><input className="input" name="heroTitle" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder={`Grow your accounts with ${t.name}…`} /></Field>
+          <Field label="Hero subtitle"><textarea className="input" name="heroSubtitle" value={form.heroSubtitle} onChange={(e) => setForm({ ...form, heroSubtitle: e.target.value })} placeholder="Followers, likes and views at honest prices…" /></Field>
+          <div className="grid grid-2">
+            <Field label="Main button text"><input className="input" name="ctaText" value={landingText.ctaText} onChange={(e) => setLT("ctaText", e.target.value)} /></Field>
+            <Field label="Second button text"><input className="input" name="secondaryCtaText" value={landingText.secondaryCtaText} onChange={(e) => setLT("secondaryCtaText", e.target.value)} /></Field>
+            <Field label="Services heading"><input className="input" name="servicesHeading" value={landingText.servicesHeading} onChange={(e) => setLT("servicesHeading", e.target.value)} /></Field>
+            <Field label="Why-choose-us heading"><input className="input" name="whyHeading" value={landingText.whyHeading} onChange={(e) => setLT("whyHeading", e.target.value)} placeholder={`Why choose ${t.name}?`} /></Field>
+            <Field label="FAQ heading"><input className="input" name="faqHeading" value={landingText.faqHeading} onChange={(e) => setLT("faqHeading", e.target.value)} /></Field>
+          </div>
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="grid grid-2">
+              <Field label={`Feature ${n} title`}><input className="input" name={`feature${n}Title`}
+                value={landingText[`feature${n}Title` as keyof typeof landingText]}
+                onChange={(e) => setLT(`feature${n}Title`, e.target.value)} /></Field>
+              <Field label={`Feature ${n} text`}><input className="input" name={`feature${n}Body`}
+                value={landingText[`feature${n}Body` as keyof typeof landingText]}
+                onChange={(e) => setLT(`feature${n}Body`, e.target.value)} /></Field>
+            </div>
+          ))}
+        </div>
       </div>
     </Collapsible>
     <Collapsible title="Logo & favicon" summary={form.logoText || t.name}>
@@ -2740,8 +2965,6 @@ function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: 
         <Field label="Logo text"><input className="input" name="logoText" value={form.logoText} onChange={(e) => setForm({ ...form, logoText: e.target.value })} placeholder={t.name} /></Field>
         <WatermarkRow data={data} go={go} />
       </div>
-        <Field label="Hero title"><input className="input" name="heroTitle" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder={`Grow your accounts with ${t.name}…`} /></Field>
-        <Field label="Hero subtitle"><textarea className="input" name="heroSubtitle" value={form.heroSubtitle} onChange={(e) => setForm({ ...form, heroSubtitle: e.target.value })} placeholder="Followers, likes and views at honest prices…" /></Field>
       </div>
     </Collapsible>
     <Collapsible title="Colors" summary={form.accent}>
@@ -2825,7 +3048,26 @@ function Integrations({ data, run, err }: { data: R; run: Run; err: (e: unknown)
     turnstileSiteKey: t.turnstile_site_key || "", turnstileSecret: "",
     livechatProvider: t.livechat_provider || "", livechatId: t.livechat_id || "",
     customHeadCode: t.custom_head_code || "", customFooterCode: t.custom_footer_code || "",
+    oauthGoogleEnabled: Boolean(t.oauth_google_enabled), oauthGoogleClientId: t.oauth_google_client_id || "", oauthGoogleSecret: "",
+    oauthDiscordEnabled: Boolean(t.oauth_discord_enabled), oauthDiscordClientId: t.oauth_discord_client_id || "", oauthDiscordSecret: "",
+    oauthVkEnabled: Boolean(t.oauth_vk_enabled), oauthVkClientId: t.oauth_vk_client_id || "", oauthVkSecret: "",
+    oauthTelegramEnabled: Boolean(t.oauth_telegram_enabled), oauthTelegramBotUsername: t.oauth_telegram_bot_username || "", oauthTelegramBotToken: "",
   });
+  const callbackUrl = (provider: string) =>
+    `${typeof location !== "undefined" ? location.origin : ""}/api/oauth/${provider}/callback/${t.slug}`;
+  const oauthFields = (provider: string, label: string, idKey: string, secretKey: string,
+    enabledKey: string, steps: string[], idLabel = "Client ID", secretLabel = "Client secret") => (<>
+    <SwitchRow label={`${label} login`} hint={`Show "Continue with ${label}" on your panel login and signup.`}
+      checked={Boolean((form as R)[enabledKey])} onChange={(v) => set(enabledKey, v)} />
+    <Field label="Callback / redirect URL (paste this in the provider app)">
+      <CopyField label="Callback URL" value={callbackUrl(provider)} /></Field>
+    <ol className="small muted" style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 4 }}>
+      {steps.map((step, i) => <li key={i}>{step}</li>)}
+    </ol>
+    <IntField label={idLabel} name={idKey} value={String((form as R)[idKey] ?? "")} onChange={(v) => set(idKey, v)} />
+    <IntField label={secretLabel} name={secretKey} value={String((form as R)[secretKey] ?? "")}
+      onChange={(v) => set(secretKey, v)} type="password" hint="Encrypted. Blank keeps the saved secret." />
+  </>);
   const set = (k: string, v: string | boolean) => setForm({ ...form, [k]: v });
   const save = async (keys: string[]) => {
     setBusy("save");
@@ -2917,7 +3159,47 @@ function Integrations({ data, run, err }: { data: R; run: Run; err: (e: unknown)
         <Field label="Custom footer code"><textarea className="input" name="customFooterCode" rows={5} spellCheck={false}
           value={form.customFooterCode} onChange={(e) => set("customFooterCode", e.target.value)} /></Field></> },
   ];
+  cards.push(
+    { id: "oauth-google", name: "Google login", brand: "Google", purpose: "Customers log in with Google",
+      on: Boolean(form.oauthGoogleEnabled && form.oauthGoogleClientId),
+      keys: ["oauthGoogleEnabled", "oauthGoogleClientId", "oauthGoogleSecret"],
+      help: "Uses your own Google app, so the consent screen shows your panel name.",
+      fields: oauthFields("google", "Google", "oauthGoogleClientId", "oauthGoogleSecret", "oauthGoogleEnabled", [
+        "Open Google Cloud Console → APIs & Services → Credentials.",
+        "Create OAuth client ID → Web application.",
+        "Under Authorized redirect URIs paste the callback URL above, then save.",
+        "Copy the Client ID and Client secret here, turn the toggle on and Save.",
+      ]) },
+    { id: "oauth-discord", name: "Discord login", brand: "Discord", purpose: "Customers log in with Discord",
+      on: Boolean(form.oauthDiscordEnabled && form.oauthDiscordClientId),
+      keys: ["oauthDiscordEnabled", "oauthDiscordClientId", "oauthDiscordSecret"],
+      help: "Uses your own Discord application.",
+      fields: oauthFields("discord", "Discord", "oauthDiscordClientId", "oauthDiscordSecret", "oauthDiscordEnabled", [
+        "Open discord.com/developers/applications → New Application.",
+        "OAuth2 → Redirects → Add Redirect and paste the callback URL above.",
+        "Copy the Client ID and Client Secret here, turn the toggle on and Save.",
+      ]) },
+    { id: "oauth-telegram", name: "Telegram login", brand: "Telegram", purpose: "Customers log in with Telegram",
+      on: Boolean(form.oauthTelegramEnabled && form.oauthTelegramBotUsername),
+      keys: ["oauthTelegramEnabled", "oauthTelegramBotUsername", "oauthTelegramBotToken"],
+      help: "Uses the official Telegram Login Widget with your bot.",
+      fields: oauthFields("telegram", "Telegram", "oauthTelegramBotUsername", "oauthTelegramBotToken", "oauthTelegramEnabled", [
+        "Message @BotFather → /newbot and create a bot.",
+        "Send /setdomain to BotFather, pick your bot, and set your panel domain (the domain in the callback URL).",
+        "Copy the bot username and bot token here, turn the toggle on and Save.",
+      ], "Bot username (without @)", "Bot token") },
+    { id: "oauth-vk", name: "VK login", brand: "VK", purpose: "Customers log in with VK ID",
+      on: Boolean(form.oauthVkEnabled && form.oauthVkClientId),
+      keys: ["oauthVkEnabled", "oauthVkClientId", "oauthVkSecret"],
+      help: "Uses VK ID (OAuth 2.1 with PKCE). The secret is optional for VK ID apps.",
+      fields: oauthFields("vk", "VK", "oauthVkClientId", "oauthVkSecret", "oauthVkEnabled", [
+        "Open id.vk.com → create an application (VK ID).",
+        "Add the callback URL above as the trusted redirect URI, exactly as shown.",
+        "Copy the application ID here (secret optional), turn the toggle on and Save.",
+      ], "Application ID", "Service token / secret (optional)") },
+  );
   const groups: [string, string[]][] = [
+    ["Social login", ["oauth-google", "oauth-discord", "oauth-telegram", "oauth-vk"]],
     ["Analytics", ["ga", "gtm", "meta", "tiktokpx"]],
     ["Chat & social", ["whatsapp", "telegram", "instagram", "tiktok", "youtube", "facebook", "x", "discordlink"]],
     ["Alerts & automation", ["tgbot", "discordwh", "slackwh", "webhook"]],
@@ -2925,18 +3207,26 @@ function Integrations({ data, run, err }: { data: R; run: Run; err: (e: unknown)
   ];
   const active = cards.find((c) => c.id === open);
   return (<div style={{ display: "grid", gap: 18 }}>
-    <PageHead title="Integrations" desc="Tap a logo card to connect it. Nothing is open until you tap — each popup saves only that integration." />
+    <PageHead title="Integrations" desc="Social login first, then service integrations. Tap Connect — each popup saves only that integration." />
     {groups.map(([group, ids]) => (
-      <section key={group}>
-        <h3 style={{ fontSize: "1rem", margin: "0 0 10px" }}>{group}</h3>
-        <div className="int-grid">
+      <section key={group} className="card" style={{ padding: 0, overflow: "hidden" }}>
+        <h3 style={{ fontSize: "1rem", margin: 0, padding: "16px 18px 10px" }}>{group}</h3>
+        <div>
           {ids.map((id) => { const c = cards.find((x) => x.id === id)!; return (
-            <button key={id} type="button" className="int-card" aria-haspopup="dialog" onClick={() => setOpen(id)}>
-              <SocialBadge name={c.brand} size={44} />
-              <strong>{c.name}</strong>
-              <span className="small muted">{c.purpose}</span>
-              <span className={`chip ${c.on ? "chip-on" : "chip-off"}`}>{c.on ? "Connected" : "Not set"}</span>
-            </button>); })}
+            <div key={id} className="spread" style={{ borderTop: "1px solid var(--line)", padding: "14px 18px", gap: 14 }}>
+              <span className="row" style={{ gap: 14, minWidth: 0 }}>
+                <SocialBadge name={c.brand} size={44} />
+                <span style={{ minWidth: 0 }}>
+                  <strong style={{ display: "block" }}>{c.name}</strong>
+                  <span className="small muted">{c.purpose}</span>
+                </span>
+              </span>
+              <span className="row" style={{ gap: 10, flex: "none" }}>
+                <span className={`chip ${c.on ? "chip-ok" : ""}`}>{c.on ? "Connected" : "Not connected"}</span>
+                <button type="button" className={`btn btn-sm${c.on ? "" : " btn-primary"}`}
+                  aria-haspopup="dialog" onClick={() => setOpen(id)}>{c.on ? "Configure" : "Connect"}</button>
+              </span>
+            </div>); })}
         </div>
       </section>
     ))}
@@ -3150,22 +3440,65 @@ function TopProviders({ data, go }: { data: R; go: (t: string) => void }) {
   </div>);
 }
 
+const MANAGER_ROLE_ART: Record<string, { color: string; path: string }> = {
+  admin: { color: "#2563eb", path: "M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5l8-3Zm-1.2 13.6 5-5-1.4-1.4-3.6 3.6-1.6-1.6-1.4 1.4 3 3Z" },
+  moderator: { color: "#0d9488", path: "M12 3a5 5 0 1 1 0 10 5 5 0 0 1 0-10Zm0 12c4.4 0 8 2.2 8 5v1H4v-1c0-2.8 3.6-5 8-5Zm7.5-9.5 1 3h3.1l-2.5 1.9 1 3-2.6-1.9-2.6 1.9 1-3-2.5-1.9h3.1l1-3Z" },
+  agent: { color: "#ea580c", path: "M12 2a8 8 0 0 1 8 8v4a3 3 0 0 1-3 3h-1v-7h4a8 8 0 0 0-16 0h4v7H7a3 3 0 0 1-3-3v-4a8 8 0 0 1 8-8Zm3 15.5V20a2 2 0 0 1-2 2h-2v-2h2v-2.5h2Z" },
+  seo: { color: "#7c3aed", path: "M10.5 3a7.5 7.5 0 1 0 4.6 13.3l5 5 1.9-1.9-5-5A7.5 7.5 0 0 0 10.5 3Zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11Zm-3 8.5 2.5-3 2 2 3.5-4.5 1.5 1.2-5 6.3-2-2-1.5 1.8-1-1.3Z" },
+};
 function Managers({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
-  const [form, setForm] = useState({ email: "", role: "manager", permissions: ["orders", "tickets"] as string[] });
+  const roles: R = data.managerRoles ?? {
+    admin: { label: "Admin", hint: "Full access", permissions: data.managerPermissions ?? [] },
+    moderator: { label: "Moderator", hint: "Orders, users, payments, support", permissions: ["orders", "users", "payments", "tickets", "statistics"] },
+    agent: { label: "Agent", hint: "Support tickets and order help", permissions: ["orders", "tickets"] },
+    seo: { label: "SEO", hint: "Design, pages and meta", permissions: ["appearance", "pages", "statistics"] },
+  };
+  const ownerPanels: R[] = data.ownerPanels ?? [{ id: data.tenant.id, name: data.tenant.name, slug: data.tenant.slug }];
+  const [form, setForm] = useState({ email: "", role: "agent",
+    permissions: [...(roles.agent?.permissions ?? ["orders", "tickets"])] as string[],
+    panelIds: [data.tenant.id] as string[] });
   const [editTick, setEditTick] = useState(0);
   const act = async (b: R, m: string) => { try { const r = await run(b); if (r.message) notify(r.message); else notify(m); return true; } catch (e) { err(e); return false; } };
   const [page, setPage] = useState(0);
+  const pickRole = (role: string) => setForm((f) => ({ ...f, role,
+    permissions: [...(roles[role]?.permissions ?? [])] }));
   return (<div style={{ display: "grid", gap: 16 }}>
-    <PageHead title="Managers" desc="Staff who can help run this panel with limited permissions."
+    <PageHead title="Managers" desc="Staff roles with limited permissions, per panel. Permissions are enforced on the server and audit-logged."
       action={<AddGate label="+ Invite manager" title="Invite a manager" openSignal={editTick}>
     <form onSubmit={async (e) => {
       e.preventDefault();
-      if (await act({ action: "a.manager-save", ...form }, "Manager saved.")) setForm({ email: "", role: "manager", permissions: ["orders", "tickets"] });
-    }}>
-      <p className="muted small">They log in with a platform account using this exact email, then open this panel admin. Permissions are enforced on the server for every action and audit-logged.</p>
+      if (await act({ action: "a.manager-save", ...form }, "Manager saved."))
+        setForm({ email: "", role: "agent", permissions: [...(roles.agent?.permissions ?? [])], panelIds: [data.tenant.id] });
+    }} style={{ display: "grid", gap: 12 }}>
+      <p className="muted small" style={{ margin: 0 }}>They log in with a platform account using this exact email, then open the panel admin.</p>
       <Field label="Manager email"><input className="input" type="email" name="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="manager@example.com…" /></Field>
-      <Field label="Role name"><input className="input" name="role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} placeholder="support / orders / admin…" /></Field>
-      <Field label="Permissions">
+      <Field label="Role">
+        <div className="grid grid-2" style={{ gap: 10 }} role="radiogroup" aria-label="Manager role">
+          {Object.entries(roles).map(([key, role]: [string, R]) => {
+            const art = MANAGER_ROLE_ART[key] ?? MANAGER_ROLE_ART.agent;
+            return (<button key={key} type="button" role="radio" aria-checked={form.role === key}
+              className={`int-card${form.role === key ? " on" : ""}`}
+              style={form.role === key ? { borderColor: art.color, outline: `2px solid ${art.color}` } : undefined}
+              onClick={() => pickRole(key)}>
+              <span className="social-badge" style={{ background: art.color, width: 44, height: 44 }} aria-hidden>
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d={art.path} /></svg></span>
+              <strong>{role.label}</strong>
+              <span className="small muted">{role.hint}</span>
+            </button>);
+          })}
+        </div></Field>
+      <Field label="Accessible panels">
+        <div className="grid grid-2" style={{ gap: 8 }}>
+          {ownerPanels.map((pn: R) => (
+            <label key={pn.id} className="row small">
+              <input type="checkbox" checked={form.panelIds.includes(pn.id)}
+                onChange={(e) => setForm({ ...form, panelIds: e.target.checked
+                  ? [...form.panelIds, pn.id] : form.panelIds.filter((x) => x !== pn.id) })} />
+              {pn.name} <span className="muted">({pn.slug})</span>
+            </label>
+          ))}
+        </div></Field>
+      <Field label="Permissions" hint="Preset by role — fine-tune if needed.">
         <div className="grid grid-2" style={{ gap: 8 }}>
           {(data.managerPermissions ?? []).map((perm: string) => (
             <label key={perm} className="row small">
@@ -3183,12 +3516,21 @@ function Managers({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
       {(data.managers ?? []).length === 0 ? <Empty title="No managers yet." body="Tap + Invite manager to add support staff." /> : (data.managers as R[]).slice(page * 10, page * 10 + 10).map((m: R) => {
         let perms: string[] = [];
         try { perms = JSON.parse(m.permissions || "[]"); } catch { perms = []; }
+        const art = MANAGER_ROLE_ART[String(m.role || "agent").toLowerCase()] ?? MANAGER_ROLE_ART.agent;
         return (<div key={m.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "11px 0" }}>
-          <div><strong>{m.email}</strong> <StatusChip status={m.status} />
-            <div className="small muted">{m.role} · {perms.join(", ") || "no permissions"}</div></div>
+          <div className="row" style={{ gap: 10 }}>
+            <span className="social-badge" style={{ background: art.color, width: 38, height: 38 }} aria-hidden>
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d={art.path} /></svg></span>
+            <span><strong>{m.email}</strong> <StatusChip status={m.status} />
+              <span className="small muted" style={{ display: "block" }}>
+                {roles[String(m.role || "").toLowerCase()]?.label ?? m.role} · {perms.join(", ") || "no permissions"}</span></span>
+          </div>
           <div className="row">
-            <button className="btn btn-sm" onClick={() => { setForm({ email: m.email, role: m.role, permissions: perms }); setEditTick((x) => x + 1); }}>Edit</button>
-            <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Remove manager ${m.email}?`).then(ok => { if (ok) void act({ action: "a.manager-delete", managerId: m.id }, "Manager removed."); })}>Remove</button>
+            <button className="btn btn-sm" onClick={() => {
+              setForm({ email: m.email, role: roles[String(m.role || "").toLowerCase()] ? String(m.role).toLowerCase() : "agent",
+                permissions: perms, panelIds: [data.tenant.id] });
+              setEditTick((x) => x + 1); }}>Edit</button>
+            <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Remove manager ${m.email} from this panel?`).then(ok => { if (ok) void act({ action: "a.manager-delete", managerId: m.id }, "Manager removed."); })}>Remove</button>
           </div>
         </div>);
       })}
@@ -3536,47 +3878,6 @@ function Popups({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
   </div>);
 }
 
-function ChildPanelsAdmin({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
-  const t = data.tenant;
-  const [form, setForm] = useState({ enabled: Boolean(t.child_panel_enabled), price: String(Number(t.child_panel_price ?? 25)),
-    markupPct: String(Number(t.child_panel_markup_pct ?? 20)) });
-  const [page, setPage] = useState(0);
-  return (<div style={{ display: "grid", gap: 16 }}>
-    <PageHead title="Child Panels" desc="Sell working sub-panels to your customers." />
-    <Collapsible title="Child panel pricing" summary={form.enabled ? `$${form.price} · ${form.markupPct}% markup` : "Disabled"}>
-    <form onSubmit={async (e) => {
-      e.preventDefault();
-      try { await run({ action: "a.child-settings", ...form, price: Number(form.price),
-        commissionPct: 0, markupPct: Number(form.markupPct) }, "Child panel settings saved."); }
-      catch (ex) { err(ex); }
-    }}>
-      <p className="muted small">Customers buy a working sub-panel from their Child Panel tab. Price is deducted from their wallet and credited to you.
-        The child catalogue copies your services at your prices + markup; child orders are fulfilled manually by the child owner unless they connect their own provider.</p>
-      <label className="row" style={{ marginBottom: 14 }}>
-        <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
-        Child panels enabled
-      </label>
-      <div className="grid grid-2">
-        <Field label="Price"><MoneyInput name="price" value={String(form.price ?? "")} onChange={(v) => setForm({ ...form, price: v })} /></Field>
-        <Field label="Catalogue markup %"><input className="input" name="markupPct" inputMode="decimal" value={form.markupPct} onChange={(e) => setForm({ ...form, markupPct: e.target.value })} /></Field>
-      </div>
-      <button className="btn btn-primary">Save child panel settings</button>
-    </form>
-    </Collapsible>
-    <div className="card">
-      <h3 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Sold child panels</h3>
-      {(data.childPanels ?? []).length === 0 ? <Empty title="No child panels sold yet." /> :
-        (data.childPanels as R[]).slice(page * 10, page * 10 + 10).map((c: R) => (
-          <div key={c.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
-            <div><strong>{c.name}</strong><div className="small muted">{c.address} · buyer {c.buyer_email || "—"}</div></div>
-            <div className="row"><StatusChip status={c.status} />
-              <Link className="btn btn-sm" href={`/panel/${c.slug}`}>View</Link></div>
-          </div>))}
-      <Pager page={page} setPage={setPage} total={(data.childPanels ?? []).length} />
-    </div>
-  </div>);
-}
-
 function ServicesSettings({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const { raw, cfg: cfg0 } = readSvcSettings(data.tenant);
   const [cfg, setCfg] = useState<SvcCfg>(cfg0);
@@ -3623,7 +3924,8 @@ function ServicesSettings({ data, run, err }: { data: R; run: Run; err: (e: unkn
           <select className="input" name="priceDisplay" value={cfg.priceDisplay}
             onChange={(e) => setC({ priceDisplay: e.target.value })}>
             <option value="per1000">Per 1000 (standard SMM)</option>
-            <option value="per1">Per 1 (single unit)</option>
+            <option value="per100">Per 100</option>
+            <option value="per10000">Per 10000</option>
           </select>
         </Field>
       </div>
@@ -3724,12 +4026,74 @@ const SYSTEM_PAGES: [string, string, string][] = [
   ["privacy", "Privacy Policy", "We collect only the information needed to run your account and orders.\n\nWrite your privacy policy here — what you collect, why, and how customers can contact you about their data."],
   ["contact", "Contact", "Questions about an order or payment? Contact us and we will reply as soon as we can.\n\nAdd your WhatsApp number, Telegram or support email here."],
 ];
+/** SEO indexing checks + warnings with one-tap optimize fixes. */
+function SeoWarnings({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
+  const t = data.tenant;
+  const pages: R[] = data.pages ?? [];
+  const blog = pages.filter((p) => p.kind === "blog" && p.status === "published");
+  const extra = pages.filter((p) => p.kind !== "blog" && p.status === "published" && p.page_type !== "link");
+  const [busy, setBusy] = useState("");
+  const fix = async (kind: string) => {
+    setBusy(kind);
+    try { const r = await run({ action: "a.seo-optimize", fix: kind }); notify(r.message || "Optimized."); }
+    catch (e) { err(e); } finally { setBusy(""); }
+  };
+  type Warn = { level: "error" | "warn" | "ok"; text: string; fixKind?: string; fixLabel?: string };
+  const warnings: Warn[] = [];
+  const title = String(t.seo_title || "");
+  const desc = String(t.seo_description || "");
+  if (!title) warnings.push({ level: "error", text: "Meta title is empty — Google will invent one. Set a keyword title for your panel.", fixKind: "meta", fixLabel: "Optimize meta" });
+  else if (title.length < 30 || title.length > 60) warnings.push({ level: "warn", text: `Meta title is ${title.length} characters — aim for 30–60 so it is not cut in search results.` });
+  else warnings.push({ level: "ok", text: "Meta title length is good for indexing." });
+  if (!desc) warnings.push({ level: "error", text: "Meta description is empty — search results will show random page text.", fixKind: "meta", fixLabel: "Optimize meta" });
+  else if (desc.length < 70 || desc.length > 160) warnings.push({ level: "warn", text: `Meta description is ${desc.length} characters — aim for 70–160.` });
+  else warnings.push({ level: "ok", text: "Meta description length is good." });
+  if (!String(t.seo_keywords || "").trim()) warnings.push({ level: "warn", text: "No meta keywords set for the panel.", fixKind: "meta", fixLabel: "Add keywords" });
+  if (!t.og_image_url) warnings.push({ level: "warn", text: "No share (OG) image — WhatsApp/Facebook shares will look plain. Upload one in Design → SEO." });
+  else warnings.push({ level: "ok", text: "Share (OG) image is set." });
+  if (!t.hero_title) warnings.push({ level: "warn", text: "Landing hero title is default — a custom title with your main keyword ranks better. Edit in Design → Landing page." });
+  if (blog.length === 0) warnings.push({ level: "warn", text: "No published blog posts — blog posts are how panels get free Google traffic. Publish your first post below." });
+  else {
+    const missingMeta = blog.filter((p) => !p.meta_title || !p.meta_description).length;
+    if (missingMeta) warnings.push({ level: "error", text: `${missingMeta} blog post(s) missing meta title/description.`, fixKind: "blog-meta", fixLabel: "Optimize blog meta" });
+    else warnings.push({ level: "ok", text: `All ${blog.length} blog post(s) have meta title and description.` });
+    const missingCover = blog.filter((p) => !p.cover_url).length;
+    if (missingCover) warnings.push({ level: "warn", text: `${missingCover} blog post(s) have no cover image — posts with images get more clicks.` });
+    const thin = blog.filter((p) => String(p.body || "").trim().length < 300).length;
+    if (thin) warnings.push({ level: "warn", text: `${thin} blog post(s) are very short (under 300 characters) — thin content ranks poorly.` });
+  }
+  const pageMissingMeta = extra.filter((p) => !p.meta_title || !p.meta_description).length;
+  if (pageMissingMeta) warnings.push({ level: "warn", text: `${pageMissingMeta} extra page(s) missing meta title/description.`, fixKind: "page-meta", fixLabel: "Optimize page meta" });
+  const draftCount = pages.filter((p) => p.status === "draft").length;
+  if (draftCount) warnings.push({ level: "warn", text: `${draftCount} draft page/post(s) are not indexed until published.` });
+  warnings.push({ level: "ok", text: "Indexing: published pages and posts are public and crawlable; drafts and hidden/customer-only pages are not listed." });
+  const icon = (level: string) => level === "error" ? "✕" : level === "warn" ? "!" : "✓";
+  const color = (level: string) => level === "error" ? "var(--red)" : level === "warn" ? "var(--amber)" : "var(--green)";
+  return (<section className="card" style={{ display: "grid", gap: 10 }}>
+    <div className="spread"><strong>SEO warnings &amp; indexing checks</strong>
+      <span className="chip">{warnings.filter((w) => w.level !== "ok").length} to fix</span></div>
+    {warnings.map((w, i) => (
+      <div key={i} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "8px 0", alignItems: "center" }}>
+        <span className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+          <span aria-hidden style={{ width: 24, height: 24, borderRadius: "50%", flex: "none",
+            display: "inline-flex", alignItems: "center", justifyContent: "center",
+            border: `2px solid ${color(w.level)}`, color: color(w.level), fontWeight: 800, fontSize: 13 }}>{icon(w.level)}</span>
+          <span className="small">{w.text}</span>
+        </span>
+        {w.fixKind && <BusyBtn busy={busy === w.fixKind} busyLabel="Processing Request" className="btn btn-sm"
+          onClick={() => fix(w.fixKind!)}>{w.fixLabel || "Optimize"}</BusyBtn>}
+      </div>
+    ))}
+  </section>);
+}
+
 function PagesAdmin({ data, run, err, slug, mode, go }: {
   data: R; run: Run; err: (e: unknown) => void; slug: string; mode: "pages" | "blog"; go: (t: string) => void;
 }) {
   const blog = mode === "blog";
   const empty: R = { pageId: "", pageSlug: "", title: "", body: "", status: "published", sort: "0",
-    kind: blog ? "blog" : "page", metaTitle: "", metaDescription: "", excerpt: "", coverUrl: "", showInFooter: !blog };
+    kind: blog ? "blog" : "page", metaTitle: "", metaDescription: "", metaKeywords: "", excerpt: "", coverUrl: "",
+    showInFooter: !blog, pageType: "page", linkUrl: "", visibility: blog ? "hidden" : "footer" };
   const [form, setForm] = useState<R>(empty);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -3744,7 +4108,9 @@ function PagesAdmin({ data, run, err, slug, mode, go }: {
     setForm({ pageId: p.id, pageSlug: p.slug, title: p.title, body: p.body || "", status: p.status || "published",
       sort: String(p.sort ?? 0), kind: p.kind || (blog ? "blog" : "page"),
       metaTitle: p.meta_title || "", metaDescription: p.meta_description || "",
-      excerpt: p.excerpt || "", coverUrl: p.cover_url || "",
+      excerpt: p.excerpt || "", coverUrl: p.cover_url || "", metaKeywords: p.meta_keywords || "",
+      pageType: p.page_type || "page", linkUrl: p.link_url || "",
+      visibility: p.visibility || (p.show_in_footer ? "footer" : "hidden"),
       showInFooter: p.show_in_footer == null ? !blog : Boolean(p.show_in_footer) });
     setOpen(true);
   };
@@ -3754,6 +4120,7 @@ function PagesAdmin({ data, run, err, slug, mode, go }: {
       desc={blog ? "Blog posts that bring Google traffic to your panel. Each post has its own meta title and description."
         : "Custom pages like refund policy, plus your Terms, Privacy and Contact pages — shown in the landing footer."}
       action={<button type="button" className="btn btn-primary" onClick={openAdd}>{blog ? "+ New blog post" : "+ Create page"}</button>} />
+    {blog && <SeoWarnings data={data} run={run} err={err} />}
     {blog && <Collapsible title="Meta settings (SEO)" summary={t.seo_title || "Smart defaults from panel name"}>
       <div style={{ display: "grid", gap: 8 }}>
         <div className="small"><span className="muted">Meta title:</span> <strong>{t.seo_title || `${t.name} — Cheap SMM Panel | Followers, Likes, Views`}</strong></div>
@@ -3788,15 +4155,18 @@ function PagesAdmin({ data, run, err, slug, mode, go }: {
               {blog && p.cover_url && <img src={p.cover_url} alt="" style={{ width: 56, height: 40, objectFit: "cover", borderRadius: 8 }} />}
               <div><strong>{p.title}</strong> <StatusChip status={p.status} />
                 {!blog && <span className="chip" style={{ marginLeft: 6 }}>{p.kind === "system" ? "system" : "custom"}</span>}
-                {!blog && Boolean(p.show_in_footer) && <span className="chip" style={{ marginLeft: 6 }}>in footer</span>}
-                <div className="small muted">/page/{p.slug}</div>
+                {!blog && <span className="chip" style={{ marginLeft: 6 }}>{p.page_type === "link" ? "link" : "page"}</span>}
+                {!blog && <span className="chip" style={{ marginLeft: 6 }}>{p.visibility || (p.show_in_footer ? "footer" : "hidden")}</span>}
+                <div className="small muted">{p.page_type === "link" ? p.link_url : `/page/${p.slug}`}</div>
                 {blog && p.excerpt && <div className="small muted">{String(p.excerpt).slice(0, 140)}</div>}
                 {blog && (p.meta_title || p.meta_description) &&
                   <div className="small muted">Meta: {p.meta_title || "—"}</div>}
               </div>
             </div>
             <div className="row">
-              <Link className="btn btn-sm" href={`/panel/${slug}/page/${p.slug}`}>Open</Link>
+              {p.page_type === "link"
+                ? <a className="btn btn-sm" href={p.link_url} target="_blank" rel="noreferrer">Open link</a>
+                : <Link className="btn btn-sm" href={`/panel/${slug}/page/${p.slug}`}>Open</Link>}
               <button type="button" className="btn btn-sm" onClick={() => openEdit(p)}>Edit</button>
               {p.kind !== "system" && <button type="button" className="btn btn-sm btn-danger"
                 onClick={() => void askConfirm(`Delete “${p.title}”?`).then((ok) => { if (ok) void act({ action: "a.page-delete", pageId: p.id }, blog ? "Blog post deleted." : "Page deleted."); })}>Delete</button>}
@@ -3812,9 +4182,11 @@ function PagesAdmin({ data, run, err, slug, mode, go }: {
         const payload: R = { action: "a.page-save", pageId: form.pageId,
           pageSlug: slugify(form.pageSlug || form.title), title: form.title.trim(), body: form.body,
           status: form.status, sort: Number(form.sort) || 0, kind: blog ? "blog" : form.kind,
-          metaTitle: form.metaTitle, metaDescription: form.metaDescription,
+          metaTitle: form.metaTitle, metaDescription: form.metaDescription, metaKeywords: form.metaKeywords,
           excerpt: blog ? form.excerpt : "", coverUrl: blog ? form.coverUrl : "",
-          showInFooter: blog ? false : Boolean(form.showInFooter) };
+          pageType: blog ? "page" : form.pageType, linkUrl: blog ? "" : form.linkUrl,
+          visibility: blog ? "hidden" : form.visibility,
+          showInFooter: blog ? false : form.visibility === "footer" };
         if (await act(payload, blog ? "Blog post saved." : "Page saved.")) { setForm(empty); setOpen(false); }
       }}>
         <p className="muted small">{blog
@@ -3840,9 +4212,39 @@ function PagesAdmin({ data, run, err, slug, mode, go }: {
           <Field label="Cover image"><ImageUpload slug={slug} kind="cover" value={form.coverUrl}
             onChange={(url) => setForm({ ...form, coverUrl: url })} label="Upload cover" /></Field>
         </>}
-        <Field label="Body (plain text, blank line = new paragraph)">
+        {!blog && <>
+          <Field label="Type">
+            <div className="grid grid-2" style={{ gap: 10 }} role="radiogroup" aria-label="Page type">
+              {([["page", "Page", "Content page on your panel"], ["link", "Link", "Opens an external URL"]] as const).map(([type, label, hint]) => (
+                <button key={type} type="button" role="radio" aria-checked={form.pageType === type}
+                  className="int-card" style={form.pageType === type ? { outline: "2px solid var(--accent, #2563eb)" } : undefined}
+                  onClick={() => setForm({ ...form, pageType: type })}>
+                  <strong>{label}</strong><span className="small muted">{hint}</span>
+                </button>
+              ))}
+            </div></Field>
+          {form.pageType === "link" && <Field label="Link URL">
+            <input className="input" name="linkUrl" spellCheck={false} required value={form.linkUrl}
+              onChange={(e) => setForm({ ...form, linkUrl: e.target.value })} placeholder="https://example.com/…" /></Field>}
+          <Field label="Visibility">
+            <select className="input" name="visibility" value={form.visibility}
+              onChange={(e) => setForm({ ...form, visibility: e.target.value })}>
+              <option value="footer">Show in footer (landing + panel)</option>
+              <option value="sidebar">Show in customer sidebar menu</option>
+              <option value="customers">Only for logged-in customers</option>
+              <option value="hidden">Hidden (direct link only)</option>
+            </select></Field>
+        </>}
+        {(blog || form.pageType !== "link") && <Field label="Content"
+          hint="Blank line = new paragraph. **bold**, ## heading, - list item and [text](https://…) links work.">
+          <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+            {([["Bold", "**text**"], ["Heading", "\n## Heading\n"], ["List item", "\n- Item"], ["Link", "[text](https://example.com)"]] as const).map(([label, insert]) => (
+              <button key={label} type="button" className="btn btn-sm"
+                onClick={() => setForm((f: R) => ({ ...f, body: `${f.body || ""}${insert}` }))}>{label}</button>
+            ))}
+          </div>
           <textarea className="input" name="body" rows={9} value={form.body}
-            onChange={(e) => setForm({ ...form, body: e.target.value })} /></Field>
+            onChange={(e) => setForm({ ...form, body: e.target.value })} /></Field>}
         <div className="grid grid-2">
           <Field label="Meta title (Google)"><input className="input" name="metaTitle" value={form.metaTitle}
             onChange={(e) => setForm({ ...form, metaTitle: e.target.value })}
@@ -3853,15 +4255,9 @@ function PagesAdmin({ data, run, err, slug, mode, go }: {
         <Field label="Meta description (Google)"><textarea className="input" name="metaDescription" rows={2}
           value={form.metaDescription} onChange={(e) => setForm({ ...form, metaDescription: e.target.value })}
           placeholder="One or two lines that make people click your result…" /></Field>
-        {!blog && <div className="grid grid-2">
-          <Field label="Page type"><select className="input" name="kind" value={form.kind}
-            onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-            <option value="page">Custom page</option><option value="system">System page</option></select></Field>
-          <label className="row" style={{ alignItems: "center", gap: 10, alignSelf: "end", marginBottom: 14 }}>
-            <input type="checkbox" checked={Boolean(form.showInFooter)}
-              onChange={(e) => setForm({ ...form, showInFooter: e.target.checked })} />
-            <strong>Show in footer</strong></label>
-        </div>}
+        <Field label="Meta keywords (SEO)"><input className="input" name="metaKeywords" value={form.metaKeywords}
+          onChange={(e) => setForm({ ...form, metaKeywords: e.target.value })}
+          placeholder="refund policy, smm panel, terms…" /></Field>
         <button className="btn btn-primary">{blog ? "Save blog post" : "Save page"}</button>
       </form>
     </Modal>}

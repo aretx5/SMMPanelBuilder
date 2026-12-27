@@ -1664,3 +1664,32 @@ pre{background:#111111;color:#f5f5f5}
 .pm-saved-main .field,.pm-saved-main .url-pill{width:100%}
 .pm-saved-actions{justify-content:flex-start;flex-wrap:wrap}
 .pm-saved-actions .btn{flex:0 1 auto}
+
+/* Customer panel: distinct clean classic style (flat, bordered, small radius,
+   no glass/gradient) — scoped so admin and landing keep their own look. */
+.pf-customer{--radius:8px;--shadow:none;--heading-font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.pf-customer .card{box-shadow:none;border-radius:8px}
+.pf-customer .btn{border-radius:6px;box-shadow:none}
+.pf-customer .input,.pf-customer select.input,.pf-customer textarea.input{border-radius:6px}
+.pf-customer .chip{border-radius:6px}
+.pf-customer h1,.pf-customer h2,.pf-customer h3{letter-spacing:0}
+.pf-customer table.tbl th{background:var(--surface2);border-bottom:2px solid var(--line);text-transform:uppercase;font-size:.78rem;letter-spacing:.04em}
+.pf-customer .stat-num{font-variant-numeric:tabular-nums}
+
+/* SocPanel-clean form design across the whole site: flat fields, clear labels,
+   consistent buttons. Applies to admin, customer panel, landing and auth. */
+.input,select.input,textarea.input{min-height:48px;padding:11px 14px;border:1.5px solid var(--line);border-radius:10px;background:var(--surface);transition:border-color .15s,box-shadow .15s}
+.input::placeholder{color:var(--muted);opacity:.75}
+.input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+select.input{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;padding-right:40px}
+label.field{margin-bottom:16px}
+label.field>span:first-child{font-size:.92rem;font-weight:650;margin-bottom:7px}
+label.field>small{font-size:.82rem;margin-top:6px}
+.btn{min-height:46px;padding:10px 20px;border-radius:10px;font-weight:650;box-shadow:none}
+.btn-primary{box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.btn-sm{min-height:38px;padding:6px 14px;border-radius:8px}
+.btn-lg{min-height:54px;border-radius:12px}
+.card{border-radius:14px}
+input[type="checkbox"],input[type="radio"]{width:19px;height:19px;accent-color:var(--accent);flex:none}
+.save-bar{position:sticky;bottom:14px;z-index:20;display:flex;justify-content:flex-end}
+.save-bar .btn{min-height:52px;padding:12px 28px;border-radius:12px}

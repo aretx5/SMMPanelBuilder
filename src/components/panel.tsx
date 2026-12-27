@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard, ShoppingCart, Layers, ListOrdered, Wallet, History, LifeBuoy, UserRound,
   Bell, Copy, Repeat, Code2, Search, ShieldCheck, Zap, BadgePercent, MessageCircle, Send,
-  Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, Store, AtSign, MessagesSquare, ChevronDown,
+  Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, AtSign, MessagesSquare, ChevronDown, FileText,
 } from "lucide-react";
 import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, themeStyle, PopupModal, BusyBtn, Processing, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, PaymentLogo, DisplayCurrencyProvider, useDisplayCurrency, PasswordField, CopyField, SearchField, FundsSheet, MoneyInput, type R } from "./ui";
 import { CURRENCIES, themeBySlug } from "@/lib/themes";
@@ -88,6 +88,9 @@ type SvcSettings = {
   priceDisplay: string; showPopularBadge: boolean; popularServiceIds: string[];
   avgTimeEnabled: boolean; fastOrderEnabled: boolean; affiliateEnabled: boolean;
   top10Enabled: boolean; displayCurrencies: string[]; darkLogoUrl: string;
+  top10Sort: string; top10PrizesEnabled: boolean; top10Prizes: number[];
+  affiliateWithdrawEnabled: boolean; affiliateMinWithdrawal: number;
+  affiliatePayoutSystems: string[]; affiliatePromoMaterials: { title: string; body: string }[];
 };
 function svcSettings(tenant: R): SvcSettings {
   let raw: R = tenant?.service_settings ?? tenant?.serviceSettings ?? {};
@@ -117,7 +120,19 @@ function svcSettings(tenant: R): SvcSettings {
     avgTimeEnabled: bool(["avgTimeEnabled", "showAvgCompletion", "show_avg_completion", "avgCompletion"], true),
     fastOrderEnabled: bool(["fastOrderEnabled", "fast_order_enabled"], false),
     affiliateEnabled: bool(["affiliateEnabled", "affiliate_enabled"], true),
+    affiliateWithdrawEnabled: bool(["affiliateWithdrawEnabled", "affiliate_withdraw_enabled"], true),
+    affiliateMinWithdrawal: Math.max(0, Number(raw.affiliateMinWithdrawal ?? raw.affiliate_min_withdrawal ?? 5) || 0),
+    affiliatePayoutSystems: list(["affiliatePayoutSystems", "affiliate_payout_systems"]).map(String).filter(Boolean).length
+      ? list(["affiliatePayoutSystems", "affiliate_payout_systems"]).map(String).filter(Boolean)
+      : ["Panel balance", "Bank transfer", "PayPal", "Crypto (USDT)"],
+    affiliatePromoMaterials: (Array.isArray(raw.affiliatePromoMaterials) ? raw.affiliatePromoMaterials : [])
+      .map((m: R) => ({ title: String(m?.title ?? ""), body: String(m?.body ?? "") }))
+      .filter((m: { title: string; body: string }) => m.title || m.body),
     top10Enabled: bool(["top10Enabled", "top10_enabled", "topTenEnabled"], false),
+    top10Sort: ["payments", "spent", "orders"].includes(String(raw.top10Sort)) ? String(raw.top10Sort) : "payments",
+    top10PrizesEnabled: bool(["top10PrizesEnabled", "top10_prizes_enabled"], false),
+    top10Prizes: [0, 1, 2, 3, 4].map((i) =>
+      Math.max(0, Number((Array.isArray(raw.top10Prizes) ? raw.top10Prizes : [])[i]) || 0)),
     displayCurrencies: [...new Set(["USD", ...list(["displayCurrencies", "display_currencies"]).map(String)])],
     darkLogoUrl: String(raw.darkLogoUrl ?? raw.dark_logo_url ?? ""),
     priceDisplay: ["per100", "per10000"].includes(priceDisplay) ? priceDisplay : "per1000",
@@ -228,7 +243,36 @@ function Integrations({ tenant }: { tenant: R }) {
   </>);
 }
 
-function AuthForm({ slug, tenant, compact = false, initialMode = "signup", redirectTo }: { slug: string; tenant: R; compact?: boolean; initialMode?: "login" | "signup"; redirectTo?: string }) {
+function SocialLogin({ slug, tenant }: { slug: string; tenant: R }) {
+  const providers: R[] = tenant.oauth_providers ?? [];
+  const telegram = providers.find((x) => x.provider === "telegram");
+  const tgRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!telegram?.botUsername || !tgRef.current) return;
+    const script = document.createElement("script");
+    script.src = "https://telegram.org/js/telegram-widget.js?22";
+    script.async = true;
+    script.setAttribute("data-telegram-login", String(telegram.botUsername));
+    script.setAttribute("data-size", "large");
+    script.setAttribute("data-radius", "10");
+    script.setAttribute("data-auth-url", `/api/oauth/telegram/callback/${slug}`);
+    script.setAttribute("data-request-access", "write");
+    tgRef.current.replaceChildren(script);
+  }, [slug, telegram?.botUsername]);
+  if (!providers.length) return null;
+  return (<div style={{ display: "grid", gap: 10, marginTop: 16 }}>
+    <div className="row small muted" style={{ gap: 10, alignItems: "center" }}>
+      <span style={{ flex: 1, borderTop: "1px solid var(--line)" }} />or continue with
+      <span style={{ flex: 1, borderTop: "1px solid var(--line)" }} /></div>
+    {providers.filter((x) => x.provider !== "telegram").map((x) => (
+      <a key={x.provider} className="btn" style={{ width: "100%", minHeight: 48, gap: 10 }}
+        href={`/api/oauth/${x.provider}/start/${slug}`}>
+        <SocialBadge name={x.label} size={26} /> Continue with {x.label}</a>
+    ))}
+    {telegram && <div ref={tgRef} style={{ display: "flex", justifyContent: "center", minHeight: 40 }} />}
+  </div>);
+}
+function AuthForm({ slug, tenant, compact = false, initialMode = "signup", redirectTo, formId = "join" }: { slug: string; tenant: R; compact?: boolean; initialMode?: "login" | "signup"; redirectTo?: string; formId?: string }) {
   const { err, node } = useMsg();
   const [mode, setMode] = useState<"login" | "signup">(initialMode);
   const [form, setForm] = useState({ name: "", email: "", password: "", ref: "", totpCode: "" });
@@ -237,7 +281,7 @@ function AuthForm({ slug, tenant, compact = false, initialMode = "signup", redir
   const fields = regFields(tenant);
   const [busy, setBusy] = useState(false);
   return (
-    <form className="card" id="join" onSubmit={async (e) => {
+    <form className="card" id={formId} onSubmit={async (e) => {
       e.preventDefault(); setBusy(true);
       try {
         if (challenge) { await api("/api/auth/login", { slug, challenge, totpCode: form.totpCode }); if (redirectTo) location.href = redirectTo; else location.reload(); return; }
@@ -252,6 +296,8 @@ function AuthForm({ slug, tenant, compact = false, initialMode = "signup", redir
       <h2 style={{ fontSize: "1.4rem", marginBottom: 4 }}>{challenge ? "Two-factor authentication" : mode === "signup" ? `Join ${tenant.name}` : "Welcome back"}</h2>
       <p className="muted small" style={{ marginTop: 0 }}>{challenge ? "Enter the 6-digit code from your authenticator app to finish logging in." : mode === "signup" ? "Free account. Add funds and order in minutes." : "Log in to your balance and orders."}</p>
       {node}
+      {typeof location !== "undefined" && new URLSearchParams(location.search).get("oauth_error") &&
+        <div className="toast toast-err" role="alert">{new URLSearchParams(location.search).get("oauth_error")}</div>}
       {challenge && <>
         <Field label="Authenticator code"><input className="input" name="totpCode" inputMode="numeric" autoComplete="one-time-code" required autoFocus value={form.totpCode} onChange={(e) => setForm({ ...form, totpCode: e.target.value })} placeholder="123456…" /></Field>
         <BusyBtn busy={busy} busyLabel="Processing Request" className="btn btn-primary btn-lg">Verify & log in</BusyBtn>
@@ -316,6 +362,7 @@ function AuthForm({ slug, tenant, compact = false, initialMode = "signup", redir
           : <>New here? <button type="button" className="btn btn-sm" onClick={() => setMode("signup")}>Register free</button></>}
       </p>
       {slug === "demo" && <p className="small muted" style={{ textAlign: "center" }}>Demo customer: <code>customer@demo.local</code> / <code>Customer123!</code></p>}
+      <SocialLogin slug={slug} tenant={tenant} />
       </>}
     </form>
   );
@@ -449,8 +496,10 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
   const theme = themeBySlug(tenant.theme);
   const cfg = svcSettings(tenant);
   const blogPosts = pages.filter((pg) => pg.kind === "blog");
-  const footerPages = pages.filter((pg) => pg.show_in_footer !== false);
+  const footerPages = pages.filter((pg) => (pg.visibility || (pg.show_in_footer !== false ? "footer" : "hidden")) === "footer");
   const layout = tenant.landing_layout || theme.landing;
+  const lt: R = tenant.landing_text ?? {};
+  const ltText = (k: string, dflt: string) => String(lt[k] ?? "").trim() || dflt;
   const title = tenant.hero_title || `Grow your accounts with ${tenant.name}`;
   const subtitle = tenant.hero_subtitle || "Followers, likes and views at honest prices. Register, add funds, and order in minutes.";
   let faq: { q: string; a: string }[] = [];
@@ -484,9 +533,9 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
   );
   const why = (
     <div className="grid grid-3">
-      {[[Zap, "Fast automatic start", "Orders submit instantly and statuses update in your dashboard. Drip-feed available for natural growth."],
-        [ShieldCheck, "Refund protection", "Canceled or partial orders refund to your wallet automatically — exactly once, with a full ledger."],
-        [BadgePercent, "Honest prices", "Real per-1000 prices shown before you register. Coupons and deposit bonuses when available."]].map(([Icon, t, b]) => (
+      {[[Zap, ltText("feature1Title", "Fast automatic start"), ltText("feature1Body", "Orders submit instantly and statuses update in your dashboard. Drip-feed available for natural growth.")],
+        [ShieldCheck, ltText("feature2Title", "Refund protection"), ltText("feature2Body", "Canceled or partial orders refund to your wallet automatically — exactly once, with a full ledger.")],
+        [BadgePercent, ltText("feature3Title", "Honest prices"), ltText("feature3Body", "Real per-1000 prices shown before you register. Coupons and deposit bonuses when available.")]].map(([Icon, t, b]) => (
         <article key={String(t)} className="card"><span className="feature-ic"><Icon size={20} aria-hidden /></span>
           <h3 style={{ margin: "12px 0 6px", fontSize: "1.12rem" }}>{String(t)}</h3>
           <p className="muted" style={{ margin: 0 }}>{String(b)}</p></article>
@@ -495,12 +544,12 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
   );
   const heroCopy = (centered = false) => (
     <div style={centered ? { textAlign: "center" } : undefined}>
-      <span className="eyebrow"><Star size={14} aria-hidden /> {tenant.address}</span>
+      {String(lt.topText ?? "").trim() && <p className="small muted" style={{ margin: 0, fontWeight: 700 }}>{String(lt.topText).trim()}</p>}
       <h1 style={{ marginTop: 16 }}>{title}</h1>
       <p className="lead" style={{ fontSize: "1.13rem", color: "var(--muted)", maxWidth: "54ch", marginInline: centered ? "auto" : undefined }}>{subtitle}</p>
       <div className="row" style={{ marginTop: 20, justifyContent: centered ? "center" : undefined }}>
-        <a className="btn btn-primary btn-lg" href="#join">Register free <ArrowRight size={17} aria-hidden /></a>
-        <a className="btn btn-lg" href="#services">See prices</a>
+        <a className="btn btn-primary btn-lg" href="#join">{ltText("ctaText", "Register free")} <ArrowRight size={17} aria-hidden /></a>
+        <a className="btn btn-lg" href="#services">{ltText("secondaryCtaText", "See prices")}</a>
       </div>
       <div className="row small muted" style={{ marginTop: 16, gap: 16, justifyContent: centered ? "center" : undefined }}>
         <span className="tick"><Check size={15} aria-hidden /> Secure payments</span>
@@ -518,7 +567,7 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
     <header className="header"><div className="wrap-wide header-in">
       <Logo name={tenant.logo_text || tenant.name} href={`/panel/${slug}`} mark={tenant.name} logoUrl={panelLogoUrl(tenant)} />
       <nav className="nav-links" aria-label="Panel">
-        <a href="#services">Services</a><a href="#why">Why us</a>{blogPosts.length > 0 && <a href="#blog">Blog</a>}<a href="#faq">FAQ</a>
+        <a href="#services">Services</a><a href="#why">Why us</a>{blogPosts.length > 0 && <a href="#blog">Blog</a>}<a href="#faq">FAQ</a><a href="#join">Join</a>
         {tenant.whatsapp && <a href={`https://wa.me/${String(tenant.whatsapp).replace(/[^0-9]/g, "")}`} target="_blank" rel="noreferrer">WhatsApp</a>}
       </nav>
       <div style={{ marginInlineStart: "auto" }} className="row">
@@ -534,10 +583,10 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
       {layout === "centered" && <>
         <section className="land-hero land-centered"><div className="wrap" style={{ maxWidth: 900 }}>
           {heroCopy(true)}
-          <div style={{ maxWidth: 460, margin: "34px auto 0", textAlign: "start" }}><AuthForm slug={slug} tenant={tenant} /></div>
+          <div style={{ maxWidth: 460, margin: "34px auto 0", textAlign: "start" }}><AuthForm slug={slug} tenant={tenant} formId="join-hero" /></div>
         </div></section>
         <section className="section" style={{ paddingTop: 6 }}><div className="wrap-wide">{statRow}
-          <h2 style={{ margin: "36px 0 18px" }}>Popular services</h2><ServiceCards services={services} cfg={cfg} /></div></section>
+          <h2 style={{ margin: "36px 0 18px" }}>{ltText("servicesHeading", "Popular services")}</h2><ServiceCards services={services} cfg={cfg} /></div></section>
       </>}
       {layout === "shop" && <>
         <section className="land-hero" style={{ paddingBottom: 26 }}><div className="wrap-wide">{heroCopy()}</div></section>
@@ -546,23 +595,23 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
           <ServiceCards services={services} limit={12} cfg={cfg} />
           <div className="grid grid-2" style={{ marginTop: 26, alignItems: "start" }}>
             <div>{statRow}<div style={{ height: 16 }} />{why}</div>
-            <AuthForm slug={slug} tenant={tenant} />
+            <AuthForm slug={slug} tenant={tenant} formId="join-hero" />
           </div>
         </div></section>
       </>}
       {layout === "bold" && <>
         <section className="land-hero land-bold"><div className="wrap-wide grid grid-2" style={{ alignItems: "center", gap: 34 }}>
           <div>
-            <span className="eyebrow"><Zap size={14} aria-hidden /> {tenant.address}</span>
+            {String(lt.topText ?? "").trim() && <p className="small muted" style={{ margin: 0, fontWeight: 700 }}>{String(lt.topText).trim()}</p>}
             <h1 style={{ marginTop: 16 }}>{title}</h1>
             <p className="lead" style={{ fontSize: "1.15rem" }}>{subtitle}</p>
             
             <div className="row" style={{ marginTop: 22 }}>
-              <a className="btn btn-primary btn-lg" href="#join">Register free</a>
-              <a className="btn btn-lg" href="#services">See prices</a>
+              <a className="btn btn-primary btn-lg" href="#join">{ltText("ctaText", "Register free")}</a>
+              <a className="btn btn-lg" href="#services">{ltText("secondaryCtaText", "See prices")}</a>
             </div>
           </div>
-          <AuthForm slug={slug} tenant={tenant} />
+          <AuthForm slug={slug} tenant={tenant} formId="join-hero" />
         </div></section>
         <section className="section"><div className="wrap-wide">{statRow}
           <h2 style={{ margin: "36px 0 18px" }}>Best sellers</h2><ServiceCards services={services} limit={6} cfg={cfg} /></div></section>
@@ -571,22 +620,22 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
         <section className="land-hero"><div className="wrap" style={{ maxWidth: 860 }}>
           {heroCopy()}
           <div style={{ marginTop: 30 }}><PriceTable services={services} cfg={cfg} /></div>
-          <div style={{ maxWidth: 480, marginTop: 26 }}><AuthForm slug={slug} tenant={tenant} /></div>
+          <div style={{ maxWidth: 480, marginTop: 26 }}><AuthForm slug={slug} tenant={tenant} formId="join-hero" /></div>
         </div></section>
       </>}
       {layout === "split" && <>
         <section className="land-hero"><div className="wrap-wide grid grid-2" style={{ alignItems: "start", gap: 30 }}>
           <div>{heroCopy()}<div style={{ height: 22 }} /><PriceTable services={services} cfg={cfg} /></div>
-          <div style={{ display: "grid", gap: 16 }}><AuthForm slug={slug} tenant={tenant} />{statRow}</div>
+          <div style={{ display: "grid", gap: 16 }}><AuthForm slug={slug} tenant={tenant} formId="join-hero" />{statRow}</div>
         </div></section>
       </>}
       {(layout === "classic" || !["centered", "shop", "bold", "minimal", "split"].includes(layout)) && <>
         <section className="land-hero"><div className="wrap-wide grid grid-2" style={{ alignItems: "start", gap: 34 }}>
           <div>{heroCopy()}<div style={{ height: 24 }} />{statRow}</div>
-          <AuthForm slug={slug} tenant={tenant} />
+          <AuthForm slug={slug} tenant={tenant} formId="join-hero" />
         </div></section>
         <section className="section" style={{ paddingTop: 6 }}><div className="wrap-wide">
-          <h2 style={{ marginBottom: 18 }}>Popular services</h2><ServiceCards services={services} limit={6} cfg={cfg} />
+          <h2 style={{ marginBottom: 18 }}>{ltText("servicesHeading", "Popular services")}</h2><ServiceCards services={services} limit={6} cfg={cfg} />
         </div></section>
       </>}
 
@@ -594,7 +643,7 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
         <section className="section" style={{ paddingTop: 6 }}><div className="wrap-wide"><PriceTable services={services} cfg={cfg} /></div></section>
       )}
       <section className="section" id="why" style={{ paddingTop: 6 }}><div className="wrap-wide">
-        <h2 style={{ marginBottom: 18 }}>Why order from {tenant.name}?</h2>{why}
+        <h2 style={{ marginBottom: 18 }}>{ltText("whyHeading", `Why order from ${tenant.name}?`)}</h2>{why}
         {paymentMethods.length > 0 && (
           <div className="card" style={{ marginTop: 20 }}>
             <div className="spread"><div><h3 style={{ fontSize: "1.25rem" }}>Pay the way you already pay</h3>
@@ -607,16 +656,6 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
       {tenant.guest_order_enabled && (
         <section className="section" id="fast-order" style={{ paddingTop: 6 }}><div className="wrap-wide">
           <GuestOrder slug={slug} tenant={tenant} services={services} paymentMethods={paymentMethods} />
-        </div></section>
-      )}
-      {tenant.child_panel_enabled && (
-        <section className="section" style={{ paddingTop: 6 }}><div className="wrap-wide">
-          <div className="card spread">
-            <div><h2 style={{ fontSize: "1.45rem" }}>Start your own child panel</h2>
-              <p className="muted" style={{ margin: "6px 0 0" }}>Buy a ready sub-panel for {money(tenant.child_panel_price)} with this catalogue copied at +{Number(tenant.child_panel_markup_pct ?? 0)}%.
-                Register, add funds, then open the Child Panel tab.</p></div>
-            <a className="btn btn-primary btn-lg" href="#join">Get my child panel</a>
-          </div>
         </div></section>
       )}
       {blogPosts.length > 0 && (
@@ -635,8 +674,22 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
           </div>
         </div></section>
       )}
+      <section className="section" id="join" style={{ paddingTop: 6 }}><div className="wrap" style={{ maxWidth: 860 }}>
+        <div className="grid grid-2" style={{ alignItems: "center", gap: 30 }}>
+          <div>
+            <h2 style={{ margin: "0 0 10px" }}>Create your account</h2>
+            <p className="muted" style={{ margin: 0 }}>Register free, add funds and place your first order in minutes.
+              Already registered? Log in to your balance and orders.</p>
+            <div className="row" style={{ marginTop: 18 }}>
+              <Link className="btn btn-primary" href={`/panel/${slug}/signup`}>Register page</Link>
+              <Link className="btn" href={`/panel/${slug}/login`}>Log in page</Link>
+            </div>
+          </div>
+          <AuthForm slug={slug} tenant={tenant} formId="join-form" />
+        </div>
+      </div></section>
       <section className="section" id="faq" style={{ paddingTop: 6 }}><div className="wrap" style={{ maxWidth: 860 }}>
-        <h2 style={{ marginBottom: 18 }}>Frequently asked questions</h2>
+        <h2 style={{ marginBottom: 18 }}>{ltText("faqHeading", "Frequently asked questions")}</h2>
         <div style={{ display: "grid", gap: 12 }}>
           {faq.map((f) => <details key={f.q} className="faq"><summary>{f.q}<span aria-hidden>+</span></summary><p className="muted" style={{ margin: 0 }}>{f.a}</p></details>)}
         </div>
@@ -649,7 +702,9 @@ function PublicPanel({ slug, tenant, services, stats, categories, paymentMethods
         {socials.map(([Icon, label, href]) => (
           <a key={label} className="btn btn-sm" href={href} target="_blank" rel="noreferrer" aria-label={label}><Icon size={16} aria-hidden /> {label}</a>
         ))}
-        {footerPages.map((pg) => <Link key={pg.id} className="btn btn-sm" href={`/panel/${slug}/page/${pg.slug}`}>{pg.title}</Link>)}
+        {footerPages.map((pg) => pg.page_type === "link"
+          ? <a key={pg.id} className="btn btn-sm" href={pg.link_url} target="_blank" rel="noreferrer">{pg.title}</a>
+          : <Link key={pg.id} className="btn btn-sm" href={`/panel/${slug}/page/${pg.slug}`}>{pg.title}</Link>)}
         {!footerPages.some((pg) => pg.slug === "terms") && <Link className="btn btn-sm" href="/legal/terms">Terms</Link>}
         <Link className="btn btn-sm" href={`/panel/${slug}/admin`}>Panel admin</Link>
       </div>
@@ -726,15 +781,19 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
     { key: "history", label: "History", icon: <History size={18} aria-hidden /> },
     ...(cfg.apiEnabled ? [{ key: "api", label: "API", icon: <Code2 size={18} aria-hidden /> }] : []),
     ...(cfg.affiliateEnabled ? [{ key: "affiliate", label: "Affiliate", icon: <Users size={18} aria-hidden />, group: "Grow" }] : []),
-    { key: "child", label: "Child Panel", icon: <Store size={18} aria-hidden /> },
     ...((data.pages ?? []).some((pg: R) => pg.kind === "blog")
       ? [{ key: "blog", label: "Blog", icon: <Layers size={18} aria-hidden /> }] : []),
+    ...(data.pages ?? []).filter((pg: R) => pg.visibility === "sidebar" && pg.kind !== "blog")
+      .map((pg: R) => ({ key: `page:${pg.slug}`, label: pg.title, icon: <FileText size={18} aria-hidden />, group: "Pages" })),
     { key: "tickets", label: "Support", icon: <LifeBuoy size={18} aria-hidden />, group: "Account", bottom: true, badge: openTickets },
     { key: "account", label: "Settings", icon: <UserRound size={18} aria-hidden />, bottom: true },
   ];
   const unread = Number(poll?.unread ?? poll?.unreadCount ?? (data.notifications ?? []).filter((n: R) => !n.is_read).length);
   const activeTab = nav.some((n) => n.key === tab) || (tab === "fast" && cfg.fastOrderEnabled) ? tab : "dashboard";
+  const sidebarPage = activeTab.startsWith("page:")
+    ? (data.pages ?? []).find((pg: R) => pg.slug === activeTab.slice(5)) : null;
   return (
+    <div className="pf-customer">
     <Shell title={tenant.name} subtitle={`Welcome, ${user.name} · ${tenant.address}`} logoutSlug={slug}
       tenant={{ ...tenant, logo_url: cfg.darkLogoUrl && typeof document !== "undefined" && document.documentElement.dataset.theme === "dark" ? cfg.darkLogoUrl : tenant.logo_url }}
       balance={money(liveBalance)} onBalancePlus={() => setFundsSheet(true)}
@@ -753,17 +812,25 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
       {activeTab === "api" && <ApiTab data={data} run={run} err={err} ok={ok} slug={slug} />}
       {activeTab === "orders" && <Orders data={data} run={run} err={err} ok={ok} />}
       {activeTab === "services" && <Services data={data} go={setTab} run={run} err={err} />}
-      {activeTab === "affiliate" && <Affiliate data={data} slug={slug} />}
-      {activeTab === "child" && <ChildPanelTab data={data} run={run} err={err} ok={ok} />}
+      {activeTab === "affiliate" && cfg.affiliateEnabled && <Affiliate data={data} slug={slug} run={run} err={err} ok={ok} />}
       {activeTab === "funds" && <Funds data={{ ...data, tenant, balance: liveBalance }} run={run} err={err} />}
       {activeTab === "history" && <HistoryView data={data} />}
       {activeTab === "tickets" && <Tickets data={data} run={run} err={err} />}
       {activeTab === "blog" && <BlogList data={data} slug={slug} />}
+      {sidebarPage && (sidebarPage.page_type === "link"
+        ? <div className="card"><h2 style={{ fontSize: "1.3rem" }}>{sidebarPage.title}</h2>
+            <p className="muted">This opens an external page.</p>
+            <a className="btn btn-primary" href={sidebarPage.link_url} target="_blank" rel="noreferrer">Open {sidebarPage.title}</a></div>
+        : <div className="card"><h2 style={{ fontSize: "1.3rem", marginBottom: 12 }}>{sidebarPage.title}</h2>
+            {String(sidebarPage.body || "").split(/\n{2,}/).filter(Boolean).map((para: string, i: number) => (
+              <p key={i} style={{ whiteSpace: "pre-wrap" }}>{para}</p>))}</div>)}
       {activeTab === "account" && <Account data={data} run={run} err={err} ok={ok} slug={slug} />}
-      {(data.pages ?? []).some((pg: R) => pg.show_in_footer !== false) && (
+      {(data.pages ?? []).some((pg: R) => ["footer", "customers"].includes(pg.visibility || "footer")) && (
         <footer className="row" style={{ marginTop: 22 }}>
-          {(data.pages ?? []).filter((pg: R) => pg.show_in_footer !== false).map((pg: R) => (
-            <Link key={pg.id} className="btn btn-sm" href={`/panel/${slug}/page/${pg.slug}`}>{pg.title}</Link>
+          {(data.pages ?? []).filter((pg: R) => ["footer", "customers"].includes(pg.visibility || "footer")).map((pg: R) => (
+            pg.page_type === "link"
+              ? <a key={pg.id} className="btn btn-sm" href={pg.link_url} target="_blank" rel="noreferrer">{pg.title}</a>
+              : <Link key={pg.id} className="btn btn-sm" href={`/panel/${slug}/page/${pg.slug}`}>{pg.title}</Link>
           ))}
         </footer>
       )}
@@ -775,6 +842,7 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
         }} />
       <Watermark tenant={tenant} />
     </Shell>
+    </div>
   );
 }
 
@@ -805,15 +873,24 @@ function Dashboard({ data, go, run, err, ok }: { data: R; go: (t: string) => voi
   const orders: R[] = data.orders ?? [];
   const byStatus = (st: string) => orders.filter((o) => o.status === st).length;
   return (<div style={{ display: "grid", gap: 16 }}>
-    {myDiscount(data) > 0 && <div className="row"><span className="chip chip-ok">
-      <BadgePercent size={14} aria-hidden /> {myDiscount(data)}% discount on your orders</span></div>}
+    <div className="row" style={{ gap: 8 }}>
+      {data.myStatus && <span className="chip chip-accent">
+        {data.myStatus.icon_url && <img src={data.myStatus.icon_url} alt="" style={{ width: 18, height: 18, objectFit: "contain" }} />}
+        {data.myStatus.name} status{Number(data.myStatus.discount_pct) > 0 ? ` · ${Number(data.myStatus.discount_pct)}% discount` : ""}</span>}
+      {myDiscount(data) > 0 && <span className="chip chip-ok">
+        <BadgePercent size={14} aria-hidden /> {myDiscount(data)}% discount on your orders</span>}
+    </div>
     <div className="grid grid-4">
       <div className="card"><div className="small muted">Balance</div><div className="stat-num">{money(data.balance)}</div>{dc.convertedNote && <div className="small muted">≈ {dc.currency} · converted at live rate</div>}</div>
       <div className="card"><div className="small muted">Total spent</div><div className="stat-num">{money(data.spent)}</div></div>
       <div className="card"><div className="small muted">Orders</div><div className="stat-num">{orders.length}</div>
         <div className="small muted">{byStatus("completed")} completed · {byStatus("pending") + byStatus("processing") + byStatus("in_progress")} active</div></div>
-      <div className="card"><div className="small muted">Referrals</div><div className="stat-num">{data.referrals}</div>
-        <div className="small muted">Your code: <code>{data.user.referral_code}</code></div></div>
+      {cfg.affiliateEnabled
+        ? <div className="card"><div className="small muted">Referrals</div><div className="stat-num">{data.referrals}</div>
+            <div className="small muted">Your code: <code>{data.user.referral_code}</code></div></div>
+        : <div className="card"><div className="small muted">Active orders</div>
+            <div className="stat-num">{byStatus("pending") + byStatus("processing") + byStatus("in_progress")}</div>
+            <div className="small muted">{byStatus("completed")} completed</div></div>}
     </div>
     {(data.guestOrders ?? []).filter((g: R) => g.status === "ready").map((g: R) => (
       <div key={g.id} className="toast toast-ok spread">
@@ -831,14 +908,35 @@ function Dashboard({ data, go, run, err, ok }: { data: R; go: (t: string) => voi
       <button className="btn" onClick={() => go("funds")}>Add funds</button>
       <button className="btn" onClick={() => go("tickets")}>Open a ticket</button>
       {cfg.affiliateEnabled && <button className="btn" onClick={() => go("affiliate")}>Affiliate earnings</button>}
-      {data.tenant.child_panel_enabled && <button className="btn" onClick={() => go("child")}>Child panel</button>}
     </div>
-    {Array.isArray(data.topUsers) && data.topUsers.length > 0 && (
+    {cfg.top10Enabled && Array.isArray(data.topUsers) && data.topUsers.length > 0 && (
       <div className="card"><h2 style={{ fontSize: "1.25rem", marginBottom: 6 }}>Top-10 users</h2>
+        <p className="small muted" style={{ marginTop: 0 }}>
+          Ranked by {cfg.top10Sort === "orders" ? "number of orders" : cfg.top10Sort === "spent" ? "total spent" : "total payments"}.
+          {cfg.top10PrizesEnabled && " Prizes for 1st–5th place shown below."}</p>
         {data.topUsers.slice(0, 10).map((u: R, i: number) => (
           <div key={u.id ?? i} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
-            <span className="row"><span className={`soc-rank${i < 3 ? " top" : ""}`}>{i + 1}</span><strong>{u.name}</strong></span>
-            <span className="small muted tnum">Spent {money(u.spent ?? 0)} · {u.orders ?? 0} orders</span>
+            <span className="row"><span className={`soc-rank${i < 3 ? " top" : ""}`}>{i + 1}</span>
+              <strong>{u.name}{String(u.id) === String(data.user.id) ? " (you)" : ""}</strong>
+              {cfg.top10PrizesEnabled && i < 5 && cfg.top10Prizes[i] > 0 &&
+                <span className="chip chip-accent">Prize {money(cfg.top10Prizes[i])}</span>}</span>
+            <span className="small muted tnum">Payments {money(u.payments ?? 0)} · Spent {money(u.spent ?? 0)} · {u.orders ?? 0} orders</span>
+          </div>))}
+      </div>
+    )}
+    {(data.customerStatuses ?? []).length > 0 && (
+      <div className="card"><h2 style={{ fontSize: "1.25rem", marginBottom: 6 }}>Customer statuses</h2>
+        <p className="small muted" style={{ marginTop: 0 }}>Your status is automatic from total spent
+          ({money(data.mySpent ?? data.spent ?? 0)} so far) and its discount applies on new orders.</p>
+        {(data.customerStatuses as R[]).map((st: R) => (
+          <div key={st.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
+            <span className="row" style={{ gap: 10 }}>
+              {st.icon_url ? <img src={st.icon_url} alt="" style={{ width: 32, height: 32, objectFit: "contain", borderRadius: 8 }} />
+                : <span className="soc-rank top">{String(st.name || "?").slice(0, 1)}</span>}
+              <strong>{st.name}</strong>
+              {data.myStatus?.id === st.id && <span className="chip chip-ok">Your status</span>}</span>
+            <span className="small muted tnum">Expenses {money(st.expenses_from)} – {st.expenses_to === null || st.expenses_to === undefined ? "∞" : money(st.expenses_to)}
+              {Number(st.discount_pct) > 0 ? ` · ${Number(st.discount_pct)}% discount` : ""}</span>
           </div>))}
       </div>
     )}
@@ -965,7 +1063,7 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
         <div className="row" style={{ marginBottom: 14 }} aria-label="Package quantities">
           {packageQuantities.map((q) => (
             <button key={q} type="button" className={`btn btn-sm${Number(qty) === q ? " btn-primary" : ""}`}
-              aria-pressed={Number(qty) === q} onClick={() => setQty(String(q))}>{q.toLocaleString()}</button>
+              aria-pressed={Number(qty) === q} onClick={() => setQty(String(q))}>{q.toLocaleString()}{cfg.showPopularBadge && q === cfg.defaultQuantity ? " ★ Popular" : ""}</button>
           ))}
         </div>
       )}
@@ -1044,7 +1142,7 @@ function FastOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) =>
       {cfg.packagesEnabled && svc?.kind !== "auto" && <div className="row" style={{ marginBottom: 14 }} aria-label="Package quantities">
         {cfg.packageQuantities.map((q) => (
           <button key={q} type="button" className={`btn btn-sm${Number(qty) === q ? " btn-primary" : ""}`}
-            aria-pressed={Number(qty) === q} onClick={() => setQty(String(q))}>{q.toLocaleString()}</button>
+            aria-pressed={Number(qty) === q} onClick={() => setQty(String(q))}>{q.toLocaleString()}{cfg.showPopularBadge && q === cfg.defaultQuantity ? " ★ Popular" : ""}</button>
         ))}
       </div>}
     </>}
@@ -1532,7 +1630,8 @@ function Account({ data, run, err, ok, slug }: { data: R; run: (b: R, m?: string
       </div>
       {dc.convertedNote && <p className="small muted" style={{ marginTop: 0 }}>{dc.convertedNote}</p>}
       <button className="btn btn-outline btn-block" disabled={profileBusy}>{profileBusy ? <Processing /> : "Save profile"}</button>
-      <p className="small muted" style={{ marginTop: 14 }}>Referral code <code>{data.user.referral_code}</code> — share it; friends enter it when registering on this panel. Referrals so far: {data.referrals}.</p>
+      {svcSettings(data.tenant).affiliateEnabled &&
+        <p className="small muted" style={{ marginTop: 14 }}>Referral code <code>{data.user.referral_code}</code> — share it; friends enter it when registering on this panel. Referrals so far: {data.referrals}.</p>}
     </form>
     <form className="card" onSubmit={async (e) => {
         e.preventDefault();
@@ -1819,72 +1918,90 @@ function GuestOrder({ slug, tenant, services, paymentMethods }: { slug: string; 
   </form>);
 }
 
-function Affiliate({ data, slug }: { data: R; slug: string }) {
+function Affiliate({ data, slug, run, err, ok }: { data: R; slug: string;
+  run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void; ok: (t: string) => void }) {
+  const cfg = svcSettings(data.tenant);
   const stats = data.referralStats ?? {};
   const link = typeof location !== "undefined"
     ? `${location.origin}/panel/${slug}?ref=${data.user.referral_code}` : data.user.referral_code;
+  const [form, setForm] = useState({ amount: "", payoutSystem: cfg.affiliatePayoutSystems[0] ?? "Panel balance", details: "" });
+  const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState(0);
+  const withdrawals: R[] = data.affiliateWithdrawals ?? [];
+  const promo = cfg.affiliatePromoMaterials.length ? cfg.affiliatePromoMaterials : [
+    { title: "Short post", body: `Grow your social accounts fast and cheap. Join here: {link}` },
+    { title: "WhatsApp / Telegram message", body: `Assalam o alaikum! Main ${data.tenant.name} use karta hoon followers, likes aur views ke liye — prices bohat kam hain aur orders fast start hote hain. Mere link se join karo: {link}` },
+    { title: "Story / status text", body: `Cheap SMM services, instant start. Register free: {link}` },
+  ];
   return (<div style={{ display: "grid", gap: 16 }}>
-    <div className="grid grid-3">
-      {[["Referrals", stats.referrals ?? data.referrals ?? 0],
-        ["Referral earnings", money(stats.earnings ?? 0)],
+    <div className="grid grid-4">
+      {[[ "Referrals", stats.referrals ?? data.referrals ?? 0],
+        ["Total earnings", money(stats.earnings ?? 0)],
+        ["Affiliate balance", money(data.user.affiliate_balance ?? 0)],
         ["Bonus rate", `${Number(data.tenant.referral_bonus_pct ?? 0)}% of deposits`]].map(([k, v]) => (
         <div key={String(k)} className="card"><div className="small muted">{k}</div><div className="stat-num">{String(v)}</div></div>
       ))}
     </div>
     <div className="card">
       <h2 style={{ fontSize: "1.35rem", marginBottom: 8 }}>Affiliate / referral</h2>
-      <p className="muted">Share your code. Friends enter it when registering on {data.tenant.name}.
+      <p className="muted">Share your link. Friends register with it on {data.tenant.name}.
         {Number(data.tenant.referral_bonus_pct ?? 0) > 0
-          ? ` You earn ${Number(data.tenant.referral_bonus_pct)}% of every approved deposit they make, credited exactly once to your wallet.`
+          ? ` You earn ${Number(data.tenant.referral_bonus_pct)}% of every approved deposit they make, added to your affiliate balance exactly once.`
           : " The panel owner has not enabled a deposit bonus yet; referrals are still tracked here."}</p>
-      <Field label="Your referral code"><div className="row"><code>{data.user.referral_code}</code><CopyBtn text={data.user.referral_code} /></div></Field>
-      <Field label="Share link"><div className="row"><code style={{ overflowWrap: "anywhere" }}>{link}</code><CopyBtn text={link} /></div></Field>
+      <CopyField label="Your referral link" value={link} />
+      <CopyField label="Referral code" value={String(data.user.referral_code ?? "")} />
     </div>
-  </div>);
-}
-
-function ChildPanelTab({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => Promise<R>; err: (e: unknown) => void; ok: (t: string) => void }) {
-  const tenant = data.tenant;
-  const [form, setForm] = useState({ name: "", childSlug: "" });
-  const [busy, setBusy] = useState(false);
-  const [idem, setIdem] = useState(() => newIdem());
-  const owned: R[] = data.childPanels ?? [];
-  const [page, setPage] = useState(0);
-  return (<div style={{ display: "grid", gap: 16 }}>
-    {tenant.child_panel_enabled ? (
+    {cfg.affiliateWithdrawEnabled && (
       <form className="card" onSubmit={async (e) => {
         e.preventDefault(); setBusy(true);
         try {
-          const r = await run({ action: "c.child-panel-buy", name: form.name, childSlug: form.childSlug, idempotencyKey: idem });
-          ok(r.message); setIdem(newIdem()); setForm({ name: "", childSlug: "" });
+          const r = await run({ action: "c.affiliate-withdraw", amount: Number(form.amount),
+            payoutSystem: form.payoutSystem, details: form.details });
+          ok(r.message || "Withdrawal request sent.");
+          setForm({ ...form, amount: "", details: "" });
         } catch (ex) { err(ex); } finally { setBusy(false); }
-      }}>
-        <h2 style={{ fontSize: "1.4rem", marginBottom: 6 }}>Buy your own child panel — {money(tenant.child_panel_price)}</h2>
-        <p className="muted">Deducted from your wallet ({money(data.balance)}). You get a working sub-panel with this catalogue copied at
-          +{Number(tenant.child_panel_markup_pct ?? 0)}%, your own landing page, customers, payments and admin.
-          Set your payment details in the child admin before selling. Child orders are fulfilled by you unless you connect your own provider.</p>
+      }} style={{ display: "grid", gap: 12 }}>
+        <div><h3 style={{ fontSize: "1.2rem", margin: 0 }}>Withdraw affiliate balance</h3>
+          <p className="small muted" style={{ margin: "4px 0 0" }}>
+            Available {money(data.user.affiliate_balance ?? 0)} · minimum {money(cfg.affiliateMinWithdrawal)}.
+            Admin approves each request; Panel balance credits your wallet on approval.</p></div>
         <div className="grid grid-2">
-          <Field label="Panel name"><input className="input" name="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="My SMM Shop…" /></Field>
-          <Field label="Subdomain"><input className="input" name="childSlug" spellCheck={false} required value={form.childSlug}
-            onChange={(e) => setForm({ ...form, childSlug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })} placeholder="myshop…" /></Field>
+          <Field label="Amount ($)"><input className="input" name="amount" inputMode="decimal" required
+            value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></Field>
+          <Field label="Payout system"><select className="input" name="payoutSystem" value={form.payoutSystem}
+            onChange={(e) => setForm({ ...form, payoutSystem: e.target.value })}>
+            {cfg.affiliatePayoutSystems.map((sys) => <option key={sys}>{sys}</option>)}
+          </select></Field>
         </div>
-        <BusyBtn busy={busy} busyLabel="Processing Request">Buy child panel</BusyBtn>
+        {form.payoutSystem !== "Panel balance" && (
+          <Field label="Payout details" hint="Account number / wallet address the admin should pay to.">
+            <input className="input" name="details" required value={form.details}
+              onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="Account / wallet details…" /></Field>
+        )}
+        <BusyBtn busy={busy} busyLabel="Processing Request" className="btn btn-primary">Request withdrawal</BusyBtn>
       </form>
-    ) : (
-      <div className="card"><Empty title="Child panels are not enabled on this panel."
-        body="Ask the panel owner to enable Child Panels in admin if you want to resell." /></div>
     )}
-    <div className="card">
-      <h3 style={{ fontSize: "1.25rem", marginBottom: 10 }}>Your child panels</h3>
-      {owned.length === 0 ? <Empty title="No child panels yet." /> : owned.slice(page * 10, page * 10 + 10).map((c) => (
-        <div key={c.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
-          <div><strong>{c.name}</strong><div className="small muted">{c.address}</div></div>
-          <div className="row"><StatusChip status={c.status} />
-            <Link className="btn btn-sm" href={`/panel/${c.slug}`}>View panel</Link>
-            <Link className="btn btn-sm btn-primary" href={`/panel/${c.slug}/admin`}>Open admin</Link></div>
+    {withdrawals.length > 0 && (
+      <div className="card"><h3 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Withdrawal history</h3>
+        {withdrawals.slice(page * 10, page * 10 + 10).map((w: R) => (
+          <div key={w.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "10px 0" }}>
+            <span><strong>{money(w.amount)}</strong> <span className="small muted">via {w.payout_system} · {dateStr(w.created_at)}</span></span>
+            <StatusChip status={w.status} />
+          </div>))}
+        <Pager page={page} setPage={setPage} total={withdrawals.length} />
+      </div>
+    )}
+    <div className="card" style={{ display: "grid", gap: 12 }}>
+      <h3 style={{ fontSize: "1.2rem", margin: 0 }}>Promo materials</h3>
+      <p className="small muted" style={{ margin: 0 }}>Copy a ready text — your referral link is already inside.</p>
+      {promo.map((m, i) => (
+        <div key={i} style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 14 }}>
+          <div className="spread"><strong>{m.title || `Template ${i + 1}`}</strong>
+            <CopyBtn text={m.body.replaceAll("{link}", link)} /></div>
+          <p className="small muted" style={{ margin: "8px 0 0", whiteSpace: "pre-wrap" }}>
+            {m.body.replaceAll("{link}", link)}</p>
         </div>
       ))}
-      <Pager page={page} setPage={setPage} total={owned.length} />
     </div>
   </div>);
 }
