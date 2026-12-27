@@ -2466,12 +2466,29 @@ function pktStamp(offsetMs = 0): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
 }
-/** Convert USD panel amount into the gateway currency. Non-USD needs the
- *  owner's fxRate (gateway-currency units per 1 USD) — never guess a rate. */
+/** Convert USD panel amount into the gateway currency. Admin fxRate is an
+ *  optional override; otherwise the live exchange rate (open.er-api.com,
+ *  cached in currency_rates) is fetched automatically — checkout is never
+ *  blocked just because fxRate was left blank. */
+function fxFor(cfg: Record<string, string>, currency: string): number {
+  const override = Number(cfg.fxRate);
+  if (Number.isFinite(override) && override > 0) return override;
+  try {
+    const rates = JSON.parse(cfg.__rates || "{}") as Record<string, number>;
+    const auto = Number(rates[currency]);
+    return Number.isFinite(auto) && auto > 0 ? auto : 0;
+  } catch { return 0; }
+}
+async function withAutoFx(cfg: Record<string, string>): Promise<Record<string, string>> {
+  if (Number(cfg.fxRate) > 0) return cfg;
+  try { const { rates } = await getRates(); cfg.__rates = JSON.stringify(rates); }
+  catch { /* last-good rates are inside getRates; empty means USD-only */ }
+  return cfg;
+}
 function gatewayAmount(cfg: Record<string, string>, amountUsd: number, currency: string): number | null {
   if (currency === "USD") return amountUsd;
-  const fx = Number(cfg.fxRate);
-  return Number.isFinite(fx) && fx > 0 ? Math.round(amountUsd * fx * 100) / 100 : null;
+  const fx = fxFor(cfg, currency);
+  return fx > 0 ? Math.round(amountUsd * fx * 100) / 100 : null;
 }
 const callbackUrlFor = (req: NextRequest, tenant: Row, method: Row) =>
   `${originFromReq(req)}/api/gateway/callback/${normalizeGatewaySlug(s(method.gateway))}?panel=${encodeURIComponent(s(tenant.slug))}&method=${encodeURIComponent(s(method.name))}`;
@@ -2546,8 +2563,8 @@ const majorUnits = (minor: number, currency: string) =>
 function usdFromGateway(cfg: Record<string, string>, amount: number, currency: string): number | null {
   if (!Number.isFinite(amount)) return null;
   if (currency === "USD") return amount;
-  const fx = Number(cfg.fxRate);
-  return Number.isFinite(fx) && fx > 0 ? amount / fx : null;
+  const fx = fxFor(cfg, currency);
+  return fx > 0 ? amount / fx : null;
 }
 const squareBase = (cfg: Record<string, string>) => cfg.mode === "sandbox"
   ? "https://connect.squareupsandbox.com" : "https://connect.squareup.com";
@@ -2637,7 +2654,7 @@ function paytmParamString(obj: Record<string, string>): string {
 
 async function createExtraCheckout(req: NextRequest, tenant: Row, user: Row, method: Row,
   paymentId: string, amount: number): Promise<GatewayCheckout> {
-  const cfg = gatewayConfig(method);
+  const cfg = await withAutoFx(gatewayConfig(method));
   const gateway = s(method.gateway);
   const origin = originFromReq(req);
   const successUrl = `${origin}/panel/${s(tenant.slug)}?payment=success`;
@@ -2651,7 +2668,7 @@ async function createExtraCheckout(req: NextRequest, tenant: Row, user: Row, met
   };
   const converted = (currency: string, label: string): number => {
     const v = gatewayAmount(cfg, amount, currency);
-    if (v == null) throw new HttpError(400, `${label} currency is ${currency} but no fxRate (${currency} per USD) is saved. Admin: set fxRate.`);
+    if (v == null) throw new HttpError(502, `${label} checkout could not start right now. Please try again in a moment or use another payment method.`);
     return v;
   };
   const setExternal = (ext: string) => query("UPDATE payments SET external_id=$1 WHERE id=$2", [ext, paymentId]);
@@ -2776,22 +2793,36 @@ async function createExtraCheckout(req: NextRequest, tenant: Row, user: Row, met
   }
   if (gateway === "paytm") {
     need(["merchantId", "merchantKey"], "Paytm");
+    const mid = cfg.merchantId.trim();
+    const merchantKey = cfg.merchantKey.trim();
+    // Paytm "System Error" root causes: stray spaces in MID/key, a merchant
+    // key that is not exactly 16 chars (checksum AES key), websiteName not
+    // matching the MID, and non-alphanumeric custId. Normalise all of them.
+    if (merchantKey.length !== 16)
+      throw new HttpError(502, "Paytm checkout could not start. Please try another payment method or contact support.");
     const inr = converted("INR", "Paytm");
     const host = cfg.mode === "sandbox" ? "https://securestage.paytmpayments.com" : "https://secure.paytmpayments.com";
-    const bodyObj = { requestType: "Payment", mid: cfg.merchantId,
-      websiteName: cfg.websiteName || (cfg.mode === "sandbox" ? "WEBSTAGING" : "DEFAULT"),
+    const bodyObj = { requestType: "Payment", mid,
+      websiteName: (cfg.websiteName || "").trim() || (cfg.mode === "sandbox" ? "WEBSTAGING" : "DEFAULT"),
       orderId: paymentId, callbackUrl: callback,
-      txnAmount: { value: inr.toFixed(2), currency: "INR" }, userInfo: { custId: s(user.id) } };
+      txnAmount: { value: inr.toFixed(2), currency: "INR" },
+      userInfo: { custId: s(user.id).replace(/[^A-Za-z0-9]/g, "").slice(0, 64) || "customer" } };
     const { res, data } = await gwFetch(
-      `${host}/theia/api/v1/initiateTransaction?mid=${encodeURIComponent(cfg.merchantId)}&orderId=${encodeURIComponent(paymentId)}`,
+      `${host}/theia/api/v1/initiateTransaction?mid=${encodeURIComponent(mid)}&orderId=${encodeURIComponent(paymentId)}`,
       { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ head: { signature: paytmChecksum(JSON.stringify(bodyObj), cfg.merchantKey) }, body: bodyObj }) });
+        body: JSON.stringify({ head: { signature: paytmChecksum(JSON.stringify(bodyObj), merchantKey) }, body: bodyObj }) });
     const txnToken = s(data?.body?.txnToken);
-    if (!res.ok || !txnToken)
-      throw new HttpError(502, `Paytm initiate failed: ${s(data?.body?.resultInfo?.resultMsg) || res.status}`);
+    if (!res.ok || !txnToken) {
+      // Raw Paytm resultMsg ("System Error" etc.) goes to the gateway event
+      // log for admin; customers only see a clean message.
+      await logGatewayEvent(s(tenant.id), gateway, s(method.name), paymentId, "outbound",
+        "checkout.create", GATEWAY_ENDPOINTS.paytm, res.status, "failed",
+        `Paytm resultCode=${s(data?.body?.resultInfo?.resultCode)} resultMsg=${s(data?.body?.resultInfo?.resultMsg)} websiteName=${bodyObj.websiteName}`);
+      throw new HttpError(502, "Paytm checkout could not start. Please try another payment method or contact support.");
+    }
     await setExternal(paymentId);
-    return { form: { action: `${host}/theia/api/v1/showPaymentPage?mid=${encodeURIComponent(cfg.merchantId)}&orderId=${encodeURIComponent(paymentId)}`,
-        method: "POST", fields: { mid: cfg.merchantId, orderId: paymentId, txnToken } },
+    return { form: { action: `${host}/theia/api/v1/showPaymentPage?mid=${encodeURIComponent(mid)}&orderId=${encodeURIComponent(paymentId)}`,
+        method: "POST", fields: { mid, orderId: paymentId, txnToken } },
       message: instantMsg };
   }
   if (gateway === "upi_gateway") {
@@ -3515,9 +3546,9 @@ async function testExtraGateway(tenant: Row, method: Row): Promise<{ ok: boolean
     payeer: ["merchantId", "secretKey"],
     square: ["accessToken", "locationId", "webhookSecret"],
     paddle: ["apiKey", "productId", "webhookSecret"], mollie: ["apiKey"],
-    xendit: ["secretKey", "webhookSecret"], midtrans: ["secretKey", "fxRate"],
-    sslcommerz: ["storeId", "storePassword", "fxRate"],
-    bkash: ["appKey", "appSecret", "username", "password", "fxRate"],
+    xendit: ["secretKey", "webhookSecret"], midtrans: ["secretKey"],
+    sslcommerz: ["storeId", "storePassword"],
+    bkash: ["appKey", "appSecret", "username", "password"],
     oxapay: ["apiKey"], btcpay: ["instanceUrl", "storeId", "apiKey", "webhookSecret"] };
   const missing = (required[gateway] || []).filter((k) => !cfg[k]);
   const endpoint = GATEWAY_ENDPOINTS[gateway] || gateway;
@@ -3614,7 +3645,7 @@ async function testExtraGateway(tenant: Row, method: Row): Promise<{ ok: boolean
 }
 
 async function createGatewayCheckoutInner(req: NextRequest, tenant: Row, user: Row, method: Row, paymentId: string, amount: number): Promise<GatewayCheckout> {
-  const cfg = gatewayConfig(method);
+  const cfg = await withAutoFx(gatewayConfig(method));
   const gateway = s(method.gateway);
   const origin = originFromReq(req);
   const successUrl = `${origin}/panel/${s(tenant.slug)}?payment=success`;
@@ -3683,7 +3714,7 @@ async function createGatewayCheckoutInner(req: NextRequest, tenant: Row, user: R
     if (!keyId || !cfg.secretKey) throw new HttpError(400, "Razorpay key ID / key secret are not saved. Admin: Payment Methods → Razorpay → paste keys.");
     const currency = (cfg.currency || "USD").trim().toUpperCase();
     const converted = gatewayAmount(cfg, amount, currency);
-    if (converted == null) throw new HttpError(400, `Razorpay currency is ${currency} but no fxRate (${currency} per USD) is saved. Admin: set fxRate, or set currency to USD.`);
+    if (converted == null) throw new HttpError(502, "Razorpay checkout could not start right now. Please try again in a moment or use another payment method.");
     const res = await fetch("https://api.razorpay.com/v1/payment_links", {
       method: "POST",
       headers: { authorization: "Basic " + Buffer.from(`${keyId}:${cfg.secretKey}`).toString("base64"),
@@ -3718,7 +3749,7 @@ async function createGatewayCheckoutInner(req: NextRequest, tenant: Row, user: R
   if (gateway === "jazzcash") {
     const pkr = gatewayAmount(cfg, amount, "PKR");
     if (!cfg.merchantId || !cfg.password || !cfg.integritySalt || pkr == null)
-      return manualFallback("JazzCash hosted checkout is not fully set up (merchantId, password, integritySalt and fxRate PKR-per-USD).");
+      return manualFallback("JazzCash hosted checkout is not fully set up (merchantId, password and integritySalt).");
     const txnRef = "PF" + paymentId.slice(0, 18);
     const fields: Record<string, string> = {
       pp_Version: "1.1", pp_TxnType: "MWALLET", pp_Language: "EN",
@@ -3743,10 +3774,11 @@ async function createGatewayCheckoutInner(req: NextRequest, tenant: Row, user: R
     // Official docs: MERCHANT_ID + SECURED_KEY mint a one-time ACCESS_TOKEN,
     // browser posts the hosted form, callback carries validation_hash =
     // sha256(basket_id|SECURED_KEY|MERCHANT_ID|err_code), err_code 000 = paid.
-    if (!cfg.merchantId || !cfg.securedKey || !Number(cfg.fxRate))
-      return manualFallback("PayFast Pakistan checkout is not fully set up (MERCHANT_ID, SECURED_KEY and fxRate PKR-per-USD).");
+    const pkrAmt = gatewayAmount(cfg, amount, "PKR");
+    if (!cfg.merchantId || !cfg.securedKey || pkrAmt == null)
+      return manualFallback("PayFast Pakistan checkout is not fully set up (MERCHANT_ID and SECURED_KEY).");
     const base = cfg.mode === "sandbox" ? "https://ipguat.apps.net.pk" : "https://ipg1.apps.net.pk";
-    const pkr = (amount * Number(cfg.fxRate)).toFixed(2);
+    const pkr = pkrAmt.toFixed(2);
     const tokenRes = await fetch(`${base}/Ecommerce/api/Transaction/GetAccessToken`, {
       method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ MERCHANT_ID: cfg.merchantId, SECURED_KEY: cfg.securedKey,
@@ -3772,7 +3804,7 @@ async function createGatewayCheckoutInner(req: NextRequest, tenant: Row, user: R
   if (gateway === "easypaisa") {
     const pkr = gatewayAmount(cfg, amount, "PKR");
     if (!cfg.storeId || !cfg.hashKey || pkr == null)
-      return manualFallback("Easypaisa hosted checkout is not fully set up (storeId, hashKey and fxRate PKR-per-USD).");
+      return manualFallback("Easypaisa hosted checkout is not fully set up (storeId and hashKey).");
     const orderRef = paymentId.slice(0, 20);
     const expiry = pktStamp(3600000);
     const postBack = callbackUrlFor(req, tenant, method);
@@ -3880,9 +3912,9 @@ async function testGatewayConnection(tenant: Row, method: Row): Promise<{ ok: bo
         : `Cryptomus rejected the credentials (HTTP ${res.status}).`, "POST https://api.cryptomus.com/v1/balance", res.status);
     }
     if (["jazzcash", "easypaisa", "payfast"].includes(gateway)) {
-      const need = gateway === "jazzcash" ? ["merchantId", "password", "integritySalt", "fxRate"]
-        : gateway === "easypaisa" ? ["storeId", "hashKey", "fxRate"]
-        : ["merchantId", "securedKey", "fxRate"];
+      const need = gateway === "jazzcash" ? ["merchantId", "password", "integritySalt"]
+        : gateway === "easypaisa" ? ["storeId", "hashKey"]
+        : ["merchantId", "securedKey"];
       const missing = need.filter((k) => !cfg[k]);
       return done(missing.length === 0,
         missing.length ? `Missing: ${missing.join(", ")}. This gateway has no status API — hosted checkout is signed locally.`

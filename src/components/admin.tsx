@@ -1854,6 +1854,7 @@ function GatewayOps({ data, act }: { data: R; act: (b: R, m: string) => Promise<
   const [filter, setFilter] = useState("all");
   const [testing, setTesting] = useState("");
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; detail: string }>>({});
+  const [logsPopup, setLogsPopup] = useState<{ title: string; rows: R[] } | null>(null);
   const shown = events.filter((e) => filter === "all" || e.status === filter || e.direction === filter);
   const cards: [string, string, string][] = [
     ["API requests", String(stats.api_24h ?? 0), "last 24 hours"],
@@ -1868,7 +1869,10 @@ function GatewayOps({ data, act }: { data: R; act: (b: R, m: string) => Promise<
     <div className="gw-ops-head"><div>
       <h2>Gateway Operations</h2>
       <p className="muted small">Real API requests, webhooks and failures. Balance credits only after a verified payment, exactly once.</p>
-    </div><span className="chip chip-ok"><span className="gw-live-dot" aria-hidden />Live log</span></div>
+    </div><span className="row" style={{ gap: 8 }}>
+      <button className="btn btn-sm" onClick={() => setLogsPopup({ title: "Latest logs", rows: events.slice(0, 10) })}>
+        <FileText size={15} aria-hidden /> Logs</button>
+      <span className="chip chip-ok"><span className="gw-live-dot" aria-hidden />Live log</span></span></div>
     <div className="gw-stats">
       {cards.map(([label, value, sub]) => (
         <div key={label} className={`gw-stat${label === "Failed" && Number(stats.failed_24h ?? 0) > 0 ? " gw-stat-bad" : ""}`}>
@@ -1890,6 +1894,10 @@ function GatewayOps({ data, act }: { data: R; act: (b: R, m: string) => Promise<
             <span className="small muted">{gatewayInfo(String(m.gateway))?.label || m.gateway}
               {last ? ` · last ${dateStr(last.created_at)} · ${String(last.event_type).replace(/_/g, " ")} · ${last.status}` : " · no events yet"}</span>
           </div>
+          <button className="btn btn-sm" aria-label={`Logs for ${m.name}`}
+            onClick={() => setLogsPopup({ title: `${m.name} — latest logs`,
+              rows: events.filter((e) => e.gateway === m.gateway && e.method_name === m.name).slice(0, 10) })}>
+            <FileText size={15} aria-hidden /> Logs</button>
           <button className="btn btn-sm" disabled={testing === m.id}
             onClick={async () => { setTesting(m.id);
               const r = await act({ action: "a.gateway-test", methodId: m.id }, "Connection test finished.");
@@ -1932,6 +1940,27 @@ function GatewayOps({ data, act }: { data: R; act: (b: R, m: string) => Promise<
         </div>}
       <Pager page={page} setPage={setPage} total={shown.length} />
     </div>
+    {logsPopup && <Modal title={logsPopup.title} onClose={() => setLogsPopup(null)}>
+      <p className="muted small">Top {logsPopup.rows.length} newest logs only.</p>
+      {logsPopup.rows.length === 0
+        ? <Empty title="No logs yet." body="Create a checkout, receive a webhook, or run Test connection." />
+        : <div className="gw-events">{logsPopup.rows.map((e) => (
+          <article key={e.id} className="gw-event">
+            <PaymentLogo name={e.method_name} gateway={e.gateway} size={34} />
+            <div className="gw-event-main">
+              <div className="gw-event-title">
+                <strong>{gatewayInfo(String(e.gateway))?.label || e.gateway}</strong>
+                <span className="small muted">{e.direction === "outbound" ? "→" : "←"} {String(e.event_type).replace(/_/g, " ")}</span>
+                <StatusChip status={e.status === "ok" || e.status === "credited" || e.status === "verified" ? "approved" : e.status === "failed" ? "rejected" : "pending"} />
+              </div>
+              <span className="small muted">{dateStr(e.created_at)}{e.method_name ? ` · ${e.method_name}` : ""}
+                {e.payment_id ? ` · payment ${shortId(e.payment_id)}` : ""}
+                {e.http_status ? ` · HTTP ${e.http_status}` : ""}{e.duration_ms != null ? ` · ${e.duration_ms}ms` : ""}</span>
+              {e.detail && <span className="small muted gw-detail">{e.detail}</span>}
+            </div>
+          </article>))}
+        </div>}
+    </Modal>}
   </section>);
 }
 
@@ -1955,6 +1984,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
   const [callback, setCallback] = useState<{ webhookUrl: string; callbackUrl: string; instructions: string; showCallback: boolean }>(
     { webhookUrl: "", callbackUrl: "", instructions: "", showCallback: false });
   const [iconOpen, setIconOpen] = useState(false);
+  const [iconCustom, setIconCustom] = useState(false);
   const act = async (b: R, m: string) => { try { const r = await run(b, m); return r; } catch (e) { err(e); } };
   const gateway = form.gateway;
   const [page, setPage] = useState(0);
@@ -1982,7 +2012,8 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
   const qs = `?panel=${encodeURIComponent(String(data.tenant.slug))}&method=${encodeURIComponent(form.name || selected?.presetName || gateway)}`;
   const webhookUrl = `${origin}/api/webhooks/${gateway}${qs}`;
   const callbackUrl = `${origin}/api/gateway/callback/${gateway}${qs}`;
-  const iconValue = form.logoUrl === "none" ? "none"
+  const iconValue = iconCustom ? "custom"
+    : form.logoUrl === "none" ? "none"
     : String(form.logoUrl || "").startsWith("preset:") ? String(form.logoUrl)
     : form.logoUrl ? "custom" : `preset:${gateway === "manual" ? "bank" : gateway}`;
   const optRow = (key: keyof typeof noOpts, label: string, hint: string, fields: React.ReactNode) => (
@@ -2084,7 +2115,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
               .map((o) => (
               <button key={o.value} type="button" role="option" aria-selected={iconValue === o.value}
                 className={`pm-icon-opt${iconValue === o.value ? " on" : ""}`}
-                onClick={() => { setForm({ ...form, logoUrl: o.value === "custom" ? "" : o.value }); setIconOpen(false); }}>
+                onClick={() => { setIconCustom(o.value === "custom"); setForm({ ...form, logoUrl: o.value === "custom" ? "" : o.value }); setIconOpen(false); }}>
                 <PaymentLogo name={o.label} gateway={gateway}
                   logoUrl={o.value === "custom" ? (form.logoUrl || "none") : o.value} size={34} />
                 <span>{o.label}</span>
@@ -2096,7 +2127,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
       {iconValue === "custom" && (
         <Field label="Custom icon" hint="Upload from your device. It is saved to your Library and shown in Add funds.">
           <ImageUpload slug={data.tenant.slug} value={form.logoUrl || ""}
-            onChange={(url) => setForm({ ...form, logoUrl: url })} kind="payment logo" label="Upload custom icon" />
+            onChange={(url) => { setIconCustom(true); setForm({ ...form, logoUrl: url }); }} kind="payment logo" label="Upload custom icon" />
         </Field>)}
       <section className="pm-section" aria-label="Connection">
         <h4>Connection</h4>

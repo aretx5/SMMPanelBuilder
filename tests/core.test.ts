@@ -1673,6 +1673,24 @@ async function main() {
   })();
   check("GET /api/domain-check available", dcApi.status === 200 && dcApi.data.available === true);
 
+  {
+    const { readFileSync: rf } = await import("node:fs");
+    const routeSrc = rf("src/app/api/[...path]/route.ts", "utf8");
+    const coreSrc = rf("src/lib/core.ts", "utf8");
+    const admSrc = rf("src/components/admin.tsx", "utf8");
+    check("fxRate auto-fetch, override optional, no checkout block",
+      routeSrc.includes("withAutoFx") && coreSrc.includes("fxRate override (optional, auto if blank)")
+      && !routeSrc.includes("no fxRate ("));
+    check("Paytm clean customer error, raw result only in log",
+      routeSrc.includes("Paytm checkout could not start. Please try another payment method")
+      && !routeSrc.includes("Paytm initiate failed"));
+    check("custom icon click opens upload (iconCustom state + file button)",
+      admSrc.includes("setIconCustom(o.value === \"custom\")")
+      && rf("src/components/ui.tsx", "utf8").includes("fileRef.current?.click()"));
+    check("logs popup shows top 10 newest only",
+      admSrc.includes("events.slice(0, 10)") && admSrc.includes("newest logs only"));
+  }
   console.log(`\n${passed}/${passed} tests passed`);
 }
 main().then(() => process.exit(0)).catch((e) => { console.error("FAIL", e); process.exit(1); });
+

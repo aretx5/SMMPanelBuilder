@@ -224,10 +224,13 @@ export function ImageUpload({ slug, value, onChange, label = "Upload image", kin
   slug: string; value?: string; onChange: (url: string) => void; label?: string; kind?: string;
 }) {
   const [busy, setBusy] = useState(false); const [errText, setErrText] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
   return <div className="row">
     {value ? <img src={value} alt="" className="pay-logo" /> : null}
-    <label className="btn btn-sm" style={{ cursor: "pointer" }}>{busy ? <Processing /> : label}
-      <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif" hidden onChange={async (e) => {
+    <button type="button" className="btn btn-sm" disabled={busy}
+      onClick={() => fileRef.current?.click()}>{busy ? <Processing /> : label}</button>
+      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif" hidden
+        aria-label={label} onChange={async (e) => {
         const file = e.target.files?.[0]; if (!file) return;
         if (file.size > 512 * 1024) { setErrText("Image must be under 512 KB."); return; }
         setBusy(true); setErrText("");
@@ -239,7 +242,8 @@ export function ImageUpload({ slug, value, onChange, label = "Upload image", kin
           onChange(res.url);
         } catch (ex) { setErrText(ex instanceof Error ? ex.message : "Upload failed."); }
         setBusy(false);
-      }} /></label>
+        e.target.value = "";
+      }} />
     {value && <button type="button" className="btn btn-sm" onClick={() => onChange("")}>Remove</button>}
     {errText && <span className="small" style={{ color: "var(--red)" }}>{errText}</span>}
   </div>;

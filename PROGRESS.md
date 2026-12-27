@@ -551,3 +551,9 @@ Backend only (core/schema/route/tests); frontend in parallel.
   secret, Greenfield invoices, BTCPay-Sig verify + settled re-query).
   Heleket NOT added: UK sanctions designation (Oct 2026) linked to Cryptomus.
   Catalogue now 32 methods. Schema unchanged, no SQL run needed.
+
+## 2026-12-27 round: fx auto + Paytm clean error + logs popup + custom icon upload
+- fxRate is now an optional override only: checkout auto-fetches live rate (open.er-api.com, cached currency_rates) when blank; no fx error blocks checkout.
+- Paytm System Error hardening: trim MID/key, 16-char key check, alphanumeric custId, websiteName default; customer sees clean message, raw resultCode/resultMsg in gateway log.
+- Logs button (Gateway Operations header + per connectivity card) opens popup with top 10 newest logs only.
+- Custom icon click fixed: iconCustom state keeps upload field open; ImageUpload uses explicit button + file input ref.
