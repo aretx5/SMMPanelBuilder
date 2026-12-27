@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Paperclip, LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, Images, Upload, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2, Lock, Crown, Gift, Flame, Percent } from "lucide-react";
+import { ArrowLeft, Paperclip, LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, Images, Upload, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2, Lock, Crown, Gift, Flame, Percent, Check } from "lucide-react";
 import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, askConfirm, notify, SubHead, SettingRow, SwitchRow, DisplayCurrencyProvider, useDisplayCurrency, FundsSheet, MoneyInput, SearchField, CopyField, type R } from "./ui";
 import { formatDisplayMoney } from "@/lib/money";
 /** Provider balances are in the provider's own currency — never convert them. */
@@ -170,9 +170,12 @@ function PremiumLock({ data, run, err, title, children }: {
     <fieldset disabled aria-disabled style={{ border: 0, margin: 0, padding: 0, opacity: 0.55 }}>{children}</fieldset>
   </div>);
 }
-const FREE_FEATURES = ["Up to 1,000 services", "Your own logo, logo text, favicon & OG share image", "Fast support", "“Built on SmmBuild” watermark"];
-const PREMIUM_FEATURES = ["Unlimited services", "No watermark — “Built on SmmBuild” removed",
-  "IP / country blacklist", "Priority support"];
+const FREE_FEATURES = ["5 panels per email", "Up to 1,000 services per panel", "Custom domain included",
+  "Your own logo, favicon & share image", "All payment gateways + manual methods",
+  "Fast support + live chat", "“Built on SmmBuild” watermark"];
+const PREMIUM_FEATURES = ["Unlimited panels", "Unlimited services", "Custom domain included",
+  "Your own logo, favicon & share image", "No watermark — “Built on SmmBuild” removed",
+  "IP / country blacklist", "Priority support + live chat"];
 function PlanComparison({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
   const premium = isPremiumTenant(data.tenant);
   const card = (name: string, price: string, features: string[], current: boolean) => (
@@ -180,9 +183,9 @@ function PlanComparison({ data, run, err }: { data: R; run: Run; err: (e: unknow
       <div className="spread"><h3 style={{ fontSize: "1.2rem" }}>{name}</h3>
         {current && <span className="chip chip-ok">Current plan</span>}</div>
       <p className="stat-num" style={{ margin: "8px 0" }}>{price}</p>
-      <ul className="muted small" style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 6 }}>
-        {features.map((f) => <li key={f}>{f}</li>)}
-      </ul>
+      <div style={{ display: "grid", gap: 8, marginTop: 6 }}>
+        {features.map((f) => <span key={f} className="tick small"><Check size={16} aria-hidden />{f}</span>)}
+      </div>
     </article>);
   return (<section style={{ display: "grid", gap: 12 }}>
     <div className="spread"><h3 style={{ fontSize: "1.2rem" }}>Free vs Premium</h3>
@@ -217,7 +220,7 @@ function WatermarkRow({ data, go }: { data: R; go: (t: string) => void }) {
 }
 function PlansPage({ data, run, err, go }: { data: R; run: Run; err: (e: unknown) => void; go: (t: string) => void }) {
   return (<div style={{ display: "grid", gap: 16 }}>
-    <PageHead title="Plans" desc="Free vs Premium. Your logo, favicon and share image are free on every plan — Premium removes the “Built on SmmBuild” watermark and unlocks the IP / country blacklist." />
+    <PageHead title="Plans" desc="Free: 5 panels per email, custom domain, up to 1,000 services. Premium ($0.99/30 days): unlimited panels and services, no watermark, IP / country blacklist, priority support. Your logo and favicon are free on every plan." />
     <div className="card"><PlanComparison data={data} run={run} err={err} /></div>
     <div className="card spread" style={{ flexWrap: "wrap", gap: 12 }}>
       <div><div className="small muted">Platform wallet balance</div>
@@ -2798,7 +2801,8 @@ function Integrations({ data, run, err }: { data: R; run: Run; err: (e: unknown)
 
 function Domain({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) => void; ok: (t: string) => void }) {
   const t = data.tenant;
-  const [domain, setDomain] = useState(t.custom_domain || "");
+  const [domain, setDomain] = useState(t.custom_domain
+    || (typeof location !== "undefined" ? new URLSearchParams(location.search).get("domain") || "" : ""));
   const [dns, setDns] = useState<R | null>(null);
   const [busy, setBusy] = useState("");
   const act = async (b: R, m: string) => { try { await run(b, m); } catch (e) { err(e); } };
@@ -2826,7 +2830,7 @@ function Domain({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown) =
     </div>
     <div className="card">
       <h3 style={{ fontSize: "1.25rem", marginBottom: 8 }}>Custom domain</h3>
-      <p className="muted small">Use your own domain instead of the subdomain. Add it, create the DNS records shown, then verify. Status is checked live — never faked.
+      <p className="muted small">Custom domain is included on Free and Premium. Use your own domain instead of the subdomain: add it, create the DNS records shown, then verify. Status is checked live — never faked.
         {t.custom_domain && <> Current: <strong>{t.custom_domain}</strong> <StatusChip status={t.domain_status} /></>}</p>
       <div className="row">
         <input className="input" style={{ maxWidth: 340 }} name="domain" spellCheck={false} value={domain}

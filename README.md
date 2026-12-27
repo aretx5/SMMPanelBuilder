@@ -9,16 +9,19 @@ The old single SMM panel (`aretx5/SmmPanel`) is a separate project, untouched.
 
 ## Money model
 
-- Free create + free trial orders (owner-configurable, default 10).
-- Activation top-up (owner-configurable, default **$10**) into the tenant platform
-  wallet: tenant submits proof in Admin → My Wallet / Commission, owner approves,
-  credit exactly once, auto-activates at the fee.
-- **5% commission only on completed orders** (plan rate or per-tenant custom %),
-  auto-deducted from the platform wallet with a commission ledger.
-- Low-wallet warning; new orders pause **before** customer charge when the wallet
-  cannot cover estimated commission.
+- **Free forever, no commission, no trial, no activation fee.** One email =
+  **5 panels** on Free, up to 1,000 services per panel, **custom domain
+  included**, own logo/favicon, all payment gateways + manual methods, fast
+  support + live chat, "Built on SmmBuild" watermark.
+- **Premium $0.99/30 days** (platform wallet): **unlimited panels**,
+  unlimited services, custom domain, no watermark, IP/country blacklist,
+  priority support + live chat. Add-ons: banner $0.49, notification $0.19.
+- Platform owner logs in at `/owner-login` (not linked publicly); panel
+  owners use `/login`. Landing page has a functional custom-domain check
+  (`/api/domain-check`) that guides into panel creation / Admin → Domain.
 - Customer wallet USD `numeric(18,6)`, append-only ledger, server pricing,
-  idempotency, exactly-once refunds/credits, never negative.
+  idempotency, exactly-once refunds/credits, never negative. Converted
+  display amounts always show exactly 2 decimals.
 - Provider timeout on `add` → `needs_review`, never auto-resent.
 
 ## Platform website
@@ -52,7 +55,7 @@ True subdomains need the owner's own domain (impossible on `*.vercel.app`):
 3. `NEXT_PUBLIC_BASE_DOMAIN=yourdomain.com` in Vercel env + redeploy. Zero code change.
 4. Commercial wildcard/custom domains may need a paid Vercel plan.
 
-Tenant custom domain: Admin → Domain, exact CNAME/TXT records, live verification.
+Tenant custom domain (Free + Premium): Admin → Domain, exact CNAME/TXT records, live verification.
 Optional `VERCEL_TOKEN` + `VERCEL_PROJECT_ID` auto-attaches domains to Vercel.
 
 ## My Panels

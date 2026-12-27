@@ -20,43 +20,50 @@ const FEATURES = [
   [Code2, "Reseller API", "SMM API v2 with multi-status/cancel/refill, plus a separate Tenant Admin API key for stats, wallet, orders and users."],
   [Blocks, "Integrations", "WhatsApp/Telegram, socials, GA, Meta Pixel, SMTP email, signed webhooks and Telegram bot alerts — with test buttons."],
   [Wallet, "Wallet that adds up", "Append-only ledger, server-side pricing, refunds exactly once. Balances can never go below zero."],
-  [Globe, "Subdomain + custom domain", "Start instantly on your panel link (yourname). Real subdomains switch on when the platform domain is attached; connect your own domain any time with guided DNS records and real verification."],
+  [Globe, "Subdomain + custom domain", "Start instantly on your panel link (yourname). Connect your own custom domain on Free or Premium any time, with guided DNS records and real verification."],
   [ShieldCheck, "Isolated by design", "Each panel's customers, orders and money are scoped on the server. The same email can join different panels separately."],
 ] as const;
 
 const PF6_SOCIALS = ["Instagram", "TikTok", "YouTube", "Telegram", "Facebook", "WhatsApp", "X / Twitter", "Spotify", "Discord", "Twitch", "Snapchat", "LinkedIn"];
 const PF6_PAYMENTS = ["Visa", "Mastercard", "PayPal", "Stripe", "Bank transfer", "USDT", "Bitcoin", "Binance Pay", "Wise", "Skrill", "Neteller", "Payeer", "Perfect Money", "Razorpay", "Paystack", "Flutterwave", "Mercado Pago", "Coinbase Commerce", "NOWPayments", "Cash App", "Venmo", "Zelle", "UPI", "bKash"];
 
-// Plan model: Free forever with NO commission; Premium $0.99/month.
+// Plan model: Free forever with NO commission; Premium $0.99/30 days.
 const FREE_FEATURES = [
   "Free forever — no commission, ever",
-  "Up to 1,000 services",
-  "Fast Customer Support with live chat",
+  "5 panels per email",
+  "Up to 1,000 services per panel",
+  "Custom domain included",
+  "Your own logo, favicon & share image",
   "All payment gateways + your own manual methods",
+  "Fast support + live chat",
   "Announcements, pop-ups and promocodes",
   "Drip-feed, mass orders and reseller API",
   "All layout themes + landing layouts",
-  "Your own logo, favicon & share image",
   "Small “Built on SmmBuild” watermark",
 ];
 const PREMIUM_FEATURES = [
   "Everything in Free",
+  "Unlimited panels",
   "Unlimited services",
+  "Custom domain included",
+  "Your own logo, favicon & share image",
   "No watermark",
   "IP / country blacklist",
-  "Priority support",
-  "Custom domain",
+  "Priority support + live chat",
+  "All payment gateways + manual methods",
+  "Still no commission, ever",
 ];
 const PLAN_COMPARISON: [string, string, string][] = [
-  ["Price", "Free forever", "$0.99 / month"],
+  ["Price", "Free forever", "$0.99 / 30 days"],
+  ["Panels per email", "5 panels", "Unlimited panels"],
   ["Commission on orders", "None", "None"],
-  ["Services", "Up to 1,000", "Unlimited"],
-  ["Customer support", "Fast Customer Support + live chat", "Priority support + live chat"],
+  ["Services", "Up to 1,000 per panel", "Unlimited"],
+  ["Custom domain", "Included", "Included"],
+  ["Logo & favicon", "Your own logo + favicon", "Your own logo + favicon"],
+  ["Customer support", "Fast support + live chat", "Priority support + live chat"],
   ["Payment gateways", "All gateways + manual methods", "All gateways + manual methods"],
   ["Watermark", "“Built on SmmBuild” watermark", "No watermark"],
-  ["Logo & favicon", "Your own logo + favicon", "Your own logo + favicon"],
-  ["IP / country blacklist", "—", "Included"],
-  ["Custom domain", "—", "Included"],
+  ["IP / country blacklist", "Not included", "Included"],
   ["Announcements & pop-ups", "Included", "Included"],
   ["Drip-feed, promocodes, API", "Included", "Included"],
 ];
@@ -66,7 +73,7 @@ function PlanCards() {
       <article className="card price-card">
         <h3 style={{ fontSize: "1.4rem", margin: 0 }}>Free</h3>
         <p style={{ margin: "12px 0" }}><span className="stat-num">Free</span> <span className="muted">forever</span></p>
-        <p className="muted">Sell from day one with no commission — you keep what your customers pay you.</p>
+        <p className="muted">5 panels, custom domain and up to 1,000 services — sell from day one with no commission.</p>
         <div style={{ display: "grid", gap: 9, margin: "16px 0 22px" }}>
           {FREE_FEATURES.map((f) => <span key={f} className="tick"><Check size={17} aria-hidden />{f}</span>)}
         </div>
@@ -76,7 +83,7 @@ function PlanCards() {
         <span className="chip chip-accent" style={{ position: "absolute", top: 16, insetInlineEnd: 16 }}>Best value</span>
         <h3 style={{ fontSize: "1.4rem", margin: 0 }}>Premium</h3>
         <p style={{ margin: "12px 0" }}><span className="stat-num">$0.99</span> <span className="muted">/ month</span></p>
-        <p className="muted">Your full brand, unlimited services and priority support — still no commission.</p>
+        <p className="muted">Unlimited panels and services, no watermark, priority support — still no commission.</p>
         <div style={{ display: "grid", gap: 9, margin: "16px 0 22px" }}>
           {PREMIUM_FEATURES.map((f) => <span key={f} className="tick"><Check size={17} aria-hidden />{f}</span>)}
         </div>
@@ -86,21 +93,103 @@ function PlanCards() {
   );
 }
 function PlanComparison() {
+  const card = (name: string, price: string, pick: (row: [string, string, string]) => string, pop: boolean) => (
+    <article className={`card pf-compare-card${pop ? " price-pop" : ""}`}>
+      <div className="spread">
+        <h3 style={{ fontSize: "1.25rem", margin: 0 }}>{name}</h3>
+        {pop && <span className="chip chip-accent">Best value</span>}
+      </div>
+      <p style={{ margin: "10px 0 4px" }}><span className="stat-num">{price}</span></p>
+      <dl className="pf-compare-list">
+        {PLAN_COMPARISON.slice(1).map((row) => (
+          <div key={row[0]} className="pf-compare-row">
+            <dt>{row[0]}</dt>
+            <dd>{pick(row) === "Not included"
+              ? <span className="muted">Not included</span>
+              : <span className="tick"><Check size={16} aria-hidden />{pick(row)}</span>}</dd>
+          </div>
+        ))}
+      </dl>
+    </article>
+  );
   return (
-    <div className="card" style={{ marginTop: 22 }}>
-      <h3 style={{ fontSize: "1.3rem", marginBottom: 14 }}>Free vs Premium</h3>
-      <div className="tbl-wrap"><table className="tbl">
-        <thead><tr><th>Feature</th><th>Free</th><th>Premium — $0.99/month</th></tr></thead>
-        <tbody>{PLAN_COMPARISON.map(([feature, free, premium]) => (
-          <tr key={feature}><td><strong>{feature}</strong></td><td>{free}</td><td>{premium}</td></tr>
-        ))}</tbody>
-      </table></div>
+    <div style={{ marginTop: 22 }}>
+      <h3 style={{ fontSize: "1.3rem", marginBottom: 14 }}>Free vs Premium — side by side</h3>
+      <div className="pf-compare-grid">
+        {card("Free", "Free forever", (r) => r[1], false)}
+        {card("Premium", "$0.99 / 30 days", (r) => r[2], true)}
+      </div>
       <p className="small muted" style={{ marginTop: 12 }}>
-        Optional add-ons: Banner $0.49 · Notification $0.19. Neither plan takes any commission on your orders.</p>
+        Custom domain is included on both plans. Optional add-ons: Banner $0.49 · Notification $0.19.
+        Neither plan takes any commission on your orders.</p>
     </div>
   );
 }
 
+/** Custom-domain entry: real availability check against connected panels,
+ *  then a guided path to create a panel / attach the domain. Free plan too. */
+function DomainCheck() {
+  const [domain, setDomain] = useState("");
+  const [result, setResult] = useState<{ domain: string; available: boolean; reason?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const check = async () => {
+    setBusy(true); setError(""); setResult(null);
+    try { setResult(await api(`/api/domain-check?domain=${encodeURIComponent(domain.trim())}`) as { domain: string; available: boolean; reason?: string }); }
+    catch (e) { setError(e instanceof Error ? e.message : "Check failed. Try again."); }
+    finally { setBusy(false); }
+  };
+  return (
+    <section className="section pf-domain-section"><div className="wrap-wide">
+      <div className="pf-domain-grid">
+        <div>
+          <span className="eyebrow"><Globe size={14} aria-hidden /> Custom domain — Free &amp; Premium</span>
+          <h2 style={{ marginTop: 14 }}>Use your own domain, even on the Free plan.</h2>
+          <p className="sub">Type the domain you own and check it here. Then create your free panel
+            (5 panels per email), open <strong>Admin → Domain</strong>, add the domain and paste the
+            exact DNS records we show — we verify the real records before it goes live.</p>
+          <ol className="pf-domain-steps">
+            <li><strong>Check your domain</strong> — we confirm no other panel here is using it.</li>
+            <li><strong>Create your panel free</strong> — your domain carries over to the wizard.</li>
+            <li><strong>Attach + verify DNS</strong> — guided CNAME/TXT records in Admin → Domain.</li>
+          </ol>
+        </div>
+        <div className="card pf-domain-card">
+          <h3 style={{ fontSize: "1.2rem", marginBottom: 6 }}>Check your domain</h3>
+          <p className="muted small" style={{ marginTop: 0 }}>Works on Free and Premium. You keep owning the domain at your registrar.</p>
+          <form onSubmit={(e) => { e.preventDefault(); void check(); }}>
+            <Field label="Your domain">
+              <input className="input" name="domain" spellCheck={false} autoComplete="off"
+                value={domain} onChange={(e) => setDomain(e.target.value)}
+                placeholder="yourpanel.com…" required />
+            </Field>
+            <BusyBtn busy={busy} busyLabel="Processing Request" className="btn btn-primary" >
+              Check domain</BusyBtn>
+          </form>
+          {error && <div className="toast toast-err" role="alert" style={{ marginTop: 14 }}>{error}</div>}
+          {result && (result.available ? (
+            <div className="toast toast-ok" role="status" style={{ marginTop: 14 }}>
+              <strong>{result.domain} can be connected.</strong>
+              <div className="small" style={{ margin: "6px 0 12px" }}>
+                Create your free panel now, then attach this domain in Admin → Domain.
+                Already have a panel? Log in and open Admin → Domain instead.</div>
+              <div className="row">
+                <Link className="btn btn-primary btn-sm" href={`/create-panel?domain=${encodeURIComponent(result.domain)}`}>
+                  Create panel &amp; attach domain</Link>
+                <Link className="btn btn-sm" href="/dashboard">I have a panel</Link>
+              </div>
+            </div>
+          ) : (
+            <div className="toast toast-err" role="status" style={{ marginTop: 14 }}>
+              <strong>{result.domain || "That domain"} cannot be connected yet.</strong>
+              <div className="small" style={{ marginTop: 6 }}>{result.reason}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div></section>
+  );
+}
 
 function DashboardMock() {
   return (
@@ -159,7 +248,6 @@ export function Home() {
       {/* ---------- Dark premium hero ---------- */}
       <section className="pf6-hero">
         <div className="wrap-wide pf6-hero-center">
-          <span className="pf6-eyebrow">Your panel · Your prices · Your customers</span>
           <h1>Launch your own <span className="pf6-grad">SMM panel</span> and start selling today.</h1>
           <p className="pf6-lead">Pick a name, choose a layout theme, connect a provider and open for business on your own panel link. Customers, wallet, drip-feed, promocodes, payments and support are built in — you set the prices and collect the money.</p>
           <div className="pf6-cta-row">
@@ -168,9 +256,9 @@ export function Home() {
           </div>
           <ul className="pf6-ticks">
             <li><Check size={16} aria-hidden /> Free forever, no commission</li>
+            <li><Check size={16} aria-hidden /> 5 panels per email, custom domain included</li>
             <li><Check size={16} aria-hidden /> Up to 1,000 services free</li>
-            <li><Check size={16} aria-hidden /> Fast Customer Support + live chat</li>
-            <li><Check size={16} aria-hidden /> Premium only $0.99/month</li>
+            <li><Check size={16} aria-hidden /> Premium $0.99/30 days: unlimited panels</li>
           </ul>
           <div className="pf6-hero-bigstats">
             {[[String(THEMES.length), "Layout themes, light + dark"],
@@ -306,11 +394,13 @@ export function Home() {
         </div>
       </div></section>
 
+      <DomainCheck />
+
       {/* ---------- Pricing ---------- */}
       <section className="section"><div className="wrap-wide">
         <span className="eyebrow">Honest pricing</span>
-        <h2 style={{ marginTop: 14 }}>Free forever. Premium $0.99/month. No commission.</h2>
-        <p className="sub" style={{ maxWidth: "66ch" }}>Create free and sell from day one — up to 1,000 services, Fast Customer Support with live chat and all payment gateways included. Upgrade to Premium for unlimited services, no watermark, IP/country blacklist, priority support and a custom domain.</p>
+        <h2 style={{ marginTop: 14 }}>Free forever. Premium $0.99/30 days. No commission.</h2>
+        <p className="sub" style={{ maxWidth: "66ch" }}>Create free and sell from day one — 5 panels per email, custom domain, up to 1,000 services, fast support with live chat and all payment gateways included. Upgrade to Premium for unlimited panels and services, no watermark, IP/country blacklist and priority support.</p>
         <div style={{ marginTop: 26 }}><PlanCards /></div>
         <PlanComparison />
         <p style={{ marginTop: 20 }}><Link className="btn" href="/pricing">Full pricing</Link></p>
@@ -330,7 +420,7 @@ export function Home() {
       <section className="pf6-final-cta"><div className="wrap pf6-final-in">
         <span className="pf6-eyebrow"><Gauge size={14} aria-hidden /> Free to start · Live in minutes</span>
         <h2>Your panel could be live before dinner.</h2>
-        <p>Free forever with no commission — Premium is only $0.99/month. Create your account, publish your panel, and share your link.</p>
+        <p>Free forever with no commission — Premium is only $0.99/30 days. Create your account, publish your panel, and share your link.</p>
         <div className="pf6-cta-row pf6-cta-center">
           <Link className="pf6-btn pf6-btn-primary pf6-btn-lg" href="/signup">Start now <ArrowRight size={18} aria-hidden /></Link>
           <Link className="pf6-btn pf6-btn-ghost pf6-btn-lg" href="/panel/demo">View demo</Link>
@@ -344,7 +434,7 @@ export function Home() {
 export function Features() {
   const groups: [string, string[]][] = [
     ["Selling", ["New order with live server-priced total and per-user discounts", "Mass order (service|link|quantity per line)", "Drip-feed & subscriptions with runs and intervals", "Fast/guest order on the landing page when enabled", "Favourites, affiliate referrals and child-panel purchase", "Refill/cancel toggles per service, order log timeline"]],
-    ["Money", ["Free forever — no commission, no activation fee", "Premium $0.99/month: unlimited services, no watermark, custom domain", "All payment gateways: bank, card, PayPal, crypto + Stripe/NOWPayments", "Per-method fee, bonus, min/max and countries", "Promocodes: balance or deposit bonus with full rules", "Wallet ledger, statistics and CSV exports"]],
+    ["Money", ["Free forever — no commission, no activation fee", "Premium $0.99/30 days: unlimited panels + services, no watermark", "Custom domain included on Free and Premium (5 free panels per email)", "All payment gateways: bank, card, PayPal, crypto + Stripe/NOWPayments", "Per-method fee, bonus, min/max and countries", "Promocodes: balance or deposit bonus with full rules", "Wallet ledger, statistics and CSV exports"]],
     ["Management", ["Users, Orders, Services, Support, Statistics, Top Providers", "Setup: General, Providers, Payment Methods, Design, Managers, Language", "Support & FAQ, Integrations, Notifications, Pop-ups, Pages", "Orders: resend, change provider, partial/cancel refund with reason", "Services: profit calculator, category reorder, bulk edit, price-rise warning", "Providers: priority, low-balance alerts, API error log"]],
     ["Growth & trust", ["Child panels you sell to your customers", "Managers with server-enforced permissions and audit log", "Login-as-user / login-as-tenant with banner and audit", "2FA authenticator for customers", "PWA installable panel with offline shell", "Tenant isolation: same email can join different panels"]],
   ];
@@ -485,7 +575,7 @@ export function Pakistan() {
     <section className="section"><div className="wrap-wide">
       <p className="eyebrow">SMM panel in Pakistan</p>
       <h1 style={{ fontSize: "2.4rem", marginTop: 14, maxWidth: "22ch" }}>Start your own SMM panel in Pakistan — Secure payments ready</h1>
-      <p className="sub" style={{ maxWidth: "66ch" }}>Create your panel free, connect a provider, and sell Instagram, TikTok and YouTube services to customers worldwide. Free forever with no commission: up to 1,000 services, Fast Customer Support with live chat and all payment gateways. Premium is only $0.99/month for unlimited services, no watermark.</p>
+      <p className="sub" style={{ maxWidth: "66ch" }}>Create your panel free, connect a provider, and sell Instagram, TikTok and YouTube services to customers worldwide. Free forever with no commission: 5 panels per email, custom domain, up to 1,000 services, fast support with live chat and all payment gateways. Premium is only $0.99/30 days for unlimited panels and services, no watermark.</p>
       <div className="row" style={{ marginTop: 20 }}>
         <Link className="btn btn-primary btn-lg" href="/signup">Create free panel</Link>
         <Link className="btn btn-lg" href="/panel/demo">View demo panel</Link>
@@ -513,8 +603,8 @@ export function Pakistan() {
         <div className="card"><h2 style={{ fontSize: "1.25rem" }}>Built for phone owners</h2>
           <p className="muted" style={{ margin: 0 }}>Run everything from your phone: approve customer deposits, check orders, answer tickets and edit prices. Your customers get their own login and signup pages, drip-feed, mass orders and an API for resellers.</p></div>
         <div className="card"><h2 style={{ fontSize: "1.25rem" }}>Questions</h2>
-          <p className="muted"><strong>Do I need a domain?</strong> No — start on your panel link, attach your own domain any time.</p>
-          <p className="muted"><strong>Is there an activation fee?</strong> No. The Free plan is free forever with no commission. Premium ($0.99/month) removes the watermark and unlocks unlimited services, IP/country blacklist, priority support and a custom domain.</p>
+          <p className="muted"><strong>Do I need a domain?</strong> No — start on your panel link, or attach your own custom domain any time, free on both plans.</p>
+          <p className="muted"><strong>Is there an activation fee?</strong> No. The Free plan is free forever with no commission. Premium ($0.99/30 days) removes the watermark and unlocks unlimited panels and services, IP/country blacklist and priority support. Custom domain is already included free.</p>
           <p className="muted" style={{ margin: 0 }}><strong>Can I sell child panels?</strong> Yes — sell ready sub-panels with your catalogue copied at your markup.</p></div>
       </div>
     </div></section>
@@ -524,16 +614,16 @@ export function Pakistan() {
 export function Pricing() {
   return (<><Header /><main className="section"><div className="wrap-wide">
     <span className="eyebrow">Pricing</span>
-    <h1 style={{ fontSize: "2.5rem", marginTop: 12 }}>Free forever. Premium $0.99/month.</h1>
+    <h1 style={{ fontSize: "2.5rem", marginTop: 12 }}>Free forever. Premium $0.99/30 days.</h1>
     <p className="muted" style={{ maxWidth: "66ch", fontSize: "1.05rem" }}>
       Create and set up your panel free and sell from day one — <strong>no commission on either plan</strong>, no activation fee.
-      Free includes up to 1,000 services, Fast Customer Support with live chat and all payment gateways.
-      Premium adds unlimited services, no watermark, IP/country blacklist, priority support and a custom domain.</p>
+      Free includes 5 panels per email, a custom domain, up to 1,000 services, fast support with live chat and all payment gateways.
+      Premium adds unlimited panels and services, no watermark, IP/country blacklist and priority support.</p>
     <div style={{ marginTop: 26 }}><PlanCards /></div>
     <PlanComparison />
     <div className="grid grid-3" style={{ marginTop: 22 }}>
       {[[Wallet, "Free means free", "Your panel is live the moment you create it. No trial, no activation top-up and no commission — connect a provider, add payment methods and start selling."],
-        [BadgePercent, "No commission, ever", "Your customers pay you directly and you keep it all on both plans. Premium is a flat $0.99/month, not a cut of your orders."],
+        [BadgePercent, "No commission, ever", "Your customers pay you directly and you keep it all on both plans. Premium is a flat $0.99/30 days, not a cut of your orders."],
         [ShieldCheck, "No lock-in", "Export transaction history as CSV any time. Upgrade to Premium or stay on Free forever — your customers, orders and data stay yours."]].map(([Icon, t, b]) => (
         <article key={String(t)} className="card"><span className="feature-ic"><Icon size={20} aria-hidden /></span>
           <h3 style={{ margin: "12px 0 6px", fontSize: "1.12rem" }}>{String(t)}</h3>
@@ -554,10 +644,10 @@ const FAQS: [string, string][] = [
   ["Do I need coding or hosting?", "No. You create the panel here, it opens on your panel link with its own landing page, and we run the servers, database and updates."],
   ["Where do services come from?", "You connect your own SMM provider with its API URL and key, then import its services with your markup. You can also sell custom services you deliver yourself, like logo design or editing."],
   ["How do my customers pay me?", "Money goes to you directly. Add your own methods in Admin → Payment Methods (none are pre-added) and approve proof, or paste your own Stripe, PayPal or NOWPayments keys for gateway checkout with verified-webhook credit. Balance credits exactly once, with fee/bonus/promo rules you set."],
-  ["What does the free plan cost?", "Nothing — Free is free forever with no commission. It includes up to 1,000 services, Fast Customer Support with live chat, all payment gateways, announcements, drip-feed, promocodes and the reseller API. Free panels include your own logo and favicon and show a small “Built on SmmBuild” watermark."],
-  ["What does Premium add?", "Premium is $0.99/month: unlimited services, no watermark, IP/country blacklist, priority support and a custom domain. Still no commission. Optional add-ons: Banner $0.49 and Notification $0.19."],
-  ["Is my panel on a subdomain or a link?", "Today your panel opens on a link: smm-panel-builder.vercel.app/panel/yourname. When the platform owner attaches a domain, the same panel also opens on yourname subdomain with no change from you. You can also connect your own custom domain."],
-  ["Can I use my own domain?", "Yes, on Premium ($0.99/month). Add the domain in Admin → Domain, paste the exact DNS records we show, and press Verify. We check the real DNS records before marking it verified."],
+  ["What does the free plan cost?", "Nothing — Free is free forever with no commission. One email gets 5 panels, each with a custom domain, up to 1,000 services, fast support with live chat, all payment gateways + manual methods, announcements, drip-feed, promocodes and the reseller API. Free panels include your own logo and favicon and show a small “Built on SmmBuild” watermark."],
+  ["What does Premium add?", "Premium is $0.99/30 days: unlimited panels, unlimited services, custom domain, no watermark, IP/country blacklist and priority support + live chat. Still no commission. Optional add-ons: Banner $0.49 and Notification $0.19."],
+  ["Is my panel on a subdomain or a link?", "Today your panel opens on a link: smm-panel-builder.vercel.app/panel/yourname. When the platform owner attaches a domain, the same panel also opens on yourname subdomain with no change from you. You can also connect your own custom domain on Free or Premium."],
+  ["Can I use my own domain?", "Yes — custom domain is included on the Free plan and on Premium. Check it on the home page, add it in Admin → Domain, paste the exact DNS records we show, and press Verify. We check the real DNS records before marking it verified."],
   ["What is drip-feed?", "An order split into runs over time — for example 10,000 views in 10 runs of 1,000 every hour. Each run is charged when it starts; you can pause or cancel any time, and it pauses itself if balance runs out."],
   ["Can the same customer join two panels?", "Yes. Each panel has separate accounts, balances and orders, even for the same email address."],
   ["Do you offer APIs?", "Every panel has SMM API v2 (services, balance, add, drip-feed, multi-status/cancel/refill up to 100) plus a separate Tenant Admin API key for stats, wallet, orders and users. Your provider and cost are never exposed to resellers."],
@@ -592,7 +682,7 @@ export function Docs() {
         <li>Share your panel link (smm-panel-builder.vercel.app/panel/yourname) and approve payments in Payment Methods → Transactions.</li>
       </ol></section>
     <section style={{ marginTop: 34 }}><h2>Subdomains & custom domains</h2>
-      <p className="muted">Today every panel opens on its link: <code>smm-panel-builder.vercel.app/panel/yourname</code> (admin at <code>/panel/yourname/admin</code>). Real subdomains switch on automatically when the platform owner attaches a domain — panel owners do not need to do anything. To use your own domain, open Admin → Domain and follow the guided steps there.</p></section>
+      <p className="muted">Today every panel opens on its link: <code>smm-panel-builder.vercel.app/panel/yourname</code> (admin at <code>/panel/yourname/admin</code>). Real subdomains switch on automatically when the platform owner attaches a domain — panel owners do not need to do anything. Custom domain is included on Free and Premium: check it on the home page, then open Admin → Domain and follow the guided DNS steps there.</p></section>
     <section style={{ marginTop: 34 }}><h2>Panel API (SMM API v2)</h2>
       <p className="muted">Each panel exposes <code>POST /api/v2</code> on its own domain. On the main site address, add <code>?panel=your-slug</code>. Customers generate their key under Account → API. Send form fields or JSON:</p>
       <pre>{`POST /api/v2
@@ -615,7 +705,7 @@ key=YOUR_KEY&action=cancel&order=ORDER_ID`}</pre>
         <li>Balances are stored in USD; other currencies are display conversions at live rates.</li>
         <li>Every balance change writes a ledger entry with before/after amounts.</li>
         <li>Refunds and payment credits happen exactly once, even on double-clicks.</li>
-        <li>Neither plan takes commission: Free is free forever (up to 1,000 services, watermark shown) and Premium is $0.99/month (unlimited services, no watermark, IP/country blacklist, priority support, custom domain). Drip-feed runs charge when each run starts. Child-panel catalogue copies parent prices + markup; child fulfilment is manual unless the child connects a provider.</li>
+        <li>Neither plan takes commission: Free is free forever (5 panels per email, custom domain, up to 1,000 services, watermark shown) and Premium is $0.99/30 days (unlimited panels and services, custom domain, no watermark, IP/country blacklist, priority support). Drip-feed runs charge when each run starts. Child-panel catalogue copies parent prices + markup; child fulfilment is manual unless the child connects a provider.</li>
       </ul></section>
   </div></main><Footer /></>);
 }
@@ -658,13 +748,13 @@ export function Contact() {
 const LEGAL: Record<string, { title: string; body: string[] }> = {
   terms: { title: "Terms of service", body: [
     "PanelForge provides software to create and run an SMM panel. You are responsible for the services you sell, the providers you connect, and complying with the terms of the social platforms your services relate to.",
-    "The Free plan is free forever and neither plan takes commission on your orders. Premium is $0.99/month and renews until cancelled; panels may be suspended for non-payment after a grace period, fraud, or abuse. Free panels display a “Built on SmmBuild” watermark.",
+    "The Free plan is free forever and neither plan takes commission on your orders. Premium is $0.99/30 days and renews until cancelled; panels may be suspended for non-payment after a grace period, fraud, or abuse. Free panels display a “Built on SmmBuild” watermark.",
     "The platform owner may access tenant panels for support, abuse investigation and legal compliance. Such access is logged in an audit trail. Passwords are hashed and can never be viewed, only reset.",
     "Do not sell illegal services, impersonate brands, or use the platform for spam that breaks the law in your country. Panels that do may be suspended with an appeal ticket."] },
   privacy: { title: "Privacy policy", body: [
     "We store account details, panel settings, orders, wallet ledger entries, tickets and login/session records needed to run your panel and prevent fraud.",
     "Provider API keys are encrypted at rest. Customer API keys and passwords are hashed. Payment proofs you submit are visible to your panel admin for verification.",
-    "We do not sell personal data. Currency rates are fetched from open.er-api.com (ExchangeRate-API) without sending your data. Panel owners may add their own analytics (Google Analytics / Meta Pixel) to their landing page.",
+    "We do not sell personal data. Live currency rates are fetched without sending your personal data. Panel owners may add their own analytics (Google Analytics / Meta Pixel) to their landing page.",
     "You may request export or deletion of your account data through support. Financial ledger records may be retained where the law requires."] },
   refund: { title: "Refund policy", body: [
     "Customer balances: if an order is canceled or partially delivered, the undelivered amount returns to the customer wallet automatically, exactly once. Drip-feed runs that have not started are never charged.",

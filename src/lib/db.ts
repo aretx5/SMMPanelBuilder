@@ -117,12 +117,11 @@ export async function ensureOwnerFromEnv(q: QueryFn): Promise<boolean> {
 
 async function seed(q: QueryFn): Promise<void> {
   const plans: [string, string, string, string, string, number, string][] = [
-    ["free", "Free", "free", "0", "0", 1, "Up to 1000 services, fast customer support, live chat, all payment gateways, no commission, Built on SmmBuild watermark"],
-    ["premium", "Premium", "monthly", "0.99", "0", 1, "Unlimited services, no branding or watermark, edit branding/logo, IP/country blacklist, priority support"],
-    ["growth", "Growth", "monthly", "19", "0", 3, "3 panels, custom domain, no commission, priority support"],
-    ["scale", "Scale", "monthly", "49", "0", 10, "10 panels, custom domains, no commission, API + webhooks"],
+    ["free", "Free", "free", "0", "0", 5, "5 panels, up to 1000 services, custom domain, own logo/favicon, all payment gateways + manual methods, fast support + live chat, Built on SmmBuild watermark, 0% commission"],
+    ["premium", "Premium", "monthly", "0.99", "0", 9999, "Unlimited panels, unlimited services, custom domain, own logo/favicon, no watermark, IP/country blacklist, priority support + live chat, 0% commission"],
   ];
-  for (const p of plans) await q("INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING", p);
+  for (const p of plans) await q(`INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES($1,$2,$3,$4,$5,$6,$7)
+    ON CONFLICT(id) DO UPDATE SET commission_pct=0, panel_limit=EXCLUDED.panel_limit, features=EXCLUDED.features`, p);
   // Owner env seeding runs even when users already exist (existing
   // production DB): promote/reset the env owner on every boot.
   await ensureOwnerFromEnv(q);

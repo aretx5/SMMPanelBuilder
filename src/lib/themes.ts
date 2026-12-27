@@ -70,7 +70,7 @@ export const LANDING_LAYOUTS: { slug: LandingLayout; name: string; blurb: string
   { slug: "minimal", name: "Minimal", blurb: "Quiet typography, price table, nothing extra." },
   { slug: "split", name: "Price-first split", blurb: "Price list left, register form right." },
 ];
-export const RESERVED = new Set(["www","api","admin","owner","app","login","signup","dashboard","panel","create-panel","features","themes","pricing","faq","docs","contact","legal","support","mail","ftp","blog","help","status","panelforge","socpanel","instagram","tiktok","youtube","facebook","google","meta","whatsapp","telegram"]);
+export const RESERVED = new Set(["www","api","admin","owner","owner-login","app","login","signup","dashboard","panel","create-panel","features","themes","pricing","faq","docs","contact","legal","support","mail","ftp","blog","help","status","panelforge","socpanel","instagram","tiktok","youtube","facebook","google","meta","whatsapp","telegram"]);
 export const CURRENCY_OPTIONS: [string, string][] = [
   ["USD","US Dollar"],["PKR","Pakistani Rupee"],["INR","Indian Rupee"],["BDT","Bangladeshi Taka"],
   ["AED","UAE Dirham"],["SAR","Saudi Riyal"],["EUR","Euro"],["GBP","British Pound"],["TRY","Turkish Lira"],

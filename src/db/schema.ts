@@ -6,13 +6,13 @@ export const plans = pgTable("plans", {
   id: text("id").primaryKey(), name: text("name").notNull(), kind: text("kind").notNull().default("free"),
   priceUsd: numeric("price_usd", { precision: 18, scale: 6 }).notNull().default("0"),
   commissionPct: numeric("commission_pct", { precision: 8, scale: 4 }).notNull().default("0"),
-  panelLimit: integer("panel_limit").notNull().default(1), features: text("features").notNull().default(""),
+  panelLimit: integer("panel_limit").notNull().default(5), features: text("features").notNull().default(""),
 });
 export const users = pgTable("users", {
   id: text("id").primaryKey(), email: text("email").notNull(), scopeKey: text("scope_key").notNull(),
   tenantId: text("tenant_id"), name: text("name").notNull(), passwordHash: text("password_hash").notNull(),
   role: text("role").notNull(), status: text("status").notNull().default("active"),
-  panelLimit: integer("panel_limit").notNull().default(1), referralCode: text("referral_code").unique(),
+  panelLimit: integer("panel_limit").notNull().default(5), referralCode: text("referral_code").unique(),
   apiKeyHash: text("api_key_hash"), currency: text("currency").notNull().default("USD"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [unique().on(t.email, t.scopeKey)]);

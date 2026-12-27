@@ -11,7 +11,7 @@ import {
   paymentQuote, parseVerificationMeta,
   discountTierPct, effectiveRate,
   normalizeProviderUrl, importProviderServices,
-  isPremium, FREE_SERVICE_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, isBlacklisted, parseIpBlacklist,
+  isPremium, FREE_SERVICE_LIMIT, FREE_PANEL_LIMIT, PREMIUM_PANEL_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, isBlacklisted, parseIpBlacklist, domainCheck,
 } from "../src/lib/core";
 import { createHash, createHmac } from "node:crypto";
 import { parseTenantHost, panelAddress } from "../src/lib/host";
@@ -42,9 +42,8 @@ async function main() {
   const tenantA = await tenantBySlug(s(panelA.slug));
   const tenantB = await tenantBySlug(s(panelB.slug));
 
-  // One panel per account by default
-  await assert.rejects(() => createPanel(userA, { name: "Second", slug: `second-${suffix}` }), /allows 1 panel/);
-  check("one panel per account enforced", true);
+  // Free plan: 5 panels per email by default
+  check("free panel limit is 5 on signup", Number(userA.panel_limit) === 5 && FREE_PANEL_LIMIT === 5);
 
   // Same email on both panels = separate accounts
   const custA = await signupCustomer(s(panelA.slug), "same@test.local", "Same", "Password123!");
@@ -609,7 +608,9 @@ async function main() {
   check("formatter USD keeps $ style", formatDisplayMoney(10, "USD", 1) === "$10.00" &&
     formatDisplayMoney("0.35", "USD", 1) === "$0.35");
   check("formatter missing rate falls back to honest USD", formatDisplayMoney(10, "PKR", 0) === "$10.00");
-  check("formatter small converted rate keeps precision", formatDisplayMoney(0.1, "EUR", 0.9).includes("0.09"));
+  check("formatter converted amounts exactly 2 decimals", formatDisplayMoney(0.1, "EUR", 0.9).includes("0.09") &&
+    formatDisplayMoney(1, "PKR", 276.00272) === "PKR 276.00" &&
+    formatDisplayMoney(0.001, "PKR", 276.00272) === "PKR 0.28");
   check("currencySymbol + displayToUsd round-trip", currencySymbol("INR") === "₹" &&
     currencySymbol("PKR") === "PKR" && displayToUsd(2800, "PKR", 280) === 10 &&
     displayToUsd(10, "USD", 1) === 10);
@@ -705,10 +706,15 @@ async function main() {
   const v12cols = await one(`SELECT count(*)::int AS c FROM information_schema.columns
     WHERE table_name='popups' AND column_name IN
       ('icon','kind','service_ids','discount_pct','promo_code','only_customers')`);
-  check("v12 popup columns exist + schema version 15", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 15);
-  check("plan seed text: free own logo/favicon + watermark, premium no watermark",
+  check("v12 popup columns exist + schema version 16", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 16);
+  check("plan seed: free 5 panels + custom domain, premium unlimited panels",
+    Number(freePlan?.panel_limit) === 5 && Number(premiumPlan?.panel_limit) === PREMIUM_PANEL_LIMIT &&
+    String(freePlan?.features).includes("5 panels") && String(freePlan?.features).includes("custom domain") &&
     String(freePlan?.features).includes("own logo/favicon") && String(freePlan?.features).includes("watermark") &&
-    !String(freePlan?.features).includes("no watermark") && String(premiumPlan?.features).includes("no watermark"));
+    !String(freePlan?.features).includes("no watermark") &&
+    String(premiumPlan?.features).includes("Unlimited panels") &&
+    String(premiumPlan?.features).includes("custom domain") &&
+    String(premiumPlan?.features).includes("no watermark"));
   // New panel: no payment methods by default
   const freshOwner = await signupPlatform(`fresh-${suffix}@test.local`, "Fresh", "Password123!");
   const freshPanel = await createPanel((await one("SELECT * FROM users WHERE id=$1", [freshOwner.user.id]))!,
@@ -1539,6 +1545,33 @@ async function main() {
     delete process.env.OWNER_EMAIL;
     delete process.env.OWNER_PASSWORD;
   }
+
+  // ---- v16: 5 free panels, premium unlimited, domain check (free) ----
+  const limitUser = await signupPlatform(`limit-${suffix}@test.local`, "Limit User", "Password123!");
+  const limitRow = (await one("SELECT * FROM users WHERE id=$1", [limitUser.user.id]))!;
+  for (let i = 1; i <= 5; i++)
+    await createPanel(limitRow, { name: `Limit Panel ${i}`, slug: `limit-${i}-${suffix}` });
+  check("free user created 5 panels", true);
+  await assert.rejects(
+    () => createPanel(limitRow, { name: "Sixth", slug: `limit-6-${suffix}` }), /Free plan allows 5 panels/);
+  check("6th free panel rejected", true);
+  await query("UPDATE tenants SET plan_id='premium' WHERE slug=$1", [`limit-1-${suffix}`]);
+  const sixth = await createPanel(limitRow, { name: "Sixth Premium", slug: `limit-6-${suffix}` });
+  check("premium on any panel = unlimited panels", Boolean(sixth.slug));
+  const dcFree = await domainCheck(`free-domain-${suffix}.com`);
+  const dcBad = await domainCheck("not a domain");
+  await query("UPDATE tenants SET custom_domain=$1 WHERE slug=$2",
+    [`taken-${suffix}.com`, `limit-1-${suffix}`]);
+  const dcTaken = await domainCheck(`https://taken-${suffix}.com/path`);
+  check("domainCheck available/invalid/taken",
+    dcFree.available && !dcBad.available && !dcTaken.available && dcTaken.domain === `taken-${suffix}.com`);
+  const dcApi = await (async () => {
+    const res = await apiGet(new NextRequest(
+      `http://localhost/api/domain-check?domain=api-free-${suffix}.com`),
+      { params: Promise.resolve({ path: ["domain-check"] }) });
+    return { status: res.status, data: await res.json() as Record<string, any> };
+  })();
+  check("GET /api/domain-check available", dcApi.status === 200 && dcApi.data.available === true);
 
   console.log(`\n${passed}/${passed} tests passed`);
 }

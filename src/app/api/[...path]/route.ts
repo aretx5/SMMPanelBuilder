@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { query, one, isDemo, type Row } from "@/lib/db";
 import {
   HttpError, s, signupPlatform, signupCustomer, login, logout, userFromSession, publicUser,
-  tenantBySlug, tenantByHost, publicTenant as publicTenantBase, slugAvailable, createPanel, placeOrder, refundOrder,
+  tenantBySlug, tenantByHost, publicTenant as publicTenantBase, slugAvailable, domainCheck, createPanel, placeOrder, refundOrder,
   completeOrder, approvePayment, adjustBalance, providerCall, importProviderServices, syncOrderFromProvider, normalizeProviderUrl,
   getRates, verifyDomain, audit, walletBalance, encryptSecret, ensurePaymentMethods,
   isPopupActive, createDripOrder, processDueDrips, platformSetting, baseDomain,
@@ -10,7 +10,7 @@ import {
   submitOrderToProvider, logOrderEvent,
   normalizeServiceSettings, normalizeRegistrationFields, ensureSystemPages, SYSTEM_PAGES,
   parseServiceSettings, discountTierPct, effectiveDiscountPct,
-  isPremium, FREE_SERVICE_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, sendAnnouncement, buyPremium,
+  isPremium, FREE_SERVICE_LIMIT, FREE_PANEL_LIMIT, PREMIUM_PANEL_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, sendAnnouncement, buyPremium,
   assertServiceCapacity, assertNotBlacklisted, parseIpBlacklist, GATEWAYS, GATEWAY_IDS, paymentQuote, parseVerificationMeta,
 } from "@/lib/core";
 import { id, token, sha256, hashPassword, verifyPassword, newTotpSecret, verifyTotp, decryptSecret } from "@/lib/crypto";
@@ -488,7 +488,11 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         ? strip(await query(`SELECT pt.*, t.name AS panel_name, t.slug AS panel_slug FROM platform_topups pt
             JOIN tenants t ON t.id=pt.tenant_id WHERE pt.user_id=$1 ORDER BY pt.created_at DESC LIMIT 50`, [user.id]))
         : [];
+      const premiumPanels = panelRows.some((p) => isPremium(p));
       return json({ user: publicUser(user), panels, demo: isDemo(), balance: await walletBalance(s(user.id)),
+        panelLimit: { used: panels.length,
+          unlimited: s(user.role) === "owner" || premiumPanels || Number(user.panel_limit ?? 0) >= PREMIUM_PANEL_LIMIT,
+          limit: Math.max(FREE_PANEL_LIMIT, Number(user.panel_limit ?? FREE_PANEL_LIMIT) || FREE_PANEL_LIMIT) },
         activationFee: await platformSetting("activation_fee", "10"), topups,
         impersonation: await sessionInfo(req) });
     }
@@ -502,6 +506,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
     }
     if (path === "plans") return json({ plans: strip(await query("SELECT * FROM plans ORDER BY price_usd")) });
     if (path === "slug-check") return json(await slugAvailable(url.searchParams.get("slug") || ""));
+    if (path === "domain-check") return json(await domainCheck(url.searchParams.get("domain") || ""));
     if (path === "rates") return json(await getRates());
     if (path.startsWith("panel/")) {
       const tenant = await tenantBySlug(path.slice(6));
@@ -1207,7 +1212,11 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           ? await one("UPDATE tenants SET plan_id='premium' WHERE id=$1 RETURNING *", [s(b.tenantId)])
           : await one("UPDATE tenants SET plan_id=$1,premium_until=NULL WHERE id=$2 RETURNING *", [plan.id, s(b.tenantId)]);
         if (!t) throw new HttpError(404, "Panel not found.");
-        await query("UPDATE users SET panel_limit=GREATEST(panel_limit,$1) WHERE id=$2", [plan.panel_limit, t.owner_user_id]);
+        // Unlimited comes from an active Premium panel, not this column:
+        // keep the Free floor (5+) and clear any baked-in 9999 on downgrade.
+        await query(`UPDATE users SET panel_limit=CASE WHEN panel_limit>=$1 THEN $2
+          ELSE GREATEST(panel_limit,$2) END WHERE id=$3`,
+          [PREMIUM_PANEL_LIMIT, FREE_PANEL_LIMIT, t.owner_user_id]);
         await audit(s(user.id), s(t.id), "tenant.plan", s(plan.id));
         return { ok: true, planId: s(plan.id), isPremium: isPremium(t), premiumUntil: t.premium_until ?? null };
       }
@@ -1230,7 +1239,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "o.panel-limit": {
         const t = await one("SELECT owner_user_id FROM tenants WHERE id=$1", [s(b.tenantId)]);
         if (!t) throw new HttpError(404, "Panel not found.");
-        await query("UPDATE users SET panel_limit=$1 WHERE id=$2", [Math.max(1, Number(b.limit) || 1), t.owner_user_id]);
+        await query("UPDATE users SET panel_limit=$1 WHERE id=$2", [Math.max(FREE_PANEL_LIMIT, Number(b.limit) || FREE_PANEL_LIMIT), t.owner_user_id]);
         await audit(s(user.id), s(b.tenantId), "user.panel_limit", s(b.limit));
         return { ok: true };
       }
@@ -1578,6 +1587,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         return { ok: true, isPremium: isPremium(tenant) };
       }
       case "a.domain-add": {
+        // Custom domain is included on Free and Premium — no plan gate here.
         const domain = s(b.domain).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
         if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) throw new HttpError(400, "Enter a domain like panel.yourshop.com");
         const taken = await one("SELECT id FROM tenants WHERE custom_domain=$1 AND id<>$2", [domain, tid]);

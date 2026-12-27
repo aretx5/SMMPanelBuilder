@@ -1,8 +1,9 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet, ChevronDown, ChevronRight, ArrowLeft, MoreVertical, Eye, EyeOff, Plus, TicketPercent, Search, Gift, Tag, Percent, Sparkles, Megaphone, Star, Heart, Zap, Bell } from "lucide-react";
+import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet, ChevronDown, ChevronRight, ArrowLeft, MoreVertical, Eye, EyeOff, Plus, TicketPercent, Search, Gift, Tag, Percent, Sparkles, Megaphone, Star, Heart, Zap, Bell, LayoutGrid, Palette, Plug, Store, BookOpen, CircleHelp, Mail, LogIn, UserPlus, LayoutDashboard, Globe, ShieldCheck } from "lucide-react";
 import type { Theme } from "@/lib/themes";
 import { themeBySlug } from "@/lib/themes";
 import { formatDisplayMoney, currencySymbol, displayToUsd } from "@/lib/money";
@@ -268,13 +269,38 @@ export function ImageUpload({ slug, value, onChange, label = "Upload image", kin
 export function Header() {
   const { data } = useLoad("/api/me");
   const [open, setOpen] = useState(false);
+  const pathname = usePathname() || "/";
   const user = data?.user;
-  const links = [["Features", "/features"], ["Themes", "/themes"], ["Providers", "/providers"], ["Pricing", "/pricing"], ["Demo panel", "/panel/demo"], ["Docs", "/docs"], ["FAQ", "/faq"]];
+  const links: [string, string][] = [["Features", "/features"], ["Themes", "/themes"], ["Providers", "/providers"], ["Pricing", "/pricing"], ["Demo panel", "/panel/demo"], ["Docs", "/docs"], ["FAQ", "/faq"]];
+  const groups: { title: string; items: { label: string; href: string; icon: React.ReactNode; hint: string }[] }[] = [
+    { title: "Explore", items: [
+      { label: "Features", href: "/features", icon: <LayoutGrid size={19} aria-hidden />, hint: "Everything your panel can do" },
+      { label: "Themes", href: "/themes", icon: <Palette size={19} aria-hidden />, hint: "Layout themes, light + dark" },
+      { label: "Providers", href: "/providers", icon: <Plug size={19} aria-hidden />, hint: "Connect a direct provider" },
+      { label: "Demo panel", href: "/panel/demo", icon: <Store size={19} aria-hidden />, hint: "See a live panel" },
+    ] },
+    { title: "Pricing & help", items: [
+      { label: "Pricing", href: "/pricing", icon: <Wallet size={19} aria-hidden />, hint: "Free forever · Premium $0.99" },
+      { label: "Docs", href: "/docs", icon: <BookOpen size={19} aria-hidden />, hint: "Launch checklist & API" },
+      { label: "FAQ", href: "/faq", icon: <CircleHelp size={19} aria-hidden />, hint: "Questions, answered plainly" },
+      { label: "Contact", href: "/contact", icon: <Mail size={19} aria-hidden />, hint: "Talk to a human" },
+    ] },
+    { title: "Account", items: user ? [
+      { label: "My panels", href: user.role === "owner" ? "/owner" : "/dashboard", icon: <LayoutDashboard size={19} aria-hidden />, hint: "Your panels & billing" },
+      { label: "New panel", href: "/create-panel", icon: <Plus size={19} aria-hidden />, hint: "Free plan: 5 panels per email" },
+    ] : [
+      { label: "Log in", href: "/login", icon: <LogIn size={19} aria-hidden />, hint: "Panel owners log in here" },
+      { label: "Create your panel", href: "/signup", icon: <UserPlus size={19} aria-hidden />, hint: "Free forever, live in minutes" },
+    ] },
+  ];
+  const isActive = (href: string) => pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
   return (
     <header className="header">
       <div className="wrap-wide header-in">
         <Logo />
-        <nav className="nav-links" aria-label="Main">{links.map(([label, href]) => <Link key={href} href={href}>{label}</Link>)}</nav>
+        <nav className="nav-links" aria-label="Main">{links.map(([label, href]) => (
+          <Link key={href} href={href} className={isActive(href) ? "nav-on" : undefined}
+            aria-current={isActive(href) ? "page" : undefined}>{label}</Link>))}</nav>
         <div style={{ marginInlineStart: "auto" }} className="header-actions">
           <ThemeToggle />
           {user ? <>
@@ -284,36 +310,81 @@ export function Header() {
             <Link className="btn btn-sm header-hide-sm" href="/login">Log in</Link>
             <Link className="btn btn-sm btn-primary header-hide-sm" href="/signup">Create your panel</Link>
           </>}
-          <button className="btn btn-sm" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <X size={17} /> : <Menu size={17} />}</button>
+          <button className="btn btn-sm pf-menu-btn" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open}
+            onClick={() => setOpen(!open)}>{open ? <X size={17} /> : <Menu size={17} />}</button>
         </div>
       </div>
-      {open && <nav className="wrap mobile-menu" aria-label="Mobile">
-        {links.map(([label, href]) => <Link key={href} href={href} onClick={() => setOpen(false)}>{label}</Link>)}
-        <Link href="/contact" onClick={() => setOpen(false)}>Contact</Link>
-        {user ? <><Link href={user.role === "owner" ? "/owner" : "/dashboard"} onClick={() => setOpen(false)}>My panels</Link>
-        <button className="mobile-menu-btn" onClick={async () => { await api("/api/auth/logout", {}); location.href = "/"; }}>Log out</button></>
-        : <><Link href="/login" onClick={() => setOpen(false)}>Log in</Link>
-        <Link href="/signup" onClick={() => setOpen(false)}>Create your panel</Link></>}
-      </nav>}
+      {open && <>
+        <div className="pf-drawer-back" onClick={() => setOpen(false)} aria-hidden />
+        <aside className="pf-drawer" aria-label="Menu">
+          <div className="pf-drawer-head">
+            <Logo />
+            <button className="btn btn-sm" aria-label="Close menu" onClick={() => setOpen(false)}><X size={16} aria-hidden /></button>
+          </div>
+          <nav className="pf-drawer-nav" aria-label="Mobile">
+            {groups.map((g) => (
+              <div key={g.title} className="pf-drawer-group">
+                <span className="pf-drawer-group-title">{g.title}</span>
+                {g.items.map((item, i) => (
+                  <Link key={item.href} href={item.href} onClick={() => setOpen(false)}
+                    className={`pf-drawer-link${isActive(item.href) ? " on" : ""}`}
+                    aria-current={isActive(item.href) ? "page" : undefined}>
+                    <span className="pf-drawer-ic" style={{ background: navColor(i + g.title.length) }}>{item.icon}</span>
+                    <span className="pf-drawer-text"><strong>{item.label}</strong><small>{item.hint}</small></span>
+                    <ChevronRight size={17} aria-hidden className="pf-drawer-chev" />
+                  </Link>
+                ))}
+              </div>
+            ))}
+          </nav>
+          <div className="pf-drawer-foot">
+            {user
+              ? <button className="btn pf-drawer-cta" onClick={async () => { await api("/api/auth/logout", {}); location.href = "/"; }}>
+                  <LogOut size={16} aria-hidden /> Log out</button>
+              : <Link className="btn btn-primary pf-drawer-cta" href="/signup" onClick={() => setOpen(false)}>
+                  Create your panel — free <ChevronRight size={16} aria-hidden /></Link>}
+            <p className="small muted" style={{ margin: "10px 0 0", textAlign: "center" }}>
+              Free forever · No commission · Custom domain included</p>
+          </div>
+        </aside>
+      </>}
     </header>
   );
 }
 export function Footer() {
+  const col = (title: string, items: [string, string][]) => (
+    <nav className="pf-foot-col" aria-label={title}>
+      <strong className="pf-foot-title">{title}</strong>
+      {items.map(([label, href]) => <Link key={href + label} href={href}>{label}</Link>)}
+    </nav>
+  );
   return (
-    <footer className="footer">
-      <div className="wrap-wide grid grid-4">
-        <div><Logo /><p className="muted small" style={{ maxWidth: "34ch" }}>Create your own branded SMM panel without coding. Your panel, your prices, your customers — we run the software.</p></div>
-        <div><strong>Product</strong><p className="small" style={{ display: "grid", gap: 7 }}>
-          <Link href="/features">Features</Link><Link href="/themes">Themes</Link><Link href="/pricing">Pricing</Link><Link href="/panel/demo">Live demo panel</Link><Link href="/signup">Create your panel</Link></p></div>
-        <div><strong>Panel owners</strong><p className="small" style={{ display: "grid", gap: 7 }}>
-          <Link href="/dashboard">My panels</Link><Link href="/create-panel">New panel</Link><Link href="/docs">API docs</Link><Link href="/login">Owner login</Link></p></div>
-        <div><strong>Help</strong><p className="small" style={{ display: "grid", gap: 7 }}>
-          <Link href="/faq">FAQ</Link><Link href="/contact">Contact</Link>
-          <Link href="/legal/terms">Terms</Link><Link href="/legal/privacy">Privacy</Link><Link href="/legal/refund">Refunds</Link></p></div>
+    <footer className="footer pf-footer">
+      <div className="wrap-wide pf-foot-grid">
+        <div className="pf-foot-brand">
+          <Logo />
+          <p className="muted small">Create your own branded SMM panel without coding — services, payments, wallet and support built in. We run the software, you keep the money.</p>
+          <div className="pf-foot-chips">
+            <span className="chip chip-ok"><Check size={13} aria-hidden /> Free forever</span>
+            <span className="chip"><Wallet size={13} aria-hidden /> No commission</span>
+            <span className="chip"><Globe size={13} aria-hidden /> Custom domain included</span>
+            <span className="chip"><ShieldCheck size={13} aria-hidden /> Premium $0.99/30 days</span>
+          </div>
+        </div>
+        {col("Product", [["Features", "/features"], ["Themes", "/themes"], ["Providers", "/providers"],
+          ["Pricing", "/pricing"], ["Live demo panel", "/panel/demo"]])}
+        {col("Panel owners", [["Create your panel", "/signup"], ["Log in", "/login"],
+          ["My panels", "/dashboard"], ["New panel", "/create-panel"], ["API docs", "/docs"]])}
+        {col("Help", [["FAQ", "/faq"], ["Contact", "/contact"], ["Terms", "/legal/terms"],
+          ["Privacy", "/legal/privacy"], ["Refunds", "/legal/refund"]])}
       </div>
-      <div className="wrap-wide spread small muted" style={{ marginTop: 28, borderTop: "1px solid var(--line)", paddingTop: 18 }}>
+      <div className="wrap-wide pf-foot-bottom">
         <span>© 2026 PanelForge. Original software, built for panel owners everywhere.</span>
-        <span>Exchange rates by ExchangeRate-API (open.er-api.com).</span>
+        <span className="pf-foot-bottom-links">
+          <Link href="/pricing">Free vs Premium</Link>
+          <Link href="/faq">FAQ</Link>
+          <Link href="/contact">Support</Link>
+        </span>
       </div>
     </footer>
   );
@@ -366,7 +437,7 @@ export function useDisplayCurrency() {
     fmt: (v: unknown) => formatDisplayMoney(v as number, d.ready ? d.currency : "USD", d.rate),
     toUsd: (amount: number) => displayToUsd(amount, d.ready ? d.currency : "USD", d.rate),
     convertedNote: d.currency !== "USD" && d.ready
-      ? `Shown in ${d.currency}, converted from the USD wallet at the live rate (1 USD ≈ ${currencySymbol(d.currency)} ${d.rate.toLocaleString("en", { maximumFractionDigits: 4 })}).`
+      ? `Shown in ${d.currency}, converted from the USD wallet at the live rate (1 USD ≈ ${currencySymbol(d.currency)} ${d.rate.toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}).`
       : "" };
 }
 export const money = (v: unknown) =>
@@ -945,8 +1016,10 @@ export function MoneyInput({ name, value, onChange, placeholder, required, ariaL
     const externalChange = value !== emitted.current;
     if (!dirty.current || externalChange) {
       const n = Number(value);
+      const rate = dc.ready ? dc.rate : 1;
       setText(value === "" || value == null || !Number.isFinite(n) ? String(value ?? "")
-        : String(Math.round(n * (dc.ready ? dc.rate : 1) * 10000) / 10000));
+        : rate !== 1 ? (n * rate).toFixed(2)
+        : String(Math.round(n * 10000) / 10000));
       emitted.current = value ?? "";
       if (externalChange) dirty.current = false;
     }

@@ -1239,7 +1239,7 @@ function Funds({ data, run, err }: { data: R; run: (b: R, m?: string) => Promise
       </div>
       <Field label={`Amount (${dc.currency})`}
         hint={dc.currency === "USD" ? "This amount credits your wallet."
-          : `Type the ${dc.currency} amount you will pay. It converts at the live rate${Number(form.amount) > 0 ? ` — wallet credit ≈ USD ${Number(form.amount).toFixed(2)}` : ""}.`}>
+          : `Type the ${dc.currency} amount you will pay. It converts at the live rate${Number(form.amount) > 0 ? ` — you pay ≈ ${dc.fmt(Number(form.amount))}, wallet credit ≈ USD ${Number(form.amount).toFixed(2)}` : ""}.`}>
         <MoneyInput name="amount" required value={form.amount} placeholder="0.00"
           onChange={(v) => setForm({ ...form, amount: v })} /></Field>
       <Field label="Deposit promocode (optional)"><input className="input" name="promoCode" spellCheck={false} value={form.promoCode} onChange={(e) => setForm({ ...form, promoCode: e.target.value.toUpperCase() })} placeholder="BONUS20…" /></Field>

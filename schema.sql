@@ -1,7 +1,8 @@
--- PanelForge SMM Panel Builder — complete idempotent schema v14 (safe to re-run, additive only)
--- App also auto-creates/updates tables on first load.
-CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 1, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 1, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
+-- PanelForge SMM Panel Builder — complete idempotent schema v16 (safe to re-run, additive only)
+-- App also auto-creates/updates tables on first load (auto-migrates to v16).
+-- v16: Free = 5 panels per email + custom domain included; Premium = unlimited panels (9999).
+CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 5, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 5, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
 CREATE TABLE IF NOT EXISTS tenants (id text PRIMARY KEY, owner_user_id text NOT NULL, name text NOT NULL, slug text UNIQUE NOT NULL, theme text NOT NULL DEFAULT 'harbour', accent text NOT NULL DEFAULT '#0f766e', language text NOT NULL DEFAULT 'en', currency text NOT NULL DEFAULT 'USD', status text NOT NULL DEFAULT 'active', plan_id text NOT NULL DEFAULT 'free', platform_balance numeric(18,6) NOT NULL DEFAULT 0, custom_domain text, domain_status text NOT NULL DEFAULT 'none', domain_token text, announcement text NOT NULL DEFAULT '', payment_details text NOT NULL DEFAULT '', whatsapp text NOT NULL DEFAULT '', telegram text NOT NULL DEFAULT '', markup_pct numeric(10,4) NOT NULL DEFAULT 30, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS sessions (token_hash text PRIMARY KEY, user_id text NOT NULL, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS wallets (user_id text PRIMARY KEY, tenant_id text, balance numeric(18,6) NOT NULL DEFAULT 0 CHECK (balance >= 0));
@@ -203,28 +204,10 @@ ALTER TABLE popups ADD COLUMN IF NOT EXISTS service_ids text NOT NULL DEFAULT ''
 ALTER TABLE popups ADD COLUMN IF NOT EXISTS discount_pct numeric(8,4) NOT NULL DEFAULT 0;
 ALTER TABLE popups ADD COLUMN IF NOT EXISTS promo_code text NOT NULL DEFAULT '';
 ALTER TABLE popups ADD COLUMN IF NOT EXISTS only_customers boolean NOT NULL DEFAULT false;
-INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('free','Free','free',0,0,1,'1 panel, subdomain, all themes, manual payments, 1000 services, own logo/favicon, watermark, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, features=EXCLUDED.features;
-INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('premium','Premium','monthly',0.99,0,3,'Unlimited services, own logo/favicon, no watermark, IP blacklist, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, features=EXCLUDED.features;
+INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('free','Free','free',0,0,5,'5 panels, up to 1000 services, custom domain, own logo/favicon, all payment gateways + manual methods, fast support + live chat, Built on SmmBuild watermark, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, panel_limit=5, features=EXCLUDED.features;
+INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('premium','Premium','monthly',0.99,0,9999,'Unlimited panels, unlimited services, custom domain, own logo/favicon, no watermark, IP/country blacklist, priority support + live chat, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, panel_limit=9999, features=EXCLUDED.features;
 UPDATE plans SET commission_pct=0;
 UPDATE tenants SET commission_pct_override=0 WHERE commission_pct_override IS NOT NULL;
--- Row-level security policies for a least-privilege (non-owner) app role.
--- The app also enforces tenant_id in every query. To enforce RLS in production,
--- create a non-owner role, grant it DML on these tables, connect with it, and run:
---   ALTER TABLE orders FORCE ROW LEVEL SECURITY; (and likewise for tenant tables)
--- while setting app.tenant_id per transaction. See README.
-ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
-ALTER TABLE services ENABLE ROW LEVEL SECURITY;
-ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
-ALTER TABLE tickets ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS tenant_isolation ON orders;
-CREATE POLICY tenant_isolation ON orders USING (tenant_id = current_setting('app.tenant_id', true));
-DROP POLICY IF EXISTS tenant_isolation ON services;
-CREATE POLICY tenant_isolation ON services USING (tenant_id = current_setting('app.tenant_id', true));
-DROP POLICY IF EXISTS tenant_isolation ON payments;
-CREATE POLICY tenant_isolation ON payments USING (tenant_id = current_setting('app.tenant_id', true));
-DROP POLICY IF EXISTS tenant_isolation ON tickets;
-CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
-
 -- v13 payment gateway SOC operations (additive): real API/webhook event log,
 -- gateway transaction metadata, idempotency + verified-credit tracking.
 CREATE TABLE IF NOT EXISTS gateway_events (
@@ -249,14 +232,6 @@ ALTER TABLE webhook_events ADD COLUMN IF NOT EXISTS payment_id text;
 CREATE INDEX IF NOT EXISTS idx_payments_gateway_status ON payments(tenant_id, gateway, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_payments_external_unique ON payments(tenant_id, gateway, external_id) WHERE external_id IS NOT NULL AND external_id <> '';
 
-CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,15) ON CONFLICT(id) DO UPDATE SET version=15;
-
--- v14 extra payment gateways (Binance Pay, MoonPay, CoinGate, Cashfree,
--- Flutterwave, Paystack, Mercado Pago, PhonePe, Paytm, UPI Gateway,
--- Skrill, Perfect Money, Payeer): no new tables; encrypted credentials
--- live in payment_methods.gateway_config_enc, events in gateway_events.
-
 -- v15 SocPanel-style payment options (additive only): description, extra fee
 -- fixed amount, minimum total payment, daily limit, domain verification
 -- file/meta per method; payments snapshot payable total + bonus percent so
@@ -270,3 +245,31 @@ ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS verification_file_content t
 ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS verification_meta text NOT NULL DEFAULT '';
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS payable_amount numeric(18,6);
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS bonus_pct numeric(8,4);
+-- v16 plan model (additive/idempotent): Free = 5 panels per email with
+-- custom domain included, Premium = unlimited panels (9999). Existing
+-- platform users are raised to at least 5 (owner keeps 99+).
+ALTER TABLE users ALTER COLUMN panel_limit SET DEFAULT 5;
+ALTER TABLE plans ALTER COLUMN panel_limit SET DEFAULT 5;
+UPDATE users SET panel_limit=GREATEST(panel_limit,5) WHERE scope_key='platform' AND role<>'owner';
+INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('free','Free','free',0,0,5,'5 panels, up to 1000 services, custom domain, own logo/favicon, all payment gateways + manual methods, fast support + live chat, Built on SmmBuild watermark, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, panel_limit=5, features=EXCLUDED.features;
+INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('premium','Premium','monthly',0.99,0,9999,'Unlimited panels, unlimited services, custom domain, own logo/favicon, no watermark, IP/country blacklist, priority support + live chat, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, panel_limit=9999, features=EXCLUDED.features;
+-- Row-level security policies for a least-privilege (non-owner) app role.
+-- The app also enforces tenant_id in every query. To enforce RLS in production,
+-- create a non-owner role, grant it DML on these tables, connect with it, and run:
+--   ALTER TABLE orders FORCE ROW LEVEL SECURITY; (and likewise for tenant tables)
+-- while setting app.tenant_id per transaction. See README.
+ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE services ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tickets ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON orders;
+CREATE POLICY tenant_isolation ON orders USING (tenant_id = current_setting('app.tenant_id', true));
+DROP POLICY IF EXISTS tenant_isolation ON services;
+CREATE POLICY tenant_isolation ON services USING (tenant_id = current_setting('app.tenant_id', true));
+DROP POLICY IF EXISTS tenant_isolation ON payments;
+CREATE POLICY tenant_isolation ON payments USING (tenant_id = current_setting('app.tenant_id', true));
+DROP POLICY IF EXISTS tenant_isolation ON tickets;
+CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
+
+CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
+INSERT INTO pf_schema_meta(id,version) VALUES(1,16) ON CONFLICT(id) DO UPDATE SET version=16;

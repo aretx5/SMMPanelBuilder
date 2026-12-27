@@ -1,4 +1,4 @@
 import type { Metadata } from "next";
-export const metadata: Metadata = { title: "FAQ", description: "Answers about creating your SMM panel free, Premium at $0.99/month, payments, domains, live chat support and the watermark.", alternates: { canonical: "/faq" } };
+export const metadata: Metadata = { title: "FAQ", description: "Answers about creating your SMM panel free, Premium at $0.99/30 days, payments, domains, live chat support and the watermark.", alternates: { canonical: "/faq" } };
 import { Faq } from "@/components/marketing";
 export default function Page(){ return <Faq />; }

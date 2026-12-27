@@ -10,6 +10,9 @@ export const cleanEmail = (e: unknown) => s(e).trim().toLowerCase();
 
 // ---- v11 premium / pricing (platform wallet charges, USD) ----
 export const FREE_SERVICE_LIMIT = 1000;
+/** One email = 5 panels on Free; Premium (any panel) = unlimited panels. */
+export const FREE_PANEL_LIMIT = 5;
+export const PREMIUM_PANEL_LIMIT = 9999; // stored/displayed as "Unlimited"
 export const PREMIUM_PRICE_USD = 0.99; // per 30 days
 export const PREMIUM_DAYS = 30;
 export const ANNOUNCE_PRICES = { notification: 0.19, banner: 0.49, both: 0.68 } as const;
@@ -399,9 +402,11 @@ async function createUser(email: string, name: string, password: string, role: s
   }
   const userId = id();
   try {
-    await query(`INSERT INTO users(id,email,scope_key,tenant_id,name,password_hash,role,referral_code,referred_by,custom_fields_json)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [userId, email, scope, tenantId, name.trim(), hashPassword(password), role, userId.slice(0, 8).toUpperCase(), referredBy, JSON.stringify(customFields)]);
+    await query(`INSERT INTO users(id,email,scope_key,tenant_id,name,password_hash,role,panel_limit,referral_code,referred_by,custom_fields_json)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [userId, email, scope, tenantId, name.trim(), hashPassword(password), role,
+       scope === "platform" ? FREE_PANEL_LIMIT : 1,
+       userId.slice(0, 8).toUpperCase(), referredBy, JSON.stringify(customFields)]);
   } catch { throw new HttpError(409, "An account with this email already exists here. Log in instead."); }
   await query("INSERT INTO wallets(user_id,tenant_id,balance) VALUES($1,$2,0)", [userId, tenantId]);
   return (await one("SELECT * FROM users WHERE id=$1", [userId]))!;
@@ -646,15 +651,32 @@ export async function slugAvailable(slug: string): Promise<{ available: boolean;
   return taken ? { available: false, reason: "That subdomain is taken." } : { available: true };
 }
 
+/** Landing-page custom-domain check (free on every plan): validates the
+ *  domain and reports whether another panel already connected it. */
+export async function domainCheck(raw: string): Promise<{ domain: string; available: boolean; reason?: string }> {
+  const domain = s(raw).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "");
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(domain) || !/\.[a-z]{2,}$/.test(domain))
+    return { domain, available: false, reason: "Enter a domain like yourpanel.com or panel.yourshop.com." };
+  const taken = await one("SELECT id FROM tenants WHERE custom_domain=$1", [domain]);
+  return taken
+    ? { domain, available: false, reason: "That domain is already connected to a panel here." }
+    : { domain, available: true };
+}
+
 export async function createPanel(user: Row, input: Record<string, unknown>): Promise<Row> {
   const name = s(input.name).trim();
   const slug = s(input.slug).trim().toLowerCase();
   if (name.length < 2) throw new HttpError(400, "Give your panel a name.");
   const avail = await slugAvailable(slug);
   if (!avail.available) throw new HttpError(400, avail.reason || "Subdomain unavailable.");
-  const count = await one("SELECT count(*)::int AS c FROM tenants WHERE owner_user_id=$1", [user.id]);
-  const limit = Number(user.panel_limit ?? 1);
-  if (Number(count?.c ?? 0) >= limit) throw new HttpError(403, `Your account allows ${limit} panel(s). Ask the platform owner to raise your limit, or upgrade your plan.`);
+  const owned = await query("SELECT plan_id,premium_until FROM tenants WHERE owner_user_id=$1", [user.id]);
+  // Free = 5 panels per email (owner-raised limits above 5 still honoured);
+  // any active Premium panel on the account = unlimited panels.
+  const unlimited = s(user.role) === "owner" || Number(user.panel_limit ?? 0) >= PREMIUM_PANEL_LIMIT
+    || owned.some((t) => isPremium(t));
+  const limit = Math.max(FREE_PANEL_LIMIT, Number(user.panel_limit ?? FREE_PANEL_LIMIT) || FREE_PANEL_LIMIT);
+  if (!unlimited && owned.length >= limit)
+    throw new HttpError(403, `Free plan allows ${limit} panels per email (you have ${owned.length}). Upgrade any panel to Premium ($${PREMIUM_PRICE_USD}/30 days) for unlimited panels.`);
   const tenantId = id();
   const theme = themeBySlug(s(input.theme) || "harbour");
   const accent = /^#[0-9a-fA-F]{6}$/.test(s(input.accent)) ? s(input.accent) : theme.accent;

@@ -8,9 +8,12 @@ import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, LANDING_LAYOUTS, theme
 
 const isPremiumPanel = (t: R) => (t?.is_premium === true || t?.is_premium === 1 || t?.is_premium === "true")
   && !(t?.premium_until && new Date(String(t.premium_until)).getTime() <= Date.now());
-const FREE_FEATURES = ["Up to 1,000 services", "Fast support", "Your own logo, logo text, favicon & OG share image", "“Built on SmmBuild” watermark"];
-const PREMIUM_FEATURES = ["Unlimited services", "No watermark — “Built on SmmBuild” removed",
-  "IP / country blacklist", "Priority support"];
+const FREE_FEATURES = ["5 panels per email", "Up to 1,000 services per panel", "Custom domain included",
+  "Your own logo, favicon & share image", "All payment gateways + manual methods",
+  "Fast support + live chat", "“Built on SmmBuild” watermark"];
+const PREMIUM_FEATURES = ["Unlimited panels", "Unlimited services", "Custom domain included",
+  "Your own logo, favicon & share image", "No watermark — “Built on SmmBuild” removed",
+  "IP / country blacklist", "Priority support + live chat"];
 
 function PasswordField({ label, value, onChange, autoComplete, hint }: {
   label: string; value: string; onChange: (v: string) => void; autoComplete: string; hint?: string;
@@ -24,7 +27,7 @@ function PasswordField({ label, value, onChange, autoComplete, hint }: {
     </button></span></Field>;
 }
 
-export function Login() {
+export function Login({ ownerOnly = false }: { ownerOnly?: boolean } = {}) {
   const { err, node } = useMsg();
   const [form, setForm] = useState({ email: "", password: "", totpCode: "" });
   const [challenge, setChallenge] = useState("");
@@ -33,13 +36,21 @@ export function Login() {
   return (<main className="pf6-auth"><div className="auth-wrap pf6-auth-wrap"><div className="auth-card pf6-auth-card">
     <div className="auth-form pf6-auth-form">
     <div className="pf6-auth-top"><Logo /><ThemeToggle /></div>
-    <h1 style={{ fontSize: "2rem", marginBottom: 8 }}>Log in</h1>
-    <p className="muted">Panel owners log in here. Customers log in on their panel&apos;s own page.</p>
+    <h1 style={{ fontSize: "2rem", marginBottom: 8 }}>{ownerOnly ? "Owner log in" : "Log in"}</h1>
+    <p className="muted">{ownerOnly
+      ? "Platform owner only. Panel owners use the normal log in page."
+      : "Panel owners log in here. Customers log in on their panel's own page."}</p>
     {node}
-    {data?.demo && <div className="toast"><strong>Demo mode.</strong> Try <code>tenant@demo.local</code> / <code>Tenant123!</code> or owner <code>owner@panelforge.local</code> / <code>Owner123!</code>. Demo data resets when the server restarts.</div>}
+    {data?.demo && (ownerOnly
+      ? <div className="toast"><strong>Demo mode.</strong> Owner demo: <code>owner@panelforge.local</code> / <code>Owner123!</code>. Demo data resets when the server restarts.</div>
+      : <div className="toast"><strong>Demo mode.</strong> Try <code>tenant@demo.local</code> / <code>Tenant123!</code>. Demo data resets when the server restarts.</div>)}
     {challenge ? <form onSubmit={async (e) => {
       e.preventDefault(); setBusy(true);
       try { const r = await api("/api/auth/login", { challenge, totpCode: form.totpCode });
+        if (ownerOnly && r.user.role !== "owner") {
+          await api("/api/auth/logout", {}).catch(() => null);
+          throw new Error("This log in is for the platform owner only. Panel owners log in at /login.");
+        }
         location.href = r.user.role === "owner" ? "/owner" : "/dashboard"; }
       catch (ex) { err(ex); setBusy(false); }
     }}>
@@ -53,14 +64,20 @@ export function Login() {
       e.preventDefault(); setBusy(true);
       try { const r = await api("/api/auth/login", { email: form.email, password: form.password });
         if (r.requires2fa) { setChallenge(r.challenge); setBusy(false); }
-        else location.href = r.user.role === "owner" ? "/owner" : "/dashboard"; }
+        else if (ownerOnly && r.user.role !== "owner") {
+          await api("/api/auth/logout", {}).catch(() => null);
+          throw new Error("This log in is for the platform owner only. Panel owners log in at /login.");
+        }
+        else location.href = ownerOnly ? "/owner" : r.user.role === "owner" ? "/owner" : "/dashboard"; }
       catch (ex) { err(ex); setBusy(false); }
     }}>
       <Field label="Email"><input className="input pf6-input" type="email" name="email" autoComplete="email" spellCheck={false} required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
       <PasswordField label="Password" autoComplete="current-password" value={form.password} onChange={(v) => setForm({ ...form, password: v })} />
-      <button className="pf6-btn pf6-btn-primary pf6-auth-btn" disabled={busy}>{busy ? <><Spinner /> Processing Request</> : "Log in"}</button>
-      <p className="small muted" style={{ marginTop: 14 }}>Forgot your password? <Link href="/forgot-password"><strong>Reset it here</strong></Link>.</p>
-      <p className="small muted">No account yet? <Link href="/signup"><strong>Create your panel free</strong></Link></p>
+      <button className="pf6-btn pf6-btn-primary pf6-auth-btn" disabled={busy}>{busy ? <><Spinner /> Processing Request</> : ownerOnly ? "Log in as owner" : "Log in"}</button>
+      {ownerOnly
+        ? <p className="small muted" style={{ marginTop: 14 }}>Panel owner? <Link href="/login"><strong>Use the normal log in</strong></Link>.</p>
+        : <><p className="small muted" style={{ marginTop: 14 }}>Forgot your password? <Link href="/forgot-password"><strong>Reset it here</strong></Link>.</p>
+          <p className="small muted">No account yet? <Link href="/signup"><strong>Create your panel free</strong></Link></p></>}
     </form>}
     </div></div></div></main>);
 }
@@ -115,6 +132,8 @@ export function CreatePanel() {
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [darkPrev, setDarkPrev] = useState(false);
   const stats = useLoad("/api/platform-stats");
+  const wantedDomain = typeof location !== "undefined"
+    ? new URLSearchParams(location.search).get("domain") || "" : "";
   useEffect(() => {
     if (!form.slug) return;
     const timer = setTimeout(async () => {
@@ -126,14 +145,19 @@ export function CreatePanel() {
   return (<><Header /><main className="section"><div className="wrap">
     <h1 style={{ fontSize: "2.2rem", marginBottom: 8 }}>Build your panel</h1>
     <p className="muted" style={{ maxWidth: "60ch" }}>Name it, pick the address customers will visit, choose a look. You can change everything later in admin settings.</p>
-    {node}
+        {node}
+    {wantedDomain && <div className="toast" style={{ marginTop: 16 }}>
+          <strong>Custom domain: {wantedDomain}</strong> — included free. Publish your panel, then
+          attach this domain in Admin → Domain with the guided DNS records.</div>}
     <div className="grid grid-2" style={{ marginTop: 20, alignItems: "start" }}>
       <form className="card" onSubmit={async (e) => {
         e.preventDefault(); setBusy(true);
         try {
           const r = await api("/api/panels", form);
           ok(`Panel published — your address is ${r.panel.address}. Opening admin…`);
-          setTimeout(() => { location.href = `/panel/${r.panel.slug}/admin`; }, 700);
+          setTimeout(() => { location.href = wantedDomain
+            ? `/panel/${r.panel.slug}/admin?tab=domain&domain=${encodeURIComponent(wantedDomain)}`
+            : `/panel/${r.panel.slug}/admin`; }, 700);
         } catch (ex) { err(ex); setBusy(false); }
       }}>
         <Field label="Panel name"><input className="input" name="panel-name" required value={form.name} onChange={(e) => {
@@ -208,6 +232,7 @@ export function CreatePanel() {
         <div className="card" style={{ marginTop: 16 }}>
           <h3 style={{ fontSize: "1.1rem", marginBottom: 8 }}>What you get</h3>
           <ul className="muted small" style={{ paddingInlineStart: 18, display: "grid", gap: 5, margin: 0 }}>
+            <li>5 free panels per email, custom domain included on Free &amp; Premium</li>
             <li>Your own subdomain + landing page customers register on</li>
             <li>Provider import with markup, or custom services</li>
             <li>your own payment methods with bonuses</li>
@@ -274,7 +299,12 @@ export function Dashboard() {
           ))}
         </div>
         <Pager page={page} setPage={setPage} total={panels.length} />
-        <p className="small muted" style={{ marginTop: 16 }}>Panel limit on your account: {data.user.panel_limit}. Need more? <Link href="/contact">Ask us</Link> or upgrade your plan.</p>
+        <p className="small muted" style={{ marginTop: 16 }}>
+          {data.panelLimit?.unlimited
+            ? <>Panels: <strong>{panels.length}</strong> · <strong>Unlimited panels</strong> (Premium active). Custom domain is included on every panel.</>
+            : <>Panels: <strong>{panels.length} of {data.panelLimit?.limit ?? 5}</strong> on the Free plan
+              (5 panels per email, custom domain included). Upgrade any panel to Premium for unlimited panels.</>}
+        </p>
       </>)}
       {tab === "billing" && <Billing panels={panels} data={data} />}
     </Shell>
@@ -288,7 +318,7 @@ function Billing({ panels, data: me }: { panels: R[]; data: R }) {
       <h2 style={{ fontSize: "1.3rem", marginBottom: 10 }}>How billing works</h2>
       <ul className="muted" style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 6 }}>
         <li>Free create, live instantly. No trial, no activation fee, no commission on orders.</li>
-        <li>Premium is $0.99 / 30 days, charged from your platform wallet.</li>
+        <li>Free: 5 panels per email, custom domain included. Premium is $0.99 / 30 days for unlimited panels, charged from your platform wallet.</li>
         <li>Announcements charge the wallet too: notification $0.19 · banner $0.49 · both $0.68.</li>
         <li>Top up in panel admin → Profile / Wallet with payment proof; owner approval credits exactly once.</li>
       </ul>
@@ -323,7 +353,7 @@ export function Owner() {
   const [search, setSearch] = useState("");
   const [txPage, setTxPage] = useState(0);
   const [tenantPage, setTenantPage] = useState(0);
-  if (error) return <main className="wrap section"><div className="toast toast-err">{error}</div><Link className="btn" href="/login">Owner login</Link></main>;
+  if (error) return <main className="wrap section"><div className="toast toast-err">{error}</div><Link className="btn" href="/owner-login">Log in as owner</Link></main>;
   if (!data) return <main className="wrap section"><Loading /></main>;
   const stats = data.stats ?? {};
   const tenants: R[] = (data.tenants ?? []).filter((t: R) => `${t.name} ${t.slug} ${t.owner_email}`.toLowerCase().includes(search.toLowerCase()));
@@ -421,7 +451,7 @@ export function Owner() {
   );
 }
 function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string) => Promise<R | undefined> }) {
-  const [amount, setAmount] = useState(""); const [reason, setReason] = useState(""); const [limit, setLimit] = useState(String(t.panel_limit ?? 1));
+  const [amount, setAmount] = useState(""); const [reason, setReason] = useState(""); const [limit, setLimit] = useState(String(Math.max(5, Number(t.panel_limit ?? 5) || 5)));
   return (
     <article className="card">
       <div className="spread">
@@ -459,7 +489,7 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
         <div style={{ alignSelf: "end", marginBottom: 14 }}><button className="btn" onClick={() => run({ action: "o.tenant-balance", tenantId: t.id, amount, reason }, "Platform balance adjusted.")}>Apply adjustment</button></div>
       </div>
       <div className="row">
-        <label className="small">Panel limit for owner{" "}
+        <label className="small">Free panel limit for owner (min 5; Premium = unlimited){" "}
           <input className="input" style={{ width: 90, minHeight: 36, display: "inline-block" }} name="limit" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} /></label>
         <button className="btn btn-sm" onClick={() => run({ action: "o.panel-limit", tenantId: t.id, limit: Number(limit) }, "Panel limit updated.")}>Save limit</button>
       </div>
@@ -473,7 +503,7 @@ function PlanEditor({ plans, run }: { plans: R[]; run: (b: R, m: string) => Prom
   return (<div style={{ display: "grid", gap: 16 }}>
     <div className="grid grid-3">{plans.slice(page * 10, page * 10 + 10).map((p) => (
       <article key={p.id} className="card"><h3 style={{ fontSize: "1.15rem" }}>{p.name} <span className="muted small">({p.id})</span></h3>
-        <p className="muted small">{money(p.price_usd)}/mo · {p.panel_limit} panel(s)<br />{p.features}</p>
+        <p className="muted small">{money(p.price_usd)}/30 days · {Number(p.panel_limit) >= 9999 ? "Unlimited panels" : `${p.panel_limit} panels`}<br />{p.features}</p>
         <button className="btn btn-sm" onClick={() => setForm({ id: p.id, name: p.name, kind: p.kind, price: String(p.price_usd), panelLimit: String(p.panel_limit), features: p.features })}>Edit</button>
       </article>))}</div>
     <Pager page={page} setPage={setPage} total={plans.length} />
@@ -485,7 +515,7 @@ function PlanEditor({ plans, run }: { plans: R[]; run: (b: R, m: string) => Prom
         <Field label="Kind"><select className="input" name="kind" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
           <option value="free">Free</option><option value="monthly">Monthly / Premium</option></select></Field>
         <Field label="Price USD / month"><input className="input" name="price" inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></Field>
-        <Field label="Panel limit"><input className="input" name="panelLimit" inputMode="numeric" value={form.panelLimit} onChange={(e) => setForm({ ...form, panelLimit: e.target.value })} /></Field>
+        <Field label="Panel limit (9999 = Unlimited)"><input className="input" name="panelLimit" inputMode="numeric" value={form.panelLimit} onChange={(e) => setForm({ ...form, panelLimit: e.target.value })} /></Field>
       </div>
       <Field label="Features (comma separated)"><input className="input" name="features" value={form.features} onChange={(e) => setForm({ ...form, features: e.target.value })} /></Field>
       <button className="btn btn-primary">Save plan</button>

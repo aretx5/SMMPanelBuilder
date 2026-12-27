@@ -1224,3 +1224,67 @@ details.faq{border-radius:20px}
   .pm-verify-row{grid-template-columns:1fr 1fr;gap:8px}
   .pm-hero .pay-logo{width:64px;height:64px}
 }
+
+/* ===== v16: landing drawer menu, footer, plan comparison cards, domain ===== */
+.nav-links a.nav-on{background:var(--accent-soft);color:var(--accent);font-weight:700}
+.pf-menu-btn{display:inline-flex}
+@media(min-width:960px){.pf-menu-btn{display:none}}
+.pf-drawer-back{position:fixed;inset:0;z-index:90;background:rgba(8,12,20,.55);backdrop-filter:blur(2px)}
+.pf-drawer{position:fixed;top:0;inset-inline-end:0;z-index:95;height:100dvh;width:min(360px,92vw);
+  background:var(--surface);color:var(--ink);border-inline-start:1px solid var(--line);
+  box-shadow:-24px 0 60px -24px rgba(0,0,0,.45);display:flex;flex-direction:column;
+  padding:16px;overflow-y:auto;animation:pf-drawer-in .22s ease-out}
+@keyframes pf-drawer-in{from{transform:translateX(24px);opacity:.4}}
+[dir="rtl"] .pf-drawer{animation-name:pf-drawer-in-rtl}
+@keyframes pf-drawer-in-rtl{from{transform:translateX(-24px);opacity:.4}}
+.pf-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.pf-drawer-nav{display:grid;gap:18px;padding:16px 0}
+.pf-drawer-group{display:grid;gap:6px}
+.pf-drawer-group-title{font-size:.72rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);padding:0 6px 2px}
+.pf-drawer-link{display:flex;align-items:center;gap:12px;padding:10px;border-radius:14px;color:var(--ink);border:1px solid transparent}
+.pf-drawer-link:hover{background:var(--surface2);text-decoration:none}
+.pf-drawer-link.on{background:var(--accent-soft);border-color:var(--line)}
+.pf-drawer-link.on strong{color:var(--accent)}
+.pf-drawer-ic{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;flex:none;color:#fff;box-shadow:inset 0 -2px 0 rgba(0,0,0,.16)}
+.pf-drawer-text{display:grid;min-width:0;line-height:1.25}
+.pf-drawer-text strong{font-size:.98rem}
+.pf-drawer-text small{color:var(--muted);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pf-drawer-chev{margin-inline-start:auto;color:var(--muted);flex:none}
+[dir="rtl"] .pf-drawer-chev{transform:scaleX(-1)}
+.pf-drawer-foot{margin-top:auto;padding-top:16px;border-top:1px solid var(--line)}
+.pf-drawer-cta{width:100%;min-height:50px}
+
+/* footer */
+.pf-footer{padding:52px 0 0}
+.pf-foot-grid{display:grid;gap:34px;padding-bottom:40px}
+@media(min-width:768px){.pf-foot-grid{grid-template-columns:1.7fr 1fr 1fr 1fr;gap:28px}}
+.pf-foot-brand p{max-width:38ch;margin:14px 0 16px;line-height:1.6}
+.pf-foot-chips{display:flex;flex-wrap:wrap;gap:8px}
+.pf-foot-col{display:grid;gap:10px;align-content:start}
+.pf-foot-title{font-size:.82rem;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--ink);margin-bottom:4px}
+.pf-foot-col a{color:var(--muted);font-size:.94rem;width:fit-content}
+.pf-foot-col a:hover{color:var(--accent)}
+.pf-foot-bottom{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;justify-content:space-between;
+  border-top:1px solid var(--line);padding-top:18px;padding-bottom:22px;color:var(--muted);font-size:.875rem}
+.pf-foot-bottom-links{display:flex;gap:18px;flex-wrap:wrap}
+.pf-foot-bottom-links a{color:var(--muted);font-weight:600}
+.pf-foot-bottom-links a:hover{color:var(--accent)}
+
+/* Free vs Premium comparison: cards, stacked on phone, side by side on PC */
+.pf-compare-grid{display:grid;gap:16px;align-items:start}
+@media(min-width:768px){.pf-compare-grid{grid-template-columns:1fr 1fr}}
+.pf-compare-card{min-width:0}
+.pf-compare-list{margin:14px 0 0;display:grid}
+.pf-compare-row{display:grid;grid-template-columns:minmax(110px,.9fr) 1.4fr;gap:12px;
+  padding:10px 0;border-top:1px solid var(--line);align-items:start}
+.pf-compare-row dt{font-weight:700;font-size:.9rem;color:var(--ink)}
+.pf-compare-row dd{margin:0;font-size:.92rem;min-width:0;overflow-wrap:break-word}
+@media(max-width:420px){.pf-compare-row{grid-template-columns:1fr;gap:3px;padding:9px 0}}
+
+/* custom domain section */
+.pf-domain-section{background:var(--surface);border-block:1px solid var(--line)}
+.pf-domain-grid{display:grid;gap:28px;align-items:start}
+@media(min-width:960px){.pf-domain-grid{grid-template-columns:1.15fr .85fr}}
+.pf-domain-steps{margin:18px 0 0;padding-inline-start:20px;display:grid;gap:9px;color:var(--muted)}
+.pf-domain-steps strong{color:var(--ink)}
+.pf-domain-card .btn-primary{width:100%}

@@ -25,7 +25,8 @@ export function currencySymbol(currency = "USD"): string {
  * Display formatter: the stored amount is always USD; when a display
  * currency + live rate are selected the amount is converted and shown in
  * that currency only (PKR 2,800.00 / ₹840.00), never as $. USD keeps the
- * compact $x.xxxx style used for small per-1000 rates. A missing/invalid
+ * compact $x.xxxx style used for small per-1000 rates. Converted amounts
+ * always show exactly 2 decimals (PKR 276.00, never 276.00272). A missing/invalid
  * rate falls back to honest USD instead of a wrong converted number.
  */
 export function formatDisplayMoney(
@@ -43,7 +44,7 @@ export function formatDisplayMoney(
     return new Intl.NumberFormat("en", {
       style: "currency", currency: code,
       minimumFractionDigits: 2,
-      maximumFractionDigits: Math.abs(converted) < 10 ? 4 : 2,
+      maximumFractionDigits: 2,
     }).format(converted).replace(/\u00a0/g, " ");
   } catch { return `${code} ${converted.toFixed(2)}`; }
 }
