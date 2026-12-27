@@ -387,7 +387,7 @@ export function Themes() {
       {THEMES.map((t) => (
         <article key={t.slug} className="card" style={{ padding: 16 }}>
           <div className="spread"><strong>{t.name}</strong>
-            <span className="chip" style={{ background: t.accentSoft, color: t.accent, borderColor: "transparent" }}>{t.layoutLabel}</span></div>
+            <span className="chip" style={{ background: "var(--surface2)", color: t.accent, borderColor: "transparent" }}>{t.layoutLabel}</span></div>
           <p className="muted small" style={{ margin: "6px 0 0" }}>{t.blurb} {t.density === "compact" ? "Compact spacing." : "Comfortable spacing."}</p>
         </article>
       ))}

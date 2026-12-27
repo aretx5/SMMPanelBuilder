@@ -319,18 +319,18 @@ async function gatewayStatusPage(req: NextRequest, kind: "webhook" | "callback",
 <meta name="robots" content="noindex">
 <title>${escapeHtml(info ? info.label : "Payment gateway")} ${kind} endpoint</title>
 <style>
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f6f7fb;color:#14181f}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#ffffff;color:#0a0a0a}
 main{max-width:640px;margin:0 auto;padding:28px 18px 48px}
-.card{background:#fff;border:1px solid #e3e6ee;border-radius:18px;padding:24px;box-shadow:0 10px 32px rgba(20,24,31,.07)}
+.card{background:#fff;border:1px solid #e5e5e5;border-radius:18px;padding:24px;box-shadow:0 10px 32px rgba(0,0,0,.07)}
 .badge{display:inline-block;padding:5px 12px;border-radius:999px;font-size:.82rem;font-weight:700}
 .ok{background:#e6f6ec;color:#137333}.warn{background:#fff3d6;color:#8a5a00}.bad{background:#fde8e8;color:#b3261e}
 h1{font-size:1.35rem;line-height:1.35;margin:14px 0 10px}
-p{line-height:1.6;color:#3c4453}
+p{line-height:1.6;color:#404040}
 table{width:100%;border-collapse:collapse;margin:16px 0}
-td{padding:9px 4px;border-bottom:1px solid #eef0f5;vertical-align:top;overflow-wrap:anywhere}
+td{padding:9px 4px;border-bottom:1px solid #f0f0f0;vertical-align:top;overflow-wrap:anywhere}
 td:first-child{color:#6b7280;width:110px;font-weight:600}
-code{display:block;background:#f1f3f8;border:1px solid #e3e6ee;border-radius:10px;padding:11px 12px;overflow-wrap:anywhere;font-size:.86rem}
-ol{line-height:1.65;color:#3c4453;padding-left:22px}
+code{display:block;background:#f5f5f5;border:1px solid #e5e5e5;border-radius:10px;padding:11px 12px;overflow-wrap:anywhere;font-size:.86rem}
+ol{line-height:1.65;color:#404040;padding-left:22px}
 a{color:#2456d6;font-weight:600}
 </style></head><body><main><div class="card">
 <span class="badge ${badgeKind}">${escapeHtml(badge)}</span>

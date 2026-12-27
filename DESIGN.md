@@ -1,7 +1,7 @@
 # PanelForge Design (v3)
 Direction from UI/UX Pro Max search "SMM SaaS dashboard panel" + Impeccable critique of owner screenshots.
-- Light-first: paper #f5f7fb, white surfaces, ink #0f172a, indigo accent; white sidebar, coloured 36px icon chips per nav item, sans headings (no serif).
-- Dark: slate-navy #0b1220/#121c2e, not green-black.
+- Light: true white — paper/surface #ffffff, surface2 #f5f5f5, ink #0a0a0a, line #e5e5e5; white sidebar, coloured icon chips per nav item, sans headings (no serif). Blue/indigo is accent only (buttons, links, active, icon chips, brand logos).
+- Dark: true black — paper/sidebar #000000, surface #111111, surface2 #1a1a1a, ink #ffffff, muted #a3a3a3, line #262626. No navy/blue tint in any background or text (hero, bands, auth, admin, customer panel, drawer, bottom nav, footer, modals). Tenant themes keep layout/type/anim/decor/accent differences on the same white/black base; tenant shell follows the global light/dark setting.
 - Navigation only in sidebar (desktop) / drawer + 5-item bottom nav (phone). No top chip wall.
 - Center ring loading + shimmer skeletons. Brand social SVG badges (YouTube/Instagram/TikTok/Facebook/Telegram/WhatsApp/X/Spotify/Discord/Twitch/Snapchat/LinkedIn/Pinterest), custom uploaded icons win.
 - Themes: exactly 4 (Harbour sidebar / Ledger rail / Violet topbar / Rose shop), each distinct in layout, landing, typography, animation and SVG decor; removed slugs alias to nearest. Auto-sliding landing-preview carousel; compact 2-col footer; one Free vs Premium table; classic rounded sidebar items with subtle tinted icons, floating pill bottom nav.

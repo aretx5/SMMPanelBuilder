@@ -200,6 +200,9 @@ async function main() {
     resolveThemeSlug("unknown-theme") === "harbour" && resolveThemeSlug("ledger") === "ledger");
   check("six distinct landing layouts kept for existing panels", new Set(LANDING_LAYOUTS.map((x) => x.slug)).size === 6);
   check("every theme has sidebar colours/fonts/radius", THEMES.every((x) => x.sidebarBg && x.sidebarInk && x.headingFont && x.font && x.radius));
+  check("themes are true white/black based, no navy or tinted paper (27 Dec)",
+    THEMES.every((x) => x.paper === "#ffffff" && x.surface === "#ffffff" && x.ink === "#0a0a0a" &&
+      x.sidebarBg === "#ffffff" && x.sidebarInk === "#0a0a0a" && x.accentSoft === "#f5f5f5"));
 
   // ---- V2: popup scheduling ----
   const now = new Date("2026-12-26T12:00:00Z");

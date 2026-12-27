@@ -1,3 +1,15 @@
+# PanelForge — latest round (27 Dec 2026, black/white theme fix)
+
+- Dark theme is now true black (#000 paper/sidebar, #111 surface, #1a1a1a
+  surface2, #262626 borders, white/#a3a3a3 text) — navy/slate-blue removed
+  from landing hero/bands, auth side, admin, customer panel, sidebar/drawer/
+  bottom nav, footer, modals/popups and theme previews. Light theme is true
+  white (#fff paper/surface, #f5f5f5 surface2, #0a0a0a ink). Blue/indigo stays
+  only as accent (buttons/links/active/icon chips/brand logos).
+- Tenant shell no longer forces a white sidebar / pale accent-soft in dark
+  mode; it follows the global light/dark setting. 4 themes, prices and all
+  plan rules unchanged. CSS/theme values only — no SQL/schema change.
+
 # PanelForge — latest round (27 Dec 2026, design fixes)
 
 - Compact footer (brand + short line + badges, 2-column links on phone).

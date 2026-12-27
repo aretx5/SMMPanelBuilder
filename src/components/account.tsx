@@ -210,9 +210,9 @@ export function CreatePanel() {
             <span className="preview-addr">{stats.data?.baseDomain
               ? `${form.slug || "yourpanel"}.${stats.data.baseDomain}`
               : `smm-panel-builder.vercel.app/panel/${form.slug || "yourpanel"}`}</span></div>
-          <div style={{ padding: 14, background: darkPrev ? "#10160f" : theme.paper }}>
+          <div style={{ padding: 14, background: darkPrev ? "#000000" : theme.paper }}>
             <ThemePreview theme={theme} accent={form.accent} name={form.name || "Your Panel"} dark={darkPrev} />
-            <div style={{ padding: "16px 4px 4px", color: darkPrev ? "#e9efe9" : theme.ink, fontFamily: theme.font }}>
+            <div style={{ padding: "16px 4px 4px", color: darkPrev ? "#ffffff" : theme.ink, fontFamily: theme.font }}>
               <strong style={{ fontFamily: theme.headingFont, fontSize: "1.3rem" }}>Grow your accounts with {form.name || "your panel"}</strong>
               <p className="small" style={{ opacity: .75, margin: "6px 0 0" }}>
                 {LANDING_LAYOUTS.find((l) => l.slug === form.landingLayout)?.name} landing · real services &amp; prices · customer deposits · drip-feed · support tickets.

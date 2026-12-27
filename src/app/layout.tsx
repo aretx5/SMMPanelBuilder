@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", title: "PanelForge — Create Your Own SMM Panel Free", description: "Your own branded SMM panel, live in minutes." },
   alternates: { canonical: "/" },
 };
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#4f46e5" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: [{ media: "(prefers-color-scheme: light)", color: "#ffffff" }, { media: "(prefers-color-scheme: dark)", color: "#000000" }] };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>

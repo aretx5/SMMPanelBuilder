@@ -428,12 +428,9 @@ export function themeStyle(tenant: R): React.CSSProperties {
   const t = themeBySlug(tenant?.theme);
   return {
     "--accent": tenant?.accent || t.accent,
-    "--accent-soft": t.accentSoft,
     "--radius": t.radius,
     "--heading-font": t.headingFont,
     "--body-font": t.font,
-    "--sidebar-bg": t.sidebarBg,
-    "--sidebar-ink": t.sidebarInk,
     "--theme-paper": t.paper,
     "--theme-ink": t.ink,
   } as React.CSSProperties;
@@ -482,9 +479,9 @@ export function LandingPreview({ theme, name = "Your Panel", dark = false, accen
   theme: Theme; name?: string; dark?: boolean; accent?: string; landing?: string;
 }) {
   const acc = accent || theme.accent;
-  const paper = dark ? "#101623" : theme.paper;
-  const ink = dark ? "#e9eef7" : theme.ink;
-  const surface = dark ? "#182236" : theme.surface;
+  const paper = dark ? "#000000" : theme.paper;
+  const ink = dark ? "#ffffff" : theme.ink;
+  const surface = dark ? "#111111" : theme.surface;
   const layout = landing || theme.landing;
   const nav = (
     <div className="lp-nav">
@@ -496,7 +493,7 @@ export function LandingPreview({ theme, name = "Your Panel", dark = false, accen
   );
   const heroText = (centered = false) => (
     <div className={`lp-hero${centered ? " lp-center" : ""}`}>
-      <span className="lp-eyebrow" style={{ background: theme.accentSoft, color: acc }}>★ {name} · live in minutes</span>
+      <span className="lp-eyebrow" style={{ background: dark ? "#1a1a1a" : theme.accentSoft, color: acc }}>★ {name} · live in minutes</span>
       <strong className="lp-title" style={{ fontFamily: theme.headingFont }}>Grow your accounts with {name}</strong>
       <span className="lp-sub">Followers, likes and views at honest prices. Register, add funds, order in minutes.</span>
       <span className="lp-cta">
@@ -602,7 +599,7 @@ export function ThemeCarousel({ selected, onSelect, name = "Your Panel", dark = 
             <div className="tc-meta">
               <div className="spread" style={{ gap: 8 }}>
                 <strong>{t.name}</strong>
-                <span className="chip" style={{ background: t.accentSoft, color: t.accent, borderColor: "transparent" }}>{t.layoutLabel}</span>
+                <span className="chip" style={{ background: "var(--surface2)", color: t.accent, borderColor: "transparent" }}>{t.layoutLabel}</span>
               </div>
               <p className="muted small" style={{ margin: "5px 0 10px" }}>{t.blurb}</p>
               {onSelect
