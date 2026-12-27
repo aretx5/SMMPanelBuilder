@@ -1,3 +1,31 @@
+# PanelForge — auto-delivery + library compression (27 Dec 2026)
+
+- New service kind "Auto delivery" (admin Services → Add service → Auto
+  delivery tab), price per item, delivered instantly after payment and
+  shown in the buyer's order detail with copy buttons. Three modes:
+  Stock items (one item per line — accounts/codes; atomic FIFO claim with
+  FOR UPDATE SKIP LOCKED inside the money transaction, so an item can
+  never be sold twice; out-of-stock rejects before charge), Unlimited
+  (same item text to every buyer), Webhook (POST order JSON to the admin
+  URL with optional encrypted secret + HMAC header; {items:[...]} or
+  plain-text response is delivered; failure = automatic full refund +
+  owner notification). Optional webhook notify also fires after
+  stock/unlimited deliveries.
+- Stock count on admin service cards + customer availability ("X in
+  stock" / "Out of stock", hideable per service); Stock popup manages
+  remaining/delivered (10/page), add items, remove unsold, clear all.
+  Delivered orders cannot be canceled/refunded; drip-feed blocked.
+  Guest/fast order + reseller API support auto services (API returns
+  delivery items + stock).
+- Library uploads are silently compressed on the server to ~50 KB
+  (sharp resize + WebP, quality stepped; small/SVG/GIF untouched,
+  failure keeps original). No UI change for the uploader.
+- Gateway Operations: outside "Event log" section removed entirely;
+  logs only under the Logs button popup, top 10 newest.
+- Schema v18 additive/idempotent (delivery columns, service_inventory,
+  order_deliveries); app auto-migrates, schema.sql mirrors it — no manual
+  SQL run needed. Tests 334/334.
+
 # PanelForge — latest round (27 Dec 2026, black/white + lifetime + sidebar)
 
 - Premium is now $0.99 LIFETIME everywhere (pricing, plans, wallet, landing,

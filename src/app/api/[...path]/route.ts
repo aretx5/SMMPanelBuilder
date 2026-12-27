@@ -7,13 +7,14 @@ import {
   getRates, verifyDomain, audit, walletBalance, encryptSecret, ensurePaymentMethods,
   isPopupActive, createDripOrder, processDueDrips, platformSetting, baseDomain,
   activePopup, normalizePopupInput, sanitizePopupHtml, gatewayConfig, publicPaymentMethod, createChildPanel, platformWalletState,
-  submitOrderToProvider, logOrderEvent,
+  submitOrderToProvider, logOrderEvent, attachDeliveries, addInventoryItems, inventoryCounts,
   normalizeServiceSettings, normalizeRegistrationFields, ensureSystemPages, SYSTEM_PAGES,
   parseServiceSettings, discountTierPct, effectiveDiscountPct,
   isPremium, FREE_SERVICE_LIMIT, FREE_PANEL_LIMIT, PREMIUM_PANEL_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, sendAnnouncement, buyPremium,
   assertServiceCapacity, assertNotBlacklisted, parseIpBlacklist, GATEWAYS, GATEWAY_IDS, paymentQuote, parseVerificationMeta,
 } from "@/lib/core";
 import { id, token, sha256, hashPassword, verifyPassword, newTotpSecret, verifyTotp, decryptSecret } from "@/lib/crypto";
+import { compressLibraryImage } from "@/lib/image";
 import { createHmac, createHash, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { toMicro, fromMicro, formatDisplayMoney } from "@/lib/money";
 import { storageConfigured, storagePut, storageGet, storageDelete } from "@/lib/storage";
@@ -125,7 +126,7 @@ const MANAGER_PERMISSIONS = ["orders", "services", "providers", "users", "paymen
   "popups", "announcements", "appearance", "integrations", "tickets", "statistics", "settings", "child_panels", "pages"];
 function permissionForAction(action: string): string {
   if (action.startsWith("a.order") || action.startsWith("a.drip")) return "orders";
-  if (action === "a.service-settings" || action.startsWith("a.service") || action.startsWith("a.category") || action === "a.bulk-markup") return "services";
+  if (action === "a.service-settings" || action.startsWith("a.service") || action.startsWith("a.category") || action.startsWith("a.inventory") || action === "a.bulk-markup") return "services";
   if (action === "a.registration-fields") return "settings";
   if (action.startsWith("a.provider")) return "providers";
   if (action.startsWith("a.customer")) return "users";
@@ -507,7 +508,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
     if (path.startsWith("panel/")) {
       const tenant = await tenantBySlug(path.slice(6));
       assertNotBlacklistedReq(req, tenant);
-      const services = await query(`SELECT sv.id,sv.name,sv.description,sv.rate_per_1000,sv.min_qty,sv.max_qty,sv.avg_time,sv.kind,sv.packages,c.name AS category
+      const services = await query(`SELECT sv.id,sv.name,sv.description,sv.rate_per_1000,sv.min_qty,sv.max_qty,sv.avg_time,sv.kind,sv.packages,sv.delivery_mode,sv.show_stock,(SELECT count(*)::int FROM service_inventory si WHERE si.service_id=sv.id AND si.status='available') AS stock_count,c.name AS category
         FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 AND sv.status='active' ORDER BY c.name, sv.sort, sv.name`, [tenant.id]);
       const [stats, categories, methods] = await Promise.all([
         one(`SELECT (SELECT count(*)::int FROM orders WHERE tenant_id=$1) AS orders,
@@ -534,7 +535,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         query("SELECT * FROM payments WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 100", [tenant.id, user.id]),
         query("SELECT * FROM tickets WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 100", [tenant.id, user.id]),
         query("SELECT * FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50", [user.id]),
-        query(`SELECT sv.*,c.name AS category FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 AND sv.status='active' ORDER BY c.name,sv.name`, [tenant.id]),
+        query(`SELECT sv.*,(SELECT count(*)::int FROM service_inventory si WHERE si.service_id=sv.id AND si.status='available') AS stock_count,c.name AS category FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 AND sv.status='active' ORDER BY c.name,sv.name`, [tenant.id]),
         one("SELECT count(*)::int AS c FROM users WHERE referred_by=$1", [user.id]),
         query("SELECT * FROM drip_orders WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 100", [tenant.id, user.id]),
         ensurePaymentMethods(tenant),
@@ -568,8 +569,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         topUsers: svcSettings.top10Enabled ? await topUsersFor(s(tenant.id)) : [],
         myDiscountPct, discountEnabled: svcSettings.discountEnabled,
         discountTiers: discountInfo.tiers, discountInfo,
-        orders: strip(orders), ledger: strip(ledger), payments: strip(payments), tickets: strip(tickets), ticketMessages: strip(msgs),
-        notifications: strip(notifications), services: strip(services).map((x) => { delete x.cost_per_1000; delete x.provider_id; delete x.provider_service_id; return x; }),
+        orders: strip(await attachDeliveries(orders)), ledger: strip(ledger), payments: strip(payments), tickets: strip(tickets), ticketMessages: strip(msgs),
+        notifications: strip(notifications), services: strip(services).map((x) => { delete x.cost_per_1000; delete x.provider_id; delete x.provider_service_id; delete x.delivery_item; delete x.delivery_webhook_url; delete x.delivery_webhook_secret_enc; if (x.show_stock === false) x.stock_count = null; return x; }),
         referrals: referrals?.c ?? 0, dripOrders: strip(dripOrders),
         paymentMethods: methods.filter((m) => m.status === "active").map((m) => methodView(req, tenant, m)),
         announcementDismissed: tenant.announcement_id
@@ -599,7 +600,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
           (SELECT coalesce(sum(charge),0) FROM orders o WHERE o.user_id=u.id AND o.status<>'canceled') AS spent
           FROM users u LEFT JOIN wallets w ON w.user_id=u.id WHERE u.tenant_id=$1 ORDER BY u.created_at DESC LIMIT 500`, [tenant.id])),
         query("SELECT id,tenant_id,name,url,balance,currency,status,last_checked_at,created_at,priority,low_balance_threshold,last_error FROM providers WHERE tenant_id=$1 ORDER BY priority,created_at", [tenant.id]),
-        query("SELECT sv.*,c.name AS category FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 ORDER BY c.name,sv.name LIMIT 1000", [tenant.id]),
+        query(`SELECT sv.*,(SELECT count(*)::int FROM service_inventory si WHERE si.service_id=sv.id AND si.status='available') AS stock_count,(SELECT count(*)::int FROM service_inventory si WHERE si.service_id=sv.id AND si.status='delivered') AS delivered_count,c.name AS category FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 ORDER BY c.name,sv.name LIMIT 1000`, [tenant.id]),
         query("SELECT * FROM categories WHERE tenant_id=$1 ORDER BY sort,name", [tenant.id]),
         query("SELECT o.*,u.email AS customer_email FROM orders o JOIN users u ON u.id=o.user_id WHERE o.tenant_id=$1 ORDER BY o.created_at DESC LIMIT 300", [tenant.id]),
         query("SELECT p.*,u.email AS customer_email FROM payments p JOIN users u ON u.id=p.user_id WHERE p.tenant_id=$1 ORDER BY p.created_at DESC LIMIT 200", [tenant.id]),
@@ -649,8 +650,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
       try { notificationMatrix = JSON.parse(s(tenant.notification_matrix) || "{}"); } catch { notificationMatrix = {}; }
       return json({ tenant: publicTenant(tenant), customers: customerRows, users: customerRows,
         customPrices: customPriceRows.map(publicCustomPrice), topUsers, media: strip(media),
-        providers: strip(providers), services: strip(services),
-        categories: strip(categories), orders: strip(orders), payments: strip(payments), coupons: strip(coupons),
+        providers: strip(providers), services: strip(services).map((x) => { x.delivery_webhook_secret_set = Boolean(x.delivery_webhook_secret_enc); delete x.delivery_webhook_secret_enc; return x; }),
+        categories: strip(categories), orders: strip(await attachDeliveries(orders)), payments: strip(payments), coupons: strip(coupons),
         tickets: strip(tickets), ticketMessages: strip(msgs), stats, daily: strip(daily),
         paymentMethods: methods.map((m) => methodView(req, tenant, m, true)), dripOrders: strip(dripOrders),
         ticketStats: await ticketStatsFor(s(tenant.id)),
@@ -742,12 +743,19 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
       const qty = Math.floor(Number(body.quantity));
       if (!Number.isFinite(qty) || qty < Number(svc.min_qty) || qty > Number(svc.max_qty))
         throw new HttpError(400, `Quantity must be between ${svc.min_qty} and ${svc.max_qty}.`);
-      if (!s(body.link).trim()) throw new HttpError(400, "Enter the link / username.");
+      if (svc.kind !== "auto" && !s(body.link).trim()) throw new HttpError(400, "Enter the link / username.");
+      if (svc.kind === "auto" && (s(svc.delivery_mode) || "inventory") === "inventory") {
+        const counts = await inventoryCounts(s(tenant.id), s(svc.id));
+        if (counts.available < qty)
+          throw new HttpError(409, counts.available === 0 ? "Out of stock. This item is sold out." : `Only ${counts.available} left in stock.`);
+      }
       const methods = await ensurePaymentMethods(tenant);
       const method = methods.find((m) => s(m.name) === s(body.method) && m.status === "active" && ["manual", "custom"].includes(s(m.gateway || "manual")));
       if (!method) throw new HttpError(400, "Pick a manual payment method for guest order proof.");
       if (s(body.proof).trim().length < 4) throw new HttpError(400, "Paste your transaction ID / proof.");
-      const charge = svc.kind === "custom" ? Number(svc.rate_per_1000) : Number(svc.rate_per_1000) * qty / 1000;
+      const charge = svc.kind === "custom" ? Number(svc.rate_per_1000)
+        : svc.kind === "auto" ? Number(svc.rate_per_1000) * qty
+        : Number(svc.rate_per_1000) * qty / 1000;
       if (Number(method.min_amount ?? 0) > 0 && charge < Number(method.min_amount))
         throw new HttpError(400, `Minimum payment for ${s(method.name)} is $${Number(method.min_amount).toFixed(2)}.`);
       if (Number(method.max_amount ?? 0) > 0 && charge > Number(method.max_amount))
@@ -765,7 +773,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
          guestQuote.payable.toFixed(6), guestQuote.fee.toFixed(6)]);
       await query(`INSERT INTO guest_orders(id,tenant_id,user_id,service_id,service_name,link,quantity,charge,payment_id)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [guestId, tenant.id, signup.user.id, svc.id, svc.name, s(body.link).trim(), qty, charge.toFixed(6), paymentId]);
+        [guestId, tenant.id, signup.user.id, svc.id, svc.name, s(body.link).trim() || "Auto delivery", qty, charge.toFixed(6), paymentId]);
       const owner = await one("SELECT owner_user_id FROM tenants WHERE id=$1", [tenant.id]);
       if (owner) await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Guest order payment to review',$4)",
         [id(), tenant.id, owner.owner_user_id, `$${charge.toFixed(2)} guest order: ${s(svc.name)}`]);
@@ -1454,22 +1462,82 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "a.service-save": {
         const rate = Number(b.rate); const min = Math.max(1, Number(b.min) || 1); const max = Math.max(min, Number(b.max) || min);
         if (!s(b.name).trim() || !Number.isFinite(rate) || rate < 0) throw new HttpError(400, "Service name and a valid price are required.");
-        const fields = [tid, s(b.categoryId) || null, s(b.name).trim(), s(b.description), rate.toFixed(6), (Number(b.cost) || 0).toFixed(6), min, max, s(b.avgTime), s(b.kind) === "custom" ? "custom" : "standard", s(b.packages), s(b.status) === "disabled" ? "disabled" : "active",
-          b.refillEnabled !== false, b.cancelEnabled !== false, b.dripEnabled !== false,
+        const kind = ["custom", "auto"].includes(s(b.kind)) ? s(b.kind) : "standard";
+        const deliveryMode = ["inventory", "unlimited", "webhook"].includes(s(b.deliveryMode)) ? s(b.deliveryMode) : "inventory";
+        const webhookUrl = s(b.deliveryWebhookUrl).trim().slice(0, 500);
+        if (kind === "auto") {
+          if (deliveryMode === "unlimited" && !s(b.deliveryItem).trim())
+            throw new HttpError(400, "Enter the item text that unlimited delivery sends to every buyer.");
+          if ((deliveryMode === "webhook" || b.deliveryWebhookNotify) && webhookUrl && !/^https?:\/\//.test(webhookUrl))
+            throw new HttpError(400, "Delivery webhook URL must start with https:// (or http://).");
+          if (deliveryMode === "webhook" && !webhookUrl)
+            throw new HttpError(400, "Enter your delivery webhook URL — we POST each order there and deliver its response.");
+        }
+        const fields = [tid, s(b.categoryId) || null, s(b.name).trim(), s(b.description), rate.toFixed(6), (Number(b.cost) || 0).toFixed(6), min, max, s(b.avgTime), kind, s(b.packages), s(b.status) === "disabled" ? "disabled" : "active",
+          kind === "auto" ? false : b.refillEnabled !== false, kind === "auto" ? false : b.cancelEnabled !== false, kind === "auto" ? false : b.dripEnabled !== false,
           ["default", "package", "subscription", "custom"].includes(s(b.serviceType)) ? s(b.serviceType) : "default",
           ["camera","music","play","like","heart","star","users","eye","chat","globe"].includes(s(b.icon)) ? s(b.icon) : "star",
-          /^(https?:\/\/|\/)/.test(s(b.iconUrl)) ? s(b.iconUrl).slice(0, 500) : ""];
-        if (b.serviceId) {
+          /^(https?:\/\/|\/)/.test(s(b.iconUrl)) ? s(b.iconUrl).slice(0, 500) : "",
+          deliveryMode, s(b.deliveryItem).slice(0, 2000), webhookUrl,
+          Boolean(b.deliveryWebhookNotify), b.showStock !== false];
+        let serviceId = s(b.serviceId);
+        if (serviceId) {
           const upd = await query(`UPDATE services SET category_id=$2,name=$3,description=$4,rate_per_1000=$5,cost_per_1000=$6,min_qty=$7,max_qty=$8,avg_time=$9,kind=$10,packages=$11,status=$12,
-              refill_enabled=$13,cancel_enabled=$14,drip_enabled=$15,service_type=$16,icon=$17,icon_url=$18
-            WHERE id=$19 AND tenant_id=$1 RETURNING id`, [...fields, s(b.serviceId)]);
+              refill_enabled=$13,cancel_enabled=$14,drip_enabled=$15,service_type=$16,icon=$17,icon_url=$18,
+              delivery_mode=$19,delivery_item=$20,delivery_webhook_url=$21,delivery_webhook_notify=$22,show_stock=$23
+            WHERE id=$24 AND tenant_id=$1 RETURNING id`, [...fields, serviceId]);
           if (!upd.length) throw new HttpError(404, "Service not found on this panel.");
         } else {
           await assertServiceCapacity(tenant, 1);
-          await query(`INSERT INTO services(id,tenant_id,category_id,name,description,rate_per_1000,cost_per_1000,min_qty,max_qty,avg_time,kind,packages,status,refill_enabled,cancel_enabled,drip_enabled,service_type,icon,icon_url)
-            VALUES($19,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`, [...fields, id()]);
+          serviceId = id();
+          await query(`INSERT INTO services(id,tenant_id,category_id,name,description,rate_per_1000,cost_per_1000,min_qty,max_qty,avg_time,kind,packages,status,refill_enabled,cancel_enabled,drip_enabled,service_type,icon,icon_url,delivery_mode,delivery_item,delivery_webhook_url,delivery_webhook_notify,show_stock)
+            VALUES($24,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`, [...fields, serviceId]);
         }
-        return { ok: true };
+        // Webhook secret: encrypted, blank on edit keeps the saved one.
+        if (s(b.deliveryWebhookSecret).trim())
+          await query("UPDATE services SET delivery_webhook_secret_enc=$1 WHERE id=$2 AND tenant_id=$3",
+            [encryptSecret(s(b.deliveryWebhookSecret).trim()), serviceId, tid]);
+        else if (b.clearDeliveryWebhookSecret)
+          await query("UPDATE services SET delivery_webhook_secret_enc='' WHERE id=$1 AND tenant_id=$2", [serviceId, tid]);
+        // Initial / extra stock pasted in the form (one item per line).
+        let stockAdded = 0;
+        if (kind === "auto" && deliveryMode === "inventory" && s(b.inventoryItems).trim())
+          stockAdded = await addInventoryItems(tid, serviceId, s(b.inventoryItems));
+        const counts = kind === "auto" ? await inventoryCounts(tid, serviceId) : null;
+        return { ok: true, serviceId, stockAdded, stock: counts };
+      }
+      case "a.inventory-list": {
+        const svc = await one("SELECT id,name,kind,delivery_mode FROM services WHERE id=$1 AND tenant_id=$2", [s(b.serviceId), tid]);
+        if (!svc) throw new HttpError(404, "Service not found on this panel.");
+        const page = Math.max(0, Math.floor(Number(b.page) || 0));
+        const status = s(b.status) === "delivered" ? "delivered" : "available";
+        const rows = await query(`SELECT id,item,status,order_id,created_at,delivered_at FROM service_inventory
+          WHERE tenant_id=$1 AND service_id=$2 AND status=$3 ORDER BY seq LIMIT 10 OFFSET $4`,
+          [tid, svc.id, status, page * 10]);
+        const counts = await inventoryCounts(tid, s(svc.id));
+        return { ok: true, service: { id: svc.id, name: svc.name }, items: strip(rows), page,
+          total: status === "delivered" ? counts.delivered : counts.available, counts };
+      }
+      case "a.inventory-add": {
+        const svc = await one("SELECT id,kind FROM services WHERE id=$1 AND tenant_id=$2", [s(b.serviceId), tid]);
+        if (!svc || svc.kind !== "auto") throw new HttpError(404, "Auto-delivery service not found.");
+        const added = await addInventoryItems(tid, s(svc.id), s(b.items));
+        if (!added) throw new HttpError(400, "Paste at least one item — one item per line.");
+        await audit(s(user.id), tid, "inventory.add", `${added} item(s)`);
+        return { ok: true, added, counts: await inventoryCounts(tid, s(svc.id)) };
+      }
+      case "a.inventory-remove": {
+        // Only unsold stock can be removed; delivered items stay as history.
+        const rows = await query(`DELETE FROM service_inventory
+          WHERE id=$1 AND tenant_id=$2 AND status='available' RETURNING service_id`, [s(b.itemId), tid]);
+        if (!rows.length) throw new HttpError(404, "Item not found or already delivered.");
+        return { ok: true, counts: await inventoryCounts(tid, s(rows[0].service_id)) };
+      }
+      case "a.inventory-clear": {
+        const rows = await query(`DELETE FROM service_inventory
+          WHERE tenant_id=$1 AND service_id=$2 AND status='available' RETURNING id`, [tid, s(b.serviceId)]);
+        await audit(s(user.id), tid, "inventory.clear", `${rows.length} item(s)`);
+        return { ok: true, removed: rows.length, counts: await inventoryCounts(tid, s(b.serviceId)) };
       }
       case "a.service-delete": await query("DELETE FROM services WHERE id=$1 AND tenant_id=$2", [s(b.serviceId), tid]); return { ok: true };
       case "a.bulk-markup": {
@@ -1743,14 +1811,18 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         if (m[2].length > 700000) throw new HttpError(400, "Image must be under 512 KB.");
         const mid = id();
         const key = `media/${tid}/${mid}`;
-        const inBucket = await storagePut(key, Buffer.from(m[2], "base64"), m[1]);
+        // Silently shrink library images to ~50 KB on the server (resize +
+        // WebP). The uploader sees the same upload flow and URL either way.
+        const compressed = await compressLibraryImage(Buffer.from(m[2], "base64"), m[1]);
+        const storedDataUrl = `data:${compressed.mime};base64,${compressed.buffer.toString("base64")}`;
+        const inBucket = await storagePut(key, compressed.buffer, compressed.mime);
         // Bucket when configured; Neon data_url fallback so uploads never break.
         await query("INSERT INTO media_assets(id,tenant_id,kind,mime,data_url,storage_key,name) VALUES($1,$2,$3,$4,$5,$6,$7)",
-          [mid, tid, s(b.kind).slice(0, 40) || "image", m[1], inBucket ? "" : dataUrl, inBucket ? key : "",
+          [mid, tid, s(b.kind).slice(0, 40) || "image", compressed.mime, inBucket ? "" : storedDataUrl, inBucket ? key : "",
            s(b.name).trim().slice(0, 160) || "Uploaded image"])
           .catch(() => query("INSERT INTO media_assets(id,tenant_id,kind,mime,data_url,storage_key) VALUES($1,$2,$3,$4,$5,$6)",
-            [mid, tid, s(b.kind).slice(0, 40) || "image", m[1], inBucket ? "" : dataUrl, inBucket ? key : ""]));
-        await audit(s(user.id), tid, "media.upload", m[1]);
+            [mid, tid, s(b.kind).slice(0, 40) || "image", compressed.mime, inBucket ? "" : storedDataUrl, inBucket ? key : ""]));
+        await audit(s(user.id), tid, "media.upload", compressed.mime);
         return { ok: true, url: `/api/media/${mid}`, bucketConfigured: storageConfigured(), bucketUsed: inBucket };
       }
       case "a.media-list-refresh": return { ok: true };
@@ -2343,11 +2415,14 @@ async function panelApi(req: NextRequest, b: Record<string, unknown>) {
   try {
     switch (s(b.action)) {
       case "services": {
-        const rows = await query(`SELECT sv.id,sv.name,sv.rate_per_1000,sv.min_qty,sv.max_qty,sv.refill_enabled,sv.cancel_enabled,sv.drip_enabled,sv.service_type,c.name AS category
+        const rows = await query(`SELECT sv.id,sv.name,sv.rate_per_1000,sv.min_qty,sv.max_qty,sv.refill_enabled,sv.cancel_enabled,sv.drip_enabled,sv.service_type,sv.kind,sv.delivery_mode,
+          (SELECT count(*)::int FROM service_inventory si WHERE si.service_id=sv.id AND si.status='available') AS stock_count,c.name AS category
           FROM services sv LEFT JOIN categories c ON c.id=sv.category_id WHERE sv.tenant_id=$1 AND sv.status='active' ORDER BY sv.name`, [tid]);
         return json(rows.map((r) => ({ service: r.id, name: r.name, category: r.category, rate: s(r.rate_per_1000),
           min: r.min_qty, max: r.max_qty, type: s(r.service_type) || "Default",
-          refill: Boolean(r.refill_enabled), cancel: Boolean(r.cancel_enabled), dripfeed: Boolean(r.drip_enabled) })));
+          refill: Boolean(r.refill_enabled), cancel: Boolean(r.cancel_enabled), dripfeed: Boolean(r.drip_enabled),
+          ...(r.kind === "auto" ? { auto_delivery: true, delivery_mode: s(r.delivery_mode) || "inventory",
+            stock: (s(r.delivery_mode) || "inventory") === "inventory" ? Number(r.stock_count ?? 0) : null } : {}) })));
       }
       case "balance": return json({ balance: await walletBalance(s(user.id)), currency: "USD" });
       case "add": {
@@ -2359,15 +2434,17 @@ async function panelApi(req: NextRequest, b: Record<string, unknown>) {
         }
         const order = await placeOrder({ tenant, userId: s(user.id), serviceId: s(b.service), link: s(b.link), quantity: Number(b.quantity),
           idempotencyKey: s(b.idempotency_key) || `api:${id()}` });
-        return json({ order: order.id });
+        const items = Array.isArray(order.delivery_items) ? order.delivery_items : [];
+        return json({ order: order.id, status: s(order.status), ...(items.length ? { delivery: items } : {}) });
       }
       case "status": {
         const statusMap: Record<string, string> = { pending: "Pending", processing: "Processing", in_progress: "In progress", completed: "Completed", partial: "Partial", canceled: "Canceled", needs_review: "Pending" };
         const shape = (o: Row) => ({ charge: s(o.charge), start_count: o.start_count ?? 0,
-          status: statusMap[s(o.status)] || "Pending", remains: o.remains ?? o.quantity, currency: "USD" });
+          status: statusMap[s(o.status)] || "Pending", remains: o.remains ?? o.quantity, currency: "USD",
+          ...(Array.isArray(o.delivery_items) && o.delivery_items.length ? { delivery: o.delivery_items } : {}) });
         const multi = s(b.orders).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 100);
         if (multi.length) {
-          const rows = await query("SELECT * FROM orders WHERE tenant_id=$1 AND user_id=$2 AND id = ANY($3)", [tid, user.id, multi]);
+          const rows = await attachDeliveries(await query("SELECT * FROM orders WHERE tenant_id=$1 AND user_id=$2 AND id = ANY($3)", [tid, user.id, multi]));
           const out: Record<string, unknown> = {};
           for (const oid of multi) {
             const found = rows.find((r) => s(r.id) === oid);
@@ -2377,7 +2454,7 @@ async function panelApi(req: NextRequest, b: Record<string, unknown>) {
         }
         const o = await one("SELECT * FROM orders WHERE id=$1 AND tenant_id=$2 AND user_id=$3", [s(b.order), tid, user.id]);
         if (!o) return json({ error: "Order not found." }, 404);
-        return json(shape(o));
+        return json(shape((await attachDeliveries([o]))[0]));
       }
       case "cancel": {
         const multi = s(b.orders).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 100);

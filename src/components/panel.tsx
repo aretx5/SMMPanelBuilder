@@ -139,10 +139,15 @@ function customRate(data: R | undefined, serviceId: unknown): number | null {
   return null;
 }
 const effectiveRate = (svc: R, data?: R) => customRate(data, svc.id) ?? (Number(svc.rate_per_1000) || 0);
+/** Auto-delivery availability: null = unlimited/webhook or count hidden. */
+const stockOf = (svc: R): number | null =>
+  svc?.kind === "auto" && (svc.delivery_mode || "inventory") === "inventory" && svc.stock_count != null
+    ? Number(svc.stock_count) : null;
 const myDiscount = (data: R) => Math.min(90, Math.max(0, Number(data?.myDiscountPct ?? data?.user?.discount_pct ?? 0)));
 function priceParts(svc: R, cfg: SvcSettings, data?: R): { amount: number; suffix: string } {
   const rate = effectiveRate(svc, data);
   if (svc.kind === "custom") return { amount: rate, suffix: " flat" };
+  if (svc.kind === "auto") return { amount: rate, suffix: " /item" };
   if (cfg.priceDisplay === "per100") return { amount: rate / 10, suffix: " /100" };
   if (cfg.priceDisplay === "per10000") return { amount: rate * 10, suffix: " /10000" };
   return { amount: rate, suffix: " /1000" };
@@ -884,7 +889,11 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
     (!category || String(s.category || "General") === category) &&
     `${s.name} ${s.category} ${s.provider_service_id ?? ""}`.toLowerCase().includes(search.toLowerCase())), [services, search, category]);
   const svc = services.find((s) => s.id === serviceId) ?? filtered[0];
-  const rawTotal = svc ? (svc.kind === "custom" ? effectiveRate(svc, data) : effectiveRate(svc, data) * (Number(qty) || 0) / 1000) : 0;
+  const rawTotal = svc ? (svc.kind === "custom" ? effectiveRate(svc, data)
+    : svc.kind === "auto" ? effectiveRate(svc, data) * (Number(qty) || 0)
+    : effectiveRate(svc, data) * (Number(qty) || 0) / 1000) : 0;
+  const stock = svc ? stockOf(svc) : null;
+  const outOfStock = stock !== null && stock <= 0;
   const svcPackages = String(svc?.packages ?? "").match(/\d[\d,]*/g)?.map((x) => Number(x.replace(/,/g, ""))).filter((x) => x > 0) ?? [];
   const packageQuantities = cfg.packagesEnabled
     ? [...new Set([...svcPackages, ...cfg.packageQuantities])].sort((a, b) => a - b).slice(0, 20) : [];
@@ -896,7 +905,9 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
       e.preventDefault(); if (!svc) return; setBusy(true);
       try {
         const r = await run({ action: "c.order", serviceId: svc.id, link, quantity: Number(qty), note, idempotencyKey: idem });
-        notify(`Order placed. Charge ${money(r.order?.charge)}. Status: ${r.order?.status}.`);
+        notify(Array.isArray(r.order?.delivery_items) && r.order.delivery_items.length
+          ? `Delivered instantly. Charge ${money(r.order?.charge)}. Your item(s) are in Orders.`
+          : `Order placed. Charge ${money(r.order?.charge)}. Status: ${r.order?.status}.`);
         setIdem(newIdem()); setLink("");
         go("orders");
       } catch (ex) { err(ex); } finally { setBusy(false); }
@@ -930,6 +941,10 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
           <span>ID <code title={svc.id}>{shortId(svc.id, svc.provider_service_id)}</code></span>
         </div>
         <div className="svc-chips">
+          {svc.kind === "auto" && <span className="chip chip-ok">Instant delivery</span>}
+          {stock !== null && (stock > 0
+            ? <span className="chip chip-ok">{stock.toLocaleString()} in stock</span>
+            : <span className="chip chip-bad">Out of stock</span>)}
           {svc.refill_enabled && <span className="chip chip-ok">Refill</span>}
           {svc.cancel_enabled && <span className="chip">Cancel</span>}
           {cfg.dripFeedEnabled && svc.drip_enabled && <span className="chip">Drip-feed</span>}
@@ -941,10 +956,12 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
           catch (e) { err(e); }
         }}><Heart size={14} aria-hidden /> {(data.favorites ?? []).includes(svc.id) ? "Remove favourite" : "Add to favourites"}</button>
       </div>}
-      <Field label={svc?.kind === "custom" ? "Your details (brand, style, requirements)" : "Link / username"}>
-        <input className="input" name="link" required value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://instagram.com/yourpage…" /></Field>
-      {svc?.kind !== "custom" && <Field label="Quantity"><input className="input" name="quantity" inputMode="numeric" required value={qty} onChange={(e) => setQty(e.target.value.replace(/[^0-9]/g, ""))} /></Field>}
-      {svc?.kind !== "custom" && packageQuantities.length > 0 && (
+      {svc?.kind !== "auto" && <Field label={svc?.kind === "custom" ? "Your details (brand, style, requirements)" : "Link / username"}>
+        <input className="input" name="link" required value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://instagram.com/yourpage…" /></Field>}
+      {svc?.kind === "auto" && <p className="small muted" style={{ margin: "0 0 12px" }}>
+        Delivered instantly after payment — your item(s) appear in Orders right away.</p>}
+      {svc?.kind !== "custom" && <Field label={svc?.kind === "auto" ? "Quantity (items)" : "Quantity"}><input className="input" name="quantity" inputMode="numeric" required value={qty} onChange={(e) => setQty(e.target.value.replace(/[^0-9]/g, ""))} /></Field>}
+      {svc?.kind !== "custom" && svc?.kind !== "auto" && packageQuantities.length > 0 && (
         <div className="row" style={{ marginBottom: 14 }} aria-label="Package quantities">
           {packageQuantities.map((q) => (
             <button key={q} type="button" className={`btn btn-sm${Number(qty) === q ? " btn-primary" : ""}`}
@@ -960,7 +977,8 @@ function NewOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) => 
         </div>
         <p className="small muted" style={{ margin: "4px 0 10px" }}>Your balance: {money(data.balance)}
           {total > Number(data.balance) && <> — not enough. <button type="button" className="btn btn-sm" onClick={() => go("funds")}>Add funds first</button></>}</p>
-        <button className="btn btn-primary" style={{ width: "100%", minHeight: 50 }} disabled={busy} aria-busy={busy}>{busy ? "Placing order…" : "Place order"}</button>
+        <button className="btn btn-primary" style={{ width: "100%", minHeight: 50 }} disabled={busy || outOfStock} aria-busy={busy}>
+          {busy ? "Placing order…" : outOfStock ? "Out of stock" : svc?.kind === "auto" ? "Buy now — instant delivery" : "Place order"}</button>
       </div>
     </form>
     {cfg.multipleOrderEnabled && <form className="card" onSubmit={async (e) => {
@@ -993,7 +1011,10 @@ function FastOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) =>
   const [idem, setIdem] = useState(() => newIdem());
   const svc = services.find((s) => s.id === serviceId) ?? services[0];
   const discountPct = myDiscount(data);
-  const raw = svc ? (svc.kind === "custom" ? effectiveRate(svc, data) : effectiveRate(svc, data) * (Number(qty) || 0) / 1000) : 0;
+  const raw = svc ? (svc.kind === "custom" ? effectiveRate(svc, data)
+    : svc.kind === "auto" ? effectiveRate(svc, data) * (Number(qty) || 0)
+    : effectiveRate(svc, data) * (Number(qty) || 0) / 1000) : 0;
+  const fastStock = svc ? stockOf(svc) : null;
   const total = raw * (1 - discountPct / 100);
   if (!services.length) return <div className="card"><Empty title="No services on this panel yet." /></div>;
   return (<form className="card" style={{ maxWidth: 640, margin: "0 auto" }} onSubmit={async (e) => {
@@ -1012,13 +1033,15 @@ function FastOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) =>
           <option key={s.id} value={s.id}>{s.category} — {s.name} ({money(price.amount)}{price.suffix})</option>); })}
       </select>
     </Field>
-    <Field label="Link / username">
+    {svc?.kind !== "auto" && <Field label="Link / username">
       <input className="input" name="link" required value={link} onChange={(e) => setLink(e.target.value)}
-        placeholder="https://instagram.com/yourpage…" /></Field>
+        placeholder="https://instagram.com/yourpage…" /></Field>}
+    {svc?.kind === "auto" && <p className="small muted">
+      Instant delivery after payment.{fastStock !== null ? (fastStock > 0 ? ` ${fastStock.toLocaleString()} in stock.` : " Out of stock.") : ""}</p>}
     {svc?.kind !== "custom" && <>
-      <Field label="Quantity"><input className="input" name="quantity" inputMode="numeric" required value={qty}
+      <Field label={svc?.kind === "auto" ? "Quantity (items)" : "Quantity"}><input className="input" name="quantity" inputMode="numeric" required value={qty}
         onChange={(e) => setQty(e.target.value.replace(/[^0-9]/g, ""))} /></Field>
-      {cfg.packagesEnabled && <div className="row" style={{ marginBottom: 14 }} aria-label="Package quantities">
+      {cfg.packagesEnabled && svc?.kind !== "auto" && <div className="row" style={{ marginBottom: 14 }} aria-label="Package quantities">
         {cfg.packageQuantities.map((q) => (
           <button key={q} type="button" className={`btn btn-sm${Number(qty) === q ? " btn-primary" : ""}`}
             aria-pressed={Number(qty) === q} onClick={() => setQty(String(q))}>{q.toLocaleString()}</button>
@@ -1029,8 +1052,8 @@ function FastOrder({ data, run, err, go }: { data: R; run: (b: R, m?: string) =>
       <span className="muted">Total{discountPct > 0 ? ` · ${discountPct}% discount applied` : ""}</span>
       <strong className="tnum order-total">{money(total)}</strong>
     </div>
-    <button className="btn btn-primary" style={{ width: "100%", minHeight: 54 }} disabled={busy} aria-busy={busy}>
-      {busy ? "Placing order…" : "Place fast order"}</button>
+    <button className="btn btn-primary" style={{ width: "100%", minHeight: 54 }} disabled={busy || fastStock === 0} aria-busy={busy}>
+      {busy ? "Placing order…" : fastStock === 0 ? "Out of stock" : "Place fast order"}</button>
     <button type="button" className="btn" style={{ width: "100%", marginTop: 10 }} onClick={() => go("order")}>
       Full order form instead</button>
   </form>);
@@ -1069,13 +1092,20 @@ function Orders({ data, run, err, ok }: { data: R; run: (b: R, m?: string) => Pr
             {o.drip_id && <span className="chip">drip-feed</span>}</td>
           <td><strong>{o.service_name}</strong><div className="small muted" style={{ overflowWrap: "anywhere" }}>{o.link}</div>
             {o.start_count != null && <div className="small muted tnum">Start {o.start_count} · Remains {o.remains ?? "—"}</div>}
-            {o.refund_reason && <div className="small muted">Refund: {o.refund_reason}</div>}</td>
+            {o.refund_reason && <div className="small muted">Refund: {o.refund_reason}</div>}
+            {Array.isArray(o.delivery_items) && o.delivery_items.length > 0 && <div style={{ marginTop: 6 }}>
+              <span className="chip chip-ok">Delivered × {o.delivery_items.length}</span>
+              <div style={{ display: "grid", gap: 4, marginTop: 6 }}>{o.delivery_items.map((item: string, i: number) => (
+                <span key={i} className="row" style={{ gap: 6 }}>
+                  <code className="small" style={{ overflowWrap: "anywhere" }}>{item}</code>
+                  <CopyBtn text={item} /></span>))}</div>
+            </div>}</td>
           <td className="tnum">{o.quantity}</td><td className="tnum">{money(o.charge)}</td>
           <td><StatusChip status={o.status} /></td>
           <td><div className="row">
             {["pending", "needs_review"].includes(o.status) && svc?.cancel_enabled !== false &&
               <button className="btn btn-sm" onClick={() => void askConfirm("Cancel this order and refund to balance?").then((ok) => { if (ok) void act({ action: "c.order-cancel", orderId: o.id }, "Order canceled and refunded."); })}>Cancel</button>}
-            {o.status === "completed" && svc?.refill_enabled !== false &&
+            {o.status === "completed" && svc?.kind !== "auto" && svc?.refill_enabled !== false &&
               <button className="btn btn-sm" onClick={async () => {
                 try { const r = await run({ action: "c.order-refill", orderId: o.id }); ok(`Refill requested: ${JSON.stringify(r.provider)}`); } catch (e) { err(e); }
               }}>Refill</button>}
@@ -1115,7 +1145,11 @@ function Services({ data, go, run, err }: { data: R; go: (t: string) => void; ru
           <td><code title={s.id}>{shortId(s.id, s.provider_service_id)}</code></td>
           <td><strong>{s.name}</strong>{isPopular(s, cfg) && <span className="chip chip-ok" style={{ marginInlineStart: 8 }}><Star size={13} aria-hidden /> Popular</span>}<div className="small muted">{s.category}{cfg.avgTimeEnabled && s.avg_time ? ` · ${s.avg_time}` : ""}
             {s.refill_enabled ? " · refill" : ""}{s.cancel_enabled ? " · cancel" : ""}{cfg.dripFeedEnabled && s.drip_enabled ? " · drip" : ""}</div>
-            {s.description && <div className="small muted">{s.description}</div>}</td>
+            {s.description && <div className="small muted">{s.description}</div>}
+            {s.kind === "auto" && <div style={{ marginTop: 4 }}><span className="chip chip-ok">Instant delivery</span>
+              {stockOf(s) !== null && (stockOf(s)! > 0
+                ? <span className="chip chip-ok" style={{ marginInlineStart: 6 }}>{stockOf(s)!.toLocaleString()} in stock</span>
+                : <span className="chip chip-bad" style={{ marginInlineStart: 6 }}>Out of stock</span>)}</div>}</td>
           <td className="tnum">{money(priceParts(s, cfg, data).amount)}{priceParts(s, cfg, data).suffix}
             {customRate(data, s.id) != null && <div><span className="chip chip-ok">Your custom price</span></div>}</td>
           <td className="tnum">{s.min_qty}–{s.max_qty}</td>
@@ -1720,7 +1754,9 @@ function GuestOrder({ slug, tenant, services, paymentMethods }: { slug: string; 
   const svc = services.find((s) => s.id === form.serviceId) ?? services[0];
   const method = manualMethods.find((m) => m.name === form.method) ?? manualMethods[0];
   const charge = svc ? (svc.kind === "custom" ? Number(svc.rate_per_1000)
+    : svc.kind === "auto" ? Number(svc.rate_per_1000) * (Number(form.quantity) || 0)
     : Number(svc.rate_per_1000) * (Number(form.quantity) || 0) / 1000) : 0;
+  const guestStock = svc ? stockOf(svc) : null;
   if (services.length === 0 || manualMethods.length === 0) return null;
   return (<form className="card" onSubmit={async (e) => {
     e.preventDefault(); if (!svc) return; setBusy(true);
@@ -1748,10 +1784,12 @@ function GuestOrder({ slug, tenant, services, paymentMethods }: { slug: string; 
         <Field label="Your name"><input className="input" name="name" autoComplete="name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
         <Field label="Email"><input className="input" type="email" name="email" autoComplete="email" spellCheck={false} required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@example.com…" /></Field>
         <Field label="Service"><select className="input" name="service" value={svc?.id ?? ""} onChange={(e) => setForm({ ...form, serviceId: e.target.value })}>
-          {services.map((s) => <option key={s.id} value={s.id}>{s.category} — {s.name} ({money(s.rate_per_1000)}/{s.kind === "custom" ? "flat" : "1000"})</option>)}
+          {services.map((s) => <option key={s.id} value={s.id}>{s.category} — {s.name} ({money(s.rate_per_1000)}/{s.kind === "custom" ? "flat" : s.kind === "auto" ? "item" : "1000"}){stockOf(s) !== null ? (stockOf(s)! > 0 ? ` · ${stockOf(s)} in stock` : " · out of stock") : ""}</option>)}
         </select></Field>
-        <Field label="Link / username"><input className="input" name="link" required value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} placeholder="https://instagram.com/yourpage…" /></Field>
-        {svc?.kind !== "custom" && <Field label="Quantity"><input className="input" name="quantity" inputMode="numeric" required value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value.replace(/[^0-9]/g, "") })} /></Field>}
+        {svc?.kind !== "auto" && <Field label="Link / username"><input className="input" name="link" required value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} placeholder="https://instagram.com/yourpage…" /></Field>}
+        {svc?.kind !== "custom" && <Field label={svc?.kind === "auto" ? "Quantity (items)" : "Quantity"}><input className="input" name="quantity" inputMode="numeric" required value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value.replace(/[^0-9]/g, "") })} /></Field>}
+        {svc?.kind === "auto" && <p className="small muted" style={{ alignSelf: "end" }}>
+          Instant delivery after payment approval.{guestStock !== null ? (guestStock > 0 ? ` ${guestStock.toLocaleString()} in stock.` : " Out of stock.") : ""}</p>}
         <Field label="Payment method"><select className="input" name="method" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>
           {manualMethods.map((m) => <option key={m.id} value={m.name}>{m.name}</option>)}</select></Field>
       </div>

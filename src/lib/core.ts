@@ -1,5 +1,6 @@
 import { query, one, tx, type Row, type QueryFn } from "./db";
 import { id, token, sha256, hashPassword, verifyPassword, encryptSecret, decryptSecret, verifyTotp } from "./crypto";
+import { createHmac } from "node:crypto";
 import { toMicro, fromMicro, chargeFor } from "./money";
 import { RESERVED, themeBySlug } from "./themes";
 import { parseTenantHost, panelAddress } from "./host";
@@ -237,7 +238,8 @@ export type EffectiveRate = {
 };
 /** Pure pricing helper shared by placeOrder (and therefore drip runs, which
  *  place real orders). A per-user custom price replaces the list rate; for
- *  kind='custom' services the rate is a fixed price, not per-1000. */
+ *  kind='custom' services the rate is a fixed price, not per-1000;
+ * kind='auto' (auto-delivery) the rate is a fixed price per item. */
 export function effectiveRate(opts: {
   listRate: string | number; customRate?: string | number | null;
   kind?: string; quantity: number; userDiscountPct?: number;
@@ -249,7 +251,10 @@ export function effectiveRate(opts: {
   const ratePer1000 = customPrice ? s(opts.customRate) : s(opts.listRate);
   const qty = Math.floor(opts.quantity);
   const listCharge = opts.kind === "custom"
-    ? fromMicro(toMicro(ratePer1000)) : chargeFor(ratePer1000, qty);
+    ? fromMicro(toMicro(ratePer1000))
+    : opts.kind === "auto" // fixed price per delivered item
+      ? fromMicro(toMicro(ratePer1000) * BigInt(Math.max(0, qty)))
+      : chargeFor(ratePer1000, qty);
   const tierPct = discountTierPct(opts.settings, Number(opts.spent ?? 0));
   const discountPct = effectiveDiscountPct(opts.settings, Number(opts.userDiscountPct ?? 0), Number(opts.spent ?? 0));
   const chargeMicro = discountPct > 0
@@ -735,7 +740,6 @@ export async function adjustBalance(tenantId: string, userId: string, amount: st
 export async function placeOrder(opts: { tenant: Row; userId: string; serviceId: string; link: string; quantity: number; idempotencyKey: string; note?: string }): Promise<Row> {
   const { tenant, userId } = opts;
   if (tenant.status !== "active") throw new HttpError(403, "This panel is currently suspended.");
-  if (!opts.link.trim()) throw new HttpError(400, "Enter the link / username for this order.");
   const order = await tx(async (q) => {
     const dup = await q("SELECT * FROM orders WHERE idempotency_key=$1", [opts.idempotencyKey]);
     if (dup.length) {
@@ -745,6 +749,8 @@ export async function placeOrder(opts: { tenant: Row; userId: string; serviceId:
     const svcRows = await q("SELECT * FROM services WHERE id=$1 AND tenant_id=$2 AND status='active'", [opts.serviceId, tenant.id]);
     if (!svcRows.length) throw new HttpError(404, "Service not found on this panel.");
     const svc = svcRows[0];
+    const isAuto = svc.kind === "auto";
+    if (!isAuto && !opts.link.trim()) throw new HttpError(400, "Enter the link / username for this order.");
     const qty = Math.floor(opts.quantity);
     if (!Number.isFinite(qty) || qty < Number(svc.min_qty) || qty > Number(svc.max_qty))
       throw new HttpError(400, `Quantity must be between ${svc.min_qty} and ${svc.max_qty}.`);
@@ -767,24 +773,207 @@ export async function placeOrder(opts: { tenant: Row; userId: string; serviceId:
     });
     const { discountPct, charge } = pricing;
     const chargeMicro = toMicro(charge);
-    const cost = svc.kind === "custom" ? fromMicro(toMicro(s(svc.cost_per_1000))) : chargeFor(s(svc.cost_per_1000), qty);
+    const cost = svc.kind === "custom" ? fromMicro(toMicro(s(svc.cost_per_1000)))
+      : isAuto ? fromMicro(toMicro(s(svc.cost_per_1000)) * BigInt(qty))
+      : chargeFor(s(svc.cost_per_1000), qty);
     await assertCanAcceptOrder(freshTenant, chargeMicro, q);
+    // Auto-delivery (inventory): claim stock rows first, inside the money
+    // transaction. FOR UPDATE SKIP LOCKED means two buyers can never claim
+    // the same item; too little stock aborts before any charge.
+    const deliveryMode = isAuto ? (s(svc.delivery_mode) || "inventory") : "";
+    let claimed: Row[] = [];
+    if (isAuto && deliveryMode === "inventory") {
+      claimed = await q(`SELECT id,item FROM service_inventory
+        WHERE tenant_id=$1 AND service_id=$2 AND status='available'
+        ORDER BY seq LIMIT $3 FOR UPDATE SKIP LOCKED`, [tenant.id, svc.id, qty]);
+      if (claimed.length < qty)
+        throw new HttpError(409, claimed.length === 0
+          ? "Out of stock. This item is sold out — please check back later."
+          : `Only ${claimed.length} left in stock. Reduce the quantity to ${claimed.length} or less.`);
+    }
+    if (isAuto && deliveryMode === "unlimited" && !s(svc.delivery_item).trim())
+      throw new HttpError(409, "This service is not ready for delivery yet. Please contact support.");
+    if (isAuto && deliveryMode === "webhook" && !s(svc.delivery_webhook_url).trim())
+      throw new HttpError(409, "This service is not ready for delivery yet. Please contact support.");
     const orderId = id();
     await moveMoney(q, s(tenant.id), userId, -toMicro(charge), "order", `order:${orderId}`, `Order: ${s(svc.name)}`);
-    await q(`INSERT INTO orders(id,tenant_id,user_id,service_id,service_name,link,quantity,charge,cost,status,idempotency_key,note,provider_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10,$11,$12)`,
-      [orderId, tenant.id, userId, svc.id, svc.name, opts.link.trim(), qty, charge, cost, opts.idempotencyKey, opts.note || "", svc.provider_id ?? null]);
+    const instant = isAuto && deliveryMode !== "webhook";
+    await q(`INSERT INTO orders(id,tenant_id,user_id,service_id,service_name,link,quantity,charge,cost,status,idempotency_key,note,provider_id,remains)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$13,$10,$11,$12,$14)`,
+      [orderId, tenant.id, userId, svc.id, svc.name, opts.link.trim() || "Auto delivery", qty, charge, cost, opts.idempotencyKey, opts.note || "", isAuto ? null : (svc.provider_id ?? null),
+       instant ? "completed" : "pending", instant ? 0 : null]);
+    if (instant) {
+      const items = deliveryMode === "unlimited"
+        ? Array.from({ length: qty }, () => ({ id: null as string | null, item: s(svc.delivery_item) }))
+        : claimed.map((r) => ({ id: s(r.id), item: s(r.item) }));
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it.id) await q(`UPDATE service_inventory SET status='delivered',order_id=$1,delivered_to=$2,delivered_at=now()
+          WHERE id=$3 AND status='available'`, [orderId, userId, it.id]);
+        await q(`INSERT INTO order_deliveries(id,tenant_id,order_id,service_id,user_id,item,source,inventory_id,position)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [id(), tenant.id, orderId, svc.id, userId, it.item, deliveryMode, it.id, i]);
+      }
+    }
     const priceNotes = [
       pricing.customPrice ? `custom price $${pricing.ratePer1000}${svc.kind === "custom" ? " fixed" : "/1000"}` : "",
       discountPct > 0 ? `${discountPct}% discount${pricing.tierPct >= discountPct && pricing.tierPct > 0 ? " (spent tier)" : " (user)"}` : "",
     ].filter(Boolean).join(", ");
     await logOrderEvent(s(tenant.id), orderId, "created", `${s(svc.name)} x ${qty}; charged $${charge}${priceNotes ? ` (${priceNotes})` : ""}`, userId, q);
-    await notify(q, s(tenant.id), userId, "Order placed", `${s(svc.name)} × ${qty} — $${charge}`);
+    if (instant) await logOrderEvent(s(tenant.id), orderId, "delivered", `${qty} item(s) delivered instantly (${deliveryMode}).`, userId, q);
+    await notify(q, s(tenant.id), userId, instant ? "Order delivered" : "Order placed",
+      instant ? `${s(svc.name)} × ${qty} delivered — open Orders to see your item(s).` : `${s(svc.name)} × ${qty} — $${charge}`);
     return (await q("SELECT * FROM orders WHERE id=$1", [orderId]))[0];
   });
+  // Auto-delivery webhook mode: POST outside the money transaction; the
+  // response is delivered, failure refunds in full (see deliverViaWebhook).
+  const svcKind = await one("SELECT kind,delivery_mode,delivery_webhook_notify,delivery_webhook_url FROM services WHERE id=$1", [order.service_id]).catch(() => null);
+  if (svcKind?.kind === "auto") {
+    if (order.status === "pending") return deliverViaWebhook(order, tenant);
+    if (svcKind.delivery_webhook_notify && s(svcKind.delivery_webhook_url).trim())
+      await notifyDeliveryWebhook(order, tenant).catch(() => {});
+    return withDeliveries(order);
+  }
   // Submit to provider outside the money transaction. Timeout => needs_review, never auto-resend.
   if (order.status === "pending") return submitOrderToProvider(order, tenant);
   return order;
+}
+
+/** Attach delivered item texts to an order row (order detail views). */
+export async function withDeliveries(order: Row): Promise<Row> {
+  const rows = await query("SELECT item,source,created_at FROM order_deliveries WHERE order_id=$1 ORDER BY position,created_at", [order.id]).catch(() => []);
+  return { ...order, delivery_items: rows.map((r) => s(r.item)), deliveries: rows };
+}
+export async function attachDeliveries(orders: Row[]): Promise<Row[]> {
+  if (!orders.length) return orders;
+  const rows = await query(`SELECT order_id,item FROM order_deliveries
+    WHERE order_id = ANY($1) ORDER BY position,created_at`, [orders.map((o) => s(o.id))]).catch(() => []);
+  const byOrder = new Map<string, string[]>();
+  for (const r of rows) { const k = s(r.order_id); byOrder.set(k, [...(byOrder.get(k) ?? []), s(r.item)]); }
+  return orders.map((o) => ({ ...o, delivery_items: byOrder.get(s(o.id)) ?? [] }));
+}
+
+/** Parse an admin delivery-webhook response into item texts. Accepts JSON
+ *  {item|items|delivery|deliveries|code|codes|data} or plain text (one item
+ *  per line). Returns at most `qty` items; fewer than qty = failed delivery. */
+export function parseDeliveryResponse(bodyText: string, qty: number): string[] {
+  const text = (bodyText || "").trim();
+  if (!text) return [];
+  try {
+    const j = JSON.parse(text) as Record<string, unknown>;
+    if (j && typeof j === "object") {
+      for (const key of ["items", "deliveries", "codes", "data", "item", "delivery", "code", "result"]) {
+        const v = j[key];
+        if (Array.isArray(v)) {
+          const items = v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).map((x) => x.trim()).filter(Boolean);
+          if (items.length) return items.slice(0, qty);
+        } else if (typeof v === "string" && v.trim()) {
+          return v.split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, qty);
+        }
+      }
+      return [];
+    }
+  } catch { /* plain text below */ }
+  return text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, qty);
+}
+
+async function deliveryWebhookPost(svc: Row, payload: Record<string, unknown>): Promise<Response> {
+  let secret = "";
+  try { secret = svc.delivery_webhook_secret_enc ? decryptSecret(s(svc.delivery_webhook_secret_enc)) : ""; } catch { secret = ""; }
+  const body = JSON.stringify(payload);
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (secret) {
+    headers["x-delivery-secret"] = secret;
+    headers["x-delivery-signature"] = "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
+  }
+  return fetch(s(svc.delivery_webhook_url), {
+    method: "POST", headers, body, signal: AbortSignal.timeout(15000),
+  });
+}
+
+/** Webhook-mode auto delivery. Exactly once: only the caller that flips
+ *  pending -> processing may call the webhook; the order id is sent as the
+ *  idempotency key so the admin server can dedupe its side too. On any
+ *  failure the customer is refunded in full automatically. */
+export async function deliverViaWebhook(order: Row, tenant: Row): Promise<Row> {
+  const claimed = await query(`UPDATE orders SET status='processing',updated_at=now()
+    WHERE id=$1 AND status='pending' RETURNING *`, [order.id]);
+  if (!claimed.length) return withDeliveries((await one("SELECT * FROM orders WHERE id=$1", [order.id])) ?? order);
+  const o = claimed[0];
+  const svc = await one("SELECT * FROM services WHERE id=$1 AND tenant_id=$2", [o.service_id, tenant.id]);
+  const buyer = await one("SELECT email,name FROM users WHERE id=$1", [o.user_id]).catch(() => null);
+  const fail = async (reason: string): Promise<Row> => {
+    await logOrderEvent(s(tenant.id), s(o.id), "delivery_failed", reason.slice(0, 400));
+    const refunded = await refundOrder(s(tenant.id), s(o.id), "full", undefined,
+      "Auto delivery failed — full refund. Please try again or contact support.").catch(() => null);
+    const ownerId = s(tenant.owner_user_id);
+    if (ownerId) await query("INSERT INTO notifications(id,tenant_id,user_id,title,body) VALUES($1,$2,$3,'Auto delivery failed',$4)",
+      [id(), tenant.id, ownerId, `${s(o.service_name)} order ${s(o.id).slice(0, 8)}: ${reason.slice(0, 200)} Customer refunded.`]).catch(() => {});
+    return withDeliveries(refunded ?? (await one("SELECT * FROM orders WHERE id=$1", [o.id])) ?? o);
+  };
+  if (!svc || !s(svc.delivery_webhook_url).trim()) return fail("Delivery webhook URL is missing.");
+  let items: string[] = [];
+  try {
+    const res = await deliveryWebhookPost(svc, {
+      event: "auto_delivery", order_id: s(o.id), idempotency_key: s(o.id),
+      tenant_id: s(tenant.id), panel: s(tenant.slug), service_id: s(o.service_id),
+      service_name: s(o.service_name), quantity: Number(o.quantity), charge: s(o.charge),
+      link: s(o.link), note: s(o.note), customer_email: s(buyer?.email), customer_name: s(buyer?.name),
+    });
+    const text = (await res.text()).slice(0, 100000);
+    if (!res.ok) return fail(`Delivery webhook returned HTTP ${res.status}.`);
+    items = parseDeliveryResponse(text, Number(o.quantity));
+  } catch (e) {
+    return fail(`Delivery webhook unreachable (${e instanceof Error ? e.message : "error"}).`);
+  }
+  if (items.length < Number(o.quantity))
+    return fail(`Delivery webhook returned ${items.length} item(s) for quantity ${o.quantity}.`);
+  await tx(async (q) => {
+    const cur = (await q("SELECT status FROM orders WHERE id=$1 FOR UPDATE", [o.id]))[0];
+    if (!cur || cur.status !== "processing") return; // already settled elsewhere
+    for (let i = 0; i < items.length; i++)
+      await q(`INSERT INTO order_deliveries(id,tenant_id,order_id,service_id,user_id,item,source,position)
+        VALUES($1,$2,$3,$4,$5,$6,'webhook',$7)`, [id(), tenant.id, o.id, o.service_id, o.user_id, items[i], i]);
+    await q("UPDATE orders SET status='completed',remains=0,updated_at=now() WHERE id=$1", [o.id]);
+    await logOrderEvent(s(tenant.id), s(o.id), "delivered", `${items.length} item(s) delivered via webhook.`, null, q);
+    await notify(q, s(tenant.id), s(o.user_id), "Order delivered",
+      `${s(o.service_name)} × ${o.quantity} delivered — open Orders to see your item(s).`);
+  });
+  return withDeliveries((await one("SELECT * FROM orders WHERE id=$1", [o.id])) ?? o);
+}
+
+/** Optional notify POST after an inventory/unlimited delivery. Best-effort:
+ *  the delivery already happened; a notify failure never undoes it. */
+export async function notifyDeliveryWebhook(order: Row, tenant: Row): Promise<void> {
+  const svc = await one("SELECT * FROM services WHERE id=$1 AND tenant_id=$2", [order.service_id, tenant.id]);
+  if (!svc || !s(svc.delivery_webhook_url).trim()) return;
+  const full = await withDeliveries(order);
+  const buyer = await one("SELECT email,name FROM users WHERE id=$1", [order.user_id]).catch(() => null);
+  const res = await deliveryWebhookPost(svc, {
+    event: "auto_delivery_notify", order_id: s(order.id), idempotency_key: s(order.id),
+    tenant_id: s(tenant.id), panel: s(tenant.slug), service_id: s(order.service_id),
+    service_name: s(order.service_name), quantity: Number(order.quantity), charge: s(order.charge),
+    link: s(order.link), note: s(order.note), customer_email: s(buyer?.email),
+    customer_name: s(buyer?.name), delivered_items: full.delivery_items ?? [],
+  });
+  await logOrderEvent(s(tenant.id), s(order.id), "delivery_webhook_notify",
+    `Notify POST ${res.ok ? "ok" : `HTTP ${res.status}`}.`);
+}
+
+/** Add inventory items (one per line). Returns how many were added. */
+export async function addInventoryItems(tenantId: string, serviceId: string, raw: string): Promise<number> {
+  const lines = s(raw).split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 5000);
+  for (const line of lines)
+    await query("INSERT INTO service_inventory(id,tenant_id,service_id,item) VALUES($1,$2,$3,$4)",
+      [id(), tenantId, serviceId, line.slice(0, 2000)]);
+  return lines.length;
+}
+export async function inventoryCounts(tenantId: string, serviceId: string) {
+  const row = await one(`SELECT
+    count(*) FILTER (WHERE status='available')::int AS available,
+    count(*) FILTER (WHERE status='delivered')::int AS delivered
+    FROM service_inventory WHERE tenant_id=$1 AND service_id=$2`, [tenantId, serviceId]);
+  return { available: Number(row?.available ?? 0), delivered: Number(row?.delivered ?? 0) };
 }
 
 export async function submitOrderToProvider(order: Row, tenant: Row, override?: { providerId: string; providerServiceId: string; costPer1000?: string }): Promise<Row> {
@@ -829,6 +1018,9 @@ export async function refundOrder(tenantId: string, orderId: string, mode: "full
     if (!rows.length) throw new HttpError(404, "Order not found.");
     const o = rows[0];
     if (o.refunded || o.status === "canceled" || o.status === "partial") return o; // exactly once
+    const delivered = (await q("SELECT count(*)::int AS c FROM order_deliveries WHERE order_id=$1", [orderId]).catch(() => [{ c: 0 }]))[0];
+    if (Number(delivered?.c ?? 0) > 0)
+      throw new HttpError(400, "This order was already auto-delivered, so it cannot be canceled or refunded.");
     let refundMicro: bigint;
     if (mode === "partial") {
       const rem = Math.max(0, Math.min(Number(o.quantity), Math.floor(remains ?? 0)));
@@ -969,7 +1161,7 @@ export async function createDripOrder(opts: {
   if (interval < 5 || interval > 43200) throw new HttpError(400, "Interval must be between 5 minutes and 30 days.");
   const svc = await one("SELECT * FROM services WHERE id=$1 AND tenant_id=$2 AND status='active'", [opts.serviceId, tenant.id]);
   if (!svc) throw new HttpError(404, "Service not found on this panel.");
-  if (svc.kind === "custom") throw new HttpError(400, "Drip-feed works on standard services, not custom/manual ones.");
+  if (svc.kind === "custom" || svc.kind === "auto") throw new HttpError(400, "Drip-feed works on standard services, not custom/auto-delivery ones.");
   if (svc.drip_enabled === false) throw new HttpError(400, "Drip-feed is disabled for this service.");
   const parts = splitDrip(total, runs);
   if (parts.some((q) => q < Number(svc.min_qty))) throw new HttpError(400, `Each run must be at least ${svc.min_qty}. Increase total quantity or reduce runs.`);

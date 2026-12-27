@@ -518,6 +518,13 @@ function Orders({ data, run, err }: { data: R; run: Run; err: (e: unknown) => vo
             <div className="small muted tnum">Start {o.start_count ?? "—"} · Remains {o.remains ?? "—"}</div>
             {o.note && <div className="small" style={{ color: "var(--amber)" }}>{o.note}</div>}
             {o.refund_reason && <div className="small muted">Refund reason: {o.refund_reason}</div>}
+            {Array.isArray(o.delivery_items) && o.delivery_items.length > 0 && <div style={{ marginTop: 6 }}>
+              <span className="chip chip-ok">Auto delivered × {o.delivery_items.length}</span>
+              <div style={{ display: "grid", gap: 4, marginTop: 6 }}>{o.delivery_items.map((item: string, i: number) => (
+                <span key={i} className="row" style={{ gap: 6 }}>
+                  <code className="small" style={{ overflowWrap: "anywhere" }}>{item}</code>
+                  <CopyBtn text={item} /></span>))}</div>
+            </div>}
             <button className="btn btn-sm" style={{ marginTop: 6 }} onClick={() => setOpenLog(openLog === o.id ? "" : o.id)}>
               {openLog === o.id ? "Hide log" : `Order log (${events.length})`}</button>
             {openLog === o.id && <div style={{ marginTop: 8, display: "grid", gap: 5 }}>
@@ -1038,7 +1045,9 @@ function Providers({ data, run, err, ok }: { data: R; run: Run; err: (e: unknown
 }
 
 function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => void }) {
-  const empty = { serviceId: "", name: "", categoryId: "", description: "", rate: "", cost: "", min: "100", max: "100000", avgTime: "", kind: "standard", packages: "", status: "active", serviceType: "default", refillEnabled: true, cancelEnabled: true, dripEnabled: true, fulfillment: "manual", providerId: "", providerServiceId: "", icon: "star", iconUrl: "", userFriendly: false };
+  const empty = { serviceId: "", name: "", categoryId: "", description: "", rate: "", cost: "", min: "100", max: "100000", avgTime: "", kind: "standard", packages: "", status: "active", serviceType: "default", refillEnabled: true, cancelEnabled: true, dripEnabled: true, fulfillment: "manual", providerId: "", providerServiceId: "", icon: "star", iconUrl: "", userFriendly: false,
+    deliveryMode: "inventory", deliveryItem: "", deliveryWebhookUrl: "", deliveryWebhookSecret: "", deliveryWebhookNotify: false, showStock: true, inventoryItems: "" };
+  const [stockSvc, setStockSvc] = useState<R | null>(null);
   const [form, setForm] = useState<R>(empty);
   const [catName, setCatName] = useState("");
   const [markup, setMarkup] = useState(String(Number(data.tenant.markup_pct ?? 30)));
@@ -1063,8 +1072,57 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
           <button type="button" role="tab" aria-selected={form.kind === "custom"}
             className={form.kind === "custom" ? "on" : ""}
             onClick={() => setForm({ ...form, kind: "custom", fulfillment: "manual" })}>Digital goods</button>
+          <button type="button" role="tab" aria-selected={form.kind === "auto"}
+            className={form.kind === "auto" ? "on" : ""}
+            onClick={() => setForm({ ...form, kind: "auto", fulfillment: "manual", min: "1", max: "10" })}>Auto delivery</button>
         </div>
-        {form.kind !== "custom" && <>
+        {form.kind === "auto" && <div style={{ marginBottom: 14 }}>
+          <p className="small muted" style={{ marginTop: 0 }}>Accounts, codes, keys, links — delivered to the buyer instantly after payment, shown in their order. Price is per item.</p>
+          <div className="soc-radio-grid" role="radiogroup" aria-label="Delivery mode" style={{ marginBottom: 14 }}>
+            {([["inventory", "Stock items", "Paste items, one per line. Each buyer gets the next unused item."],
+               ["unlimited", "Unlimited", "The same item text goes to every buyer. Never runs out."],
+               ["webhook", "Webhook", "We POST each order to your URL and deliver its response."]] as [string, string, string][]).map(([mode, label, hint]) => (
+              <button key={mode} type="button" role="radio" aria-checked={form.deliveryMode === mode}
+                className={`soc-radio${form.deliveryMode === mode ? " on" : ""}`}
+                onClick={() => setForm({ ...form, deliveryMode: mode })}>
+                <span className="soc-radio-dot" aria-hidden />
+                <span><strong>{label}</strong><small>{hint}</small></span>
+              </button>))}
+          </div>
+          {form.deliveryMode === "inventory" && <Field label={form.serviceId ? "Add stock items (one per line)" : "Stock items (one per line)"}
+            hint="Example: email:password or a licence code per line. Sold items are never sent twice. Manage remaining stock anytime with the Stock button.">
+            <textarea className="input" name="inventoryItems" rows={6} value={form.inventoryItems}
+              onChange={(e) => setForm({ ...form, inventoryItems: e.target.value })}
+              placeholder={"account1@mail.com:pass123\naccount2@mail.com:pass456…"} /></Field>}
+          {form.deliveryMode === "unlimited" && <Field label="Item delivered to every buyer"
+            hint="Same text for everyone — a download link, invite link, shared code…">
+            <textarea className="input" name="deliveryItem" rows={3} required value={form.deliveryItem}
+              onChange={(e) => setForm({ ...form, deliveryItem: e.target.value })}
+              placeholder="https://… or the code / instructions…" /></Field>}
+          {(form.deliveryMode === "webhook" || form.deliveryWebhookNotify) && <>
+            <Field label="Delivery webhook URL"
+              hint={form.deliveryMode === "webhook"
+                ? "We POST {order_id, quantity, customer_email, …} as JSON. Reply with {\"items\":[\"...\"]} or plain text, one item per line. If it fails, the buyer is refunded automatically."
+                : "We POST each delivered order here as JSON (with delivered_items) so your system knows."}>
+              <input className="input" name="deliveryWebhookUrl" type="url" required={form.deliveryMode === "webhook"}
+                value={form.deliveryWebhookUrl} placeholder="https://your-server.com/deliver…"
+                onChange={(e) => setForm({ ...form, deliveryWebhookUrl: e.target.value })} /></Field>
+            <Field label="Webhook secret (optional)"
+              hint="Sent as X-Delivery-Secret + HMAC signature header. Stored encrypted, never shown again. Blank keeps the saved secret.">
+              <input className="input" name="deliveryWebhookSecret" type="password" autoComplete="new-password"
+                value={form.deliveryWebhookSecret} placeholder="••••••••"
+                onChange={(e) => setForm({ ...form, deliveryWebhookSecret: e.target.value })} /></Field>
+          </>}
+          {form.deliveryMode !== "webhook" && <SwitchRow label="Also notify my webhook on each delivery"
+            hint="POST the order + delivered items to your URL after delivery."
+            checked={Boolean(form.deliveryWebhookNotify)}
+            onChange={(v) => setForm({ ...form, deliveryWebhookNotify: v })} />}
+          {form.deliveryMode === "inventory" && <SwitchRow label="Show stock count to customers"
+            hint="Buyers see “X in stock” / “Out of stock”. Off hides the number."
+            checked={form.showStock !== false}
+            onChange={(v) => setForm({ ...form, showStock: v })} />}
+        </div>}
+        {form.kind !== "custom" && form.kind !== "auto" && <>
           <div className="soc-radio-grid" role="radiogroup" aria-label="Fulfilment" style={{ marginBottom: 14 }}>
             <button type="button" role="radio" aria-checked={form.fulfillment === "provider"}
               className={`soc-radio${form.fulfillment === "provider" ? " on" : ""}`}
@@ -1136,22 +1194,22 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
         {form.kind === "custom"
           ? <Field label="Packages (shown to customer)"><input className="input" name="packages" value={form.packages} onChange={(e) => setForm({ ...form, packages: e.target.value })} placeholder="Basic: … | Standard: … | Premium: …" /></Field>
           : <div className="grid grid-2">
-              <Field label="Min quantity"><input className="input" name="min" inputMode="numeric" value={form.min} onChange={(e) => setForm({ ...form, min: e.target.value })} /></Field>
-              <Field label="Max quantity"><input className="input" name="max" inputMode="numeric" value={form.max} onChange={(e) => setForm({ ...form, max: e.target.value })} /></Field>
+              <Field label={form.kind === "auto" ? "Min items per order" : "Min quantity"}><input className="input" name="min" inputMode="numeric" value={form.min} onChange={(e) => setForm({ ...form, min: e.target.value })} /></Field>
+              <Field label={form.kind === "auto" ? "Max items per order" : "Max quantity"}><input className="input" name="max" inputMode="numeric" value={form.max} onChange={(e) => setForm({ ...form, max: e.target.value })} /></Field>
             </div>}
         <div className="grid grid-2">
-          <Field label={form.kind === "custom" ? "Fixed price" : "Price per 1000"}>
+          <Field label={form.kind === "custom" ? "Fixed price" : form.kind === "auto" ? "Price per item" : "Price per 1000"}>
             <MoneyInput name="rate" required value={String(form.rate ?? "")} placeholder="0.00"
               onChange={(v) => setForm({ ...form, rate: v })} />
           </Field>
-          <Field label="Your cost per 1000">
+          <Field label={form.kind === "auto" ? "Your cost per item" : "Your cost per 1000"}>
             <MoneyInput name="cost" value={String(form.cost ?? "")} placeholder="0.00"
               onChange={(v) => setForm({ ...form, cost: v })} />
           </Field>
         </div>
         <Field label="Average start time"><input className="input" name="avgTime" value={form.avgTime} onChange={(e) => setForm({ ...form, avgTime: e.target.value })} placeholder="0–1 hour…" /></Field>
         <div className="card card-flat" style={{ padding: 14, marginBottom: 14 }}>
-          <strong className="small">Live profit calculator (per 1000)</strong>
+          <strong className="small">Live profit calculator ({form.kind === "auto" ? "per item" : "per 1000"})</strong>
           <div className="row" style={{ marginTop: 8 }}>
             <span className="small muted">Cost {money(form.cost || 0)} · Sell {money(form.rate || 0)} ·
               Profit <strong style={{ color: "var(--green)" }}>{money(Number(form.rate || 0) - Number(form.cost || 0))}</strong>
@@ -1168,14 +1226,14 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
         </div>
         <Field label="Status"><select className="input" name="status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
           <option value="active">Active</option><option value="disabled">Disabled</option></select></Field>
-        <div style={{ display: "grid", gap: 2, marginBottom: 14 }}>
+        {form.kind !== "auto" && <div style={{ display: "grid", gap: 2, marginBottom: 14 }}>
           <SwitchRow label="Refill allowed" checked={Boolean(form.refillEnabled)}
             onChange={(v) => setForm({ ...form, refillEnabled: v })} />
           <SwitchRow label="Cancel allowed" checked={Boolean(form.cancelEnabled)}
             onChange={(v) => setForm({ ...form, cancelEnabled: v })} />
           <SwitchRow label="Drip-feed allowed" checked={Boolean(form.dripEnabled)}
             onChange={(v) => setForm({ ...form, dripEnabled: v })} />
-        </div>
+        </div>}
         <button className="btn btn-primary" style={{ width: "100%", minHeight: 56, fontSize: "1.02rem" }}>
           {form.serviceId ? "Save service" : "Create service"}</button>
         {form.serviceId && <button type="button" className="btn" style={{ width: "100%", marginTop: 10 }} onClick={() => setForm(empty)}>Cancel edit</button>}
@@ -1277,17 +1335,23 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
               <strong className="svc-card-name">{s.name}</strong>
               <StatusChip status={s.status} />
             </div>
-            <div className="small muted svc-card-meta">{s.category || "No category"} · {s.service_type || s.kind}
+            <div className="small muted svc-card-meta">{s.category || "No category"} · {s.kind === "auto" ? `auto delivery · ${s.delivery_mode || "inventory"}` : (s.service_type || s.kind)}
               {s.provider_service_id ? ` · provider #${s.provider_service_id}` : ""}
+              {s.kind === "auto" && (s.delivery_mode || "inventory") === "inventory"
+                ? ` · ${Number(s.stock_count ?? 0)} in stock · ${Number(s.delivered_count ?? 0)} delivered` : ""}
+              {s.kind === "auto" && s.delivery_mode === "unlimited" ? " · unlimited" : ""}
               {s.refill_enabled ? " · refill" : ""}{s.cancel_enabled ? " · cancel" : ""}{s.drip_enabled ? " · drip" : ""}</div>
             <div className="svc-card-stats tnum">
-              <span><span className="muted small">Price / 1000</span><strong>{money(s.rate_per_1000)}</strong></span>
+              <span><span className="muted small">{s.kind === "auto" ? "Price / item" : s.kind === "custom" ? "Fixed price" : "Price / 1000"}</span><strong>{money(s.rate_per_1000)}</strong></span>
               <span><span className="muted small">Cost</span><strong>{money(s.cost_per_1000)}</strong></span>
               <span><span className="muted small">Profit</span><strong style={{ color: "var(--green)" }}>{money(Number(s.rate_per_1000) - Number(s.cost_per_1000))}</strong></span>
               <span><span className="muted small">Min–Max</span><strong>{s.min_qty}–{s.max_qty}</strong></span>
             </div>
             <div className="row svc-card-actions">
-              <button className="btn btn-sm" onClick={() => setForm({ serviceId: s.id, name: s.name, categoryId: s.category_id || "", description: s.description || "", rate: String(s.rate_per_1000), cost: String(s.cost_per_1000), min: String(s.min_qty), max: String(s.max_qty), avgTime: s.avg_time || "", kind: s.kind, packages: s.packages || "", status: s.status, serviceType: s.service_type || "default", refillEnabled: s.refill_enabled !== false, cancelEnabled: s.cancel_enabled !== false, dripEnabled: s.drip_enabled !== false, fulfillment: s.provider_id ? "provider" : "manual", providerId: s.provider_id || "", providerServiceId: s.provider_service_id ? String(s.provider_service_id) : "", icon: s.icon || "star", iconUrl: s.icon_url || "", userFriendly: Boolean(s.user_friendly) })}>Edit</button>
+              <button className="btn btn-sm" onClick={() => setForm({ serviceId: s.id, name: s.name, categoryId: s.category_id || "", description: s.description || "", rate: String(s.rate_per_1000), cost: String(s.cost_per_1000), min: String(s.min_qty), max: String(s.max_qty), avgTime: s.avg_time || "", kind: s.kind, packages: s.packages || "", status: s.status, serviceType: s.service_type || "default", refillEnabled: s.refill_enabled !== false, cancelEnabled: s.cancel_enabled !== false, dripEnabled: s.drip_enabled !== false, fulfillment: s.provider_id ? "provider" : "manual", providerId: s.provider_id || "", providerServiceId: s.provider_service_id ? String(s.provider_service_id) : "", icon: s.icon || "star", iconUrl: s.icon_url || "", userFriendly: Boolean(s.user_friendly),
+                deliveryMode: s.delivery_mode || "inventory", deliveryItem: s.delivery_item || "", deliveryWebhookUrl: s.delivery_webhook_url || "", deliveryWebhookSecret: "", deliveryWebhookNotify: Boolean(s.delivery_webhook_notify), showStock: s.show_stock !== false, inventoryItems: "" })}>Edit</button>
+              {s.kind === "auto" && (s.delivery_mode || "inventory") === "inventory" &&
+                <button className="btn btn-sm" onClick={() => setStockSvc(s)}>Stock ({Number(s.stock_count ?? 0)})</button>}
               {s.status === "active"
                 ? <button className="btn btn-sm" onClick={() => act({ action: "a.service-toggle", serviceId: s.id, status: "disabled" }, "Service hidden from customers.")}>Disable</button>
                 : <button className="btn btn-sm" onClick={() => act({ action: "a.service-toggle", serviceId: s.id, status: "active" }, "Service is live again.")}>Enable</button>}
@@ -1298,7 +1362,90 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
       </>)}
       <Pager page={page} setPage={setPage} total={services.length} />
     </div>
+    {stockSvc && <StockPopup svc={stockSvc} run={run} err={err} onClose={() => setStockSvc(null)} />}
   </div>);
+}
+
+/** Inventory manager popup: remaining stock (10/page), add items one per
+ *  line, remove unsold items, delivered history. Nothing open by default —
+ *  it only opens from the Stock button on an auto-delivery service. */
+function StockPopup({ svc, run, err, onClose }: { svc: R; run: Run; err: (e: unknown) => void; onClose: () => void }) {
+  const [tab, setTab] = useState<"available" | "delivered">("available");
+  const [page, setPage] = useState(0);
+  const [items, setItems] = useState<R[]>([]);
+  const [counts, setCounts] = useState<R>({ available: Number(svc.stock_count ?? 0), delivered: Number(svc.delivered_count ?? 0) });
+  const [total, setTotal] = useState(Number(svc.stock_count ?? 0));
+  const [paste, setPaste] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = async (nextTab = tab, nextPage = page) => {
+    try {
+      const r = await run({ action: "a.inventory-list", serviceId: svc.id, status: nextTab, page: nextPage });
+      setItems(r.items ?? []); setCounts(r.counts ?? counts); setTotal(Number(r.total ?? 0));
+    } catch (e) { err(e); }
+  };
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const r = await run({ action: "a.inventory-list", serviceId: svc.id, status: tab, page });
+        if (!live) return;
+        setItems(r.items ?? []); setCounts(r.counts ?? {}); setTotal(Number(r.total ?? 0));
+      } catch (e) { if (live) err(e); }
+    })();
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, page]);
+  return <Modal title={`Stock — ${svc.name}`} onClose={onClose}>
+    <p className="small muted" style={{ marginTop: 0 }}>
+      <strong>{Number(counts.available ?? 0)} in stock</strong> · {Number(counts.delivered ?? 0)} delivered.
+      Buyers get the next unused item instantly after payment; sold items are never sent twice.</p>
+    <form onSubmit={async (e) => {
+      e.preventDefault(); setBusy(true);
+      try {
+        const r = await run({ action: "a.inventory-add", serviceId: svc.id, items: paste },
+          "Stock added.");
+        setPaste(""); setCounts(r.counts ?? counts); setTab("available"); setPage(0); await load("available", 0);
+      } catch (ex) { err(ex); } finally { setBusy(false); }
+    }}>
+      <Field label="Add items (one per line)">
+        <textarea className="input" name="stockItems" rows={5} value={paste} required
+          onChange={(e) => setPaste(e.target.value)}
+          placeholder={"account1@mail.com:pass123\nCODE-XXXX-YYYY…"} /></Field>
+      <button className="btn btn-primary" disabled={busy} style={{ width: "100%", marginBottom: 16 }}>
+        {busy ? "Adding…" : "Add to stock"}</button>
+    </form>
+    <div className="row" role="tablist" aria-label="Stock status" style={{ marginBottom: 10 }}>
+      {(["available", "delivered"] as const).map((st) => (
+        <button key={st} type="button" role="tab" aria-selected={tab === st}
+          className={`btn btn-sm${tab === st ? " btn-primary" : ""}`}
+          onClick={() => { setTab(st); setPage(0); }}>
+          {st === "available" ? `Remaining (${Number(counts.available ?? 0)})` : `Delivered (${Number(counts.delivered ?? 0)})`}
+        </button>))}
+      {tab === "available" && Number(counts.available ?? 0) > 0 &&
+        <button type="button" className="btn btn-sm btn-danger" onClick={() => void askConfirm(
+          `Remove ALL ${counts.available} remaining items from stock? Delivered history stays.`).then(async (ok) => {
+          if (!ok) return;
+          try { const r = await run({ action: "a.inventory-clear", serviceId: svc.id }, "Stock cleared.");
+            setCounts(r.counts ?? counts); setPage(0); await load("available", 0); } catch (e) { err(e); }
+        })}>Remove all remaining</button>}
+    </div>
+    {items.length === 0
+      ? <Empty title={tab === "available" ? "Out of stock." : "Nothing delivered yet."}
+          body={tab === "available" ? "Add items above — customers see Out of stock until then." : undefined} />
+      : <div style={{ display: "grid", gap: 6 }}>{items.map((it) => (
+          <div key={it.id} className="spread" style={{ borderBottom: "1px solid var(--line)", padding: "6px 0", gap: 8 }}>
+            <code className="small" style={{ overflowWrap: "anywhere" }}>{it.item}</code>
+            <span className="row" style={{ flexShrink: 0 }}>
+              <CopyBtn text={String(it.item)} />
+              {tab === "available" && <button type="button" className="btn btn-sm btn-danger" aria-label="Remove item"
+                onClick={async () => {
+                  try { const r = await run({ action: "a.inventory-remove", itemId: it.id }, "Item removed.");
+                    setCounts(r.counts ?? counts); await load(tab, page); } catch (e) { err(e); }
+                }}>Remove</button>}
+            </span>
+          </div>))}</div>}
+    <Pager page={page} setPage={setPage} total={total} />
+  </Modal>;
 }
 
 
@@ -1850,12 +1997,9 @@ function GatewayOps({ data, act }: { data: R; act: (b: R, m: string) => Promise<
   const ops: R = data.gatewayOps ?? {};
   const stats: R = ops.stats ?? {};
   const events: R[] = ops.events ?? [];
-  const [page, setPage] = useState(0);
-  const [filter, setFilter] = useState("all");
   const [testing, setTesting] = useState("");
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; detail: string }>>({});
   const [logsPopup, setLogsPopup] = useState<{ title: string; rows: R[] } | null>(null);
-  const shown = events.filter((e) => filter === "all" || e.status === filter || e.direction === filter);
   const cards: [string, string, string][] = [
     ["API requests", String(stats.api_24h ?? 0), "last 24 hours"],
     ["Webhooks", String(stats.webhooks_24h ?? 0), "callbacks · 24h"],
@@ -1911,35 +2055,6 @@ function GatewayOps({ data, act }: { data: R; act: (b: R, m: string) => Promise<
         </div>); })}
       </div>
     </div>)}
-    <div className="gw-block">
-      <div className="gw-log-head"><h3>Event log</h3>
-        <select className="input" aria-label="Filter gateway events" value={filter}
-          onChange={(e) => { setFilter(e.target.value); setPage(0); }}>
-          <option value="all">All events</option><option value="outbound">API requests</option>
-          <option value="inbound">Webhooks / callbacks</option><option value="failed">Failed</option>
-          <option value="credited">Credited</option>
-        </select></div>
-      {shown.length === 0
-        ? <Empty title="No gateway events yet." body="Create a checkout, receive a webhook, or run Test — real events appear here." />
-        : <div className="gw-events">{shown.slice(page * 10, page * 10 + 10).map((e) => (
-          <article key={e.id} className="gw-event">
-            <PaymentLogo name={e.method_name} gateway={e.gateway} size={34} />
-            <div className="gw-event-main">
-              <div className="gw-event-title">
-                <strong>{gatewayInfo(String(e.gateway))?.label || e.gateway}</strong>
-                <span className="small muted">{e.direction === "outbound" ? "→" : "←"} {String(e.event_type).replace(/_/g, " ")}</span>
-                <StatusChip status={e.status === "ok" || e.status === "credited" || e.status === "verified" ? "approved" : e.status === "failed" ? "rejected" : "pending"} />
-              </div>
-              <span className="small muted">{dateStr(e.created_at)}{e.method_name ? ` · ${e.method_name}` : ""}
-                {e.payment_id ? ` · payment ${shortId(e.payment_id)}` : ""}
-                {e.http_status ? ` · HTTP ${e.http_status}` : ""}{e.duration_ms != null ? ` · ${e.duration_ms}ms` : ""}</span>
-              {e.endpoint && <code className="gw-endpoint">{e.endpoint}</code>}
-              {e.detail && <span className="small muted gw-detail">{e.detail}</span>}
-            </div>
-          </article>))}
-        </div>}
-      <Pager page={page} setPage={setPage} total={shown.length} />
-    </div>
     {logsPopup && <Modal title={logsPopup.title} onClose={() => setLogsPopup(null)}>
       <p className="muted small">Top {logsPopup.rows.length} newest logs only.</p>
       {logsPopup.rows.length === 0

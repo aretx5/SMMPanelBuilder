@@ -1,7 +1,8 @@
--- PanelForge SMM Panel Builder — complete idempotent schema v17 (safe to re-run, additive only)
--- App also auto-creates/updates tables on first load (auto-migrates to v17).
+-- PanelForge SMM Panel Builder — complete idempotent schema v18 (safe to re-run, additive only)
+-- App also auto-creates/updates tables on first load (auto-migrates to v18).
 -- v16: Free = 5 panels per email + custom domain included; Premium = unlimited panels (9999).
 -- v17: Premium LIFETIME — one-time $0.99, premium_lifetime flag, no expiry/renewal.
+-- v18: Auto-delivery services (inventory/unlimited/webhook) + order deliveries.
 CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 5, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 5, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
 CREATE TABLE IF NOT EXISTS tenants (id text PRIMARY KEY, owner_user_id text NOT NULL, name text NOT NULL, slug text UNIQUE NOT NULL, theme text NOT NULL DEFAULT 'harbour', accent text NOT NULL DEFAULT '#0f766e', language text NOT NULL DEFAULT 'en', currency text NOT NULL DEFAULT 'USD', status text NOT NULL DEFAULT 'active', plan_id text NOT NULL DEFAULT 'free', platform_balance numeric(18,6) NOT NULL DEFAULT 0, custom_domain text, domain_status text NOT NULL DEFAULT 'none', domain_token text, announcement text NOT NULL DEFAULT '', payment_details text NOT NULL DEFAULT '', whatsapp text NOT NULL DEFAULT '', telegram text NOT NULL DEFAULT '', markup_pct numeric(10,4) NOT NULL DEFAULT 30, created_at timestamptz NOT NULL DEFAULT now());
@@ -254,6 +255,38 @@ ALTER TABLE plans ALTER COLUMN panel_limit SET DEFAULT 5;
 UPDATE users SET panel_limit=GREATEST(panel_limit,5) WHERE scope_key='platform' AND role<>'owner';
 INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('free','Free','free',0,0,5,'5 panels, up to 1000 services, custom domain, own logo/favicon, all payment gateways + manual methods, fast support + live chat, Built on SmmBuild watermark, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, panel_limit=5, features=EXCLUDED.features;
 INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('premium','Premium','monthly',0.99,0,9999,'Unlimited panels, unlimited services, custom domain, own logo/favicon, no watermark, IP/country blacklist, priority support + live chat, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, panel_limit=9999, features=EXCLUDED.features;
+-- v17 Premium LIFETIME (additive/idempotent): one-time $0.99, never expires,
+-- never renews. Existing premium panels (plan or legacy premium_until) are
+-- converted to lifetime; premium_until is no longer enforced anywhere.
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS premium_lifetime boolean NOT NULL DEFAULT false;
+UPDATE tenants SET premium_lifetime=true, plan_id='premium', premium_until=NULL
+  WHERE plan_id='premium' OR premium_until IS NOT NULL;
+INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('premium','Premium','lifetime',0.99,0,9999,'Unlimited panels, unlimited services, custom domain, own logo/favicon, no watermark, IP/country blacklist, priority support + live chat, 0% commission, lifetime — one-time payment, never renews') ON CONFLICT(id) DO UPDATE SET kind='lifetime', price_usd=0.99, commission_pct=0, panel_limit=9999, features=EXCLUDED.features;
+-- v18 auto-delivery services (additive/idempotent): kind='auto' services
+-- deliver instantly after payment. delivery_mode: inventory (one stock item
+-- per line, claimed atomically), unlimited (same item text every order) or
+-- webhook (POST to the admin URL, its response is delivered). Optional
+-- webhook notify also fires for inventory/unlimited deliveries.
+ALTER TABLE services ADD COLUMN IF NOT EXISTS delivery_mode text NOT NULL DEFAULT 'inventory';
+ALTER TABLE services ADD COLUMN IF NOT EXISTS delivery_item text NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN IF NOT EXISTS delivery_webhook_url text NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN IF NOT EXISTS delivery_webhook_secret_enc text NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN IF NOT EXISTS delivery_webhook_notify boolean NOT NULL DEFAULT false;
+ALTER TABLE services ADD COLUMN IF NOT EXISTS show_stock boolean NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS service_inventory (
+  id text PRIMARY KEY, tenant_id text NOT NULL, service_id text NOT NULL,
+  item text NOT NULL, status text NOT NULL DEFAULT 'available',
+  order_id text, delivered_to text, created_at timestamptz NOT NULL DEFAULT now(),
+  delivered_at timestamptz, seq bigserial);
+CREATE INDEX IF NOT EXISTS idx_inventory_stock ON service_inventory(service_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_inventory_tenant ON service_inventory(tenant_id, service_id, status);
+CREATE TABLE IF NOT EXISTS order_deliveries (
+  id text PRIMARY KEY, tenant_id text NOT NULL, order_id text NOT NULL,
+  service_id text NOT NULL, user_id text NOT NULL, item text NOT NULL,
+  source text NOT NULL DEFAULT 'inventory', inventory_id text, position int NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_deliveries_order ON order_deliveries(order_id, position, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_deliveries_inventory_once ON order_deliveries(inventory_id) WHERE inventory_id IS NOT NULL;
 -- Row-level security policies for a least-privilege (non-owner) app role.
 -- The app also enforces tenant_id in every query. To enforce RLS in production,
 -- create a non-owner role, grant it DML on these tables, connect with it, and run:
@@ -273,4 +306,4 @@ DROP POLICY IF EXISTS tenant_isolation ON tickets;
 CREATE POLICY tenant_isolation ON tickets USING (tenant_id = current_setting('app.tenant_id', true));
 
 CREATE TABLE IF NOT EXISTS pf_schema_meta (id int PRIMARY KEY, version int NOT NULL);
-INSERT INTO pf_schema_meta(id,version) VALUES(1,17) ON CONFLICT(id) DO UPDATE SET version=17;
+INSERT INTO pf_schema_meta(id,version) VALUES(1,18) ON CONFLICT(id) DO UPDATE SET version=18;

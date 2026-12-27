@@ -11,7 +11,7 @@ import {
   paymentQuote, parseVerificationMeta, GATEWAYS, GATEWAY_IDS,
   discountTierPct, effectiveRate,
   normalizeProviderUrl, importProviderServices,
-  isPremium, FREE_SERVICE_LIMIT, FREE_PANEL_LIMIT, PREMIUM_PANEL_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, isBlacklisted, parseIpBlacklist, domainCheck,
+  isPremium, parseDeliveryResponse, addInventoryItems, inventoryCounts, FREE_SERVICE_LIMIT, FREE_PANEL_LIMIT, PREMIUM_PANEL_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, isBlacklisted, parseIpBlacklist, domainCheck,
 } from "../src/lib/core";
 import { createHash, createHmac } from "node:crypto";
 import { parseTenantHost, panelAddress } from "../src/lib/host";
@@ -19,6 +19,7 @@ import { THEMES, LANDING_LAYOUTS, themeBySlug, resolveThemeSlug } from "../src/l
 import { id, newTotpSecret, verifyTotp, encryptSecret, currentTotp, sha256 } from "../src/lib/crypto";
 import { formatDisplayMoney, currencySymbol, displayToUsd } from "../src/lib/money";
 import { SCHEMA_VERSION } from "../src/lib/schema";
+import { compressLibraryImage, LIBRARY_IMAGE_TARGET_BYTES } from "../src/lib/image";
 import { NextRequest } from "next/server";
 import { GET as apiGet, POST as apiPost } from "../src/app/api/[...path]/route";
 
@@ -719,7 +720,7 @@ async function main() {
   const v12cols = await one(`SELECT count(*)::int AS c FROM information_schema.columns
     WHERE table_name='popups' AND column_name IN
       ('icon','kind','service_ids','discount_pct','promo_code','only_customers')`);
-  check("v12 popup columns exist + schema version 17 (premium lifetime)", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 17);
+  check("v12 popup columns exist + schema version 18 (auto delivery)", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 18);
   check("plan seed: free 5 panels + custom domain, premium unlimited panels",
     Number(freePlan?.panel_limit) === 5 && Number(premiumPlan?.panel_limit) === PREMIUM_PANEL_LIMIT &&
     String(freePlan?.features).includes("5 panels") && String(freePlan?.features).includes("custom domain") &&
@@ -1690,6 +1691,149 @@ async function main() {
     check("logs popup shows top 10 newest only",
       admSrc.includes("events.slice(0, 10)") && admSrc.includes("newest logs only"));
   }
+
+  // ---- v18 auto-delivery services ----
+  {
+    const autoSvc = id();
+    await query(`INSERT INTO services(id,tenant_id,name,rate_per_1000,cost_per_1000,min_qty,max_qty,kind,delivery_mode)
+      VALUES($1,$2,'Netflix Accounts',2,1,1,10,'auto','inventory')`, [autoSvc, tenantA.id]);
+    const added = await addInventoryItems(s(tenantA.id), autoSvc, "acc1@mail.com:pw1\nacc2@mail.com:pw2\nacc3@mail.com:pw3\n\n");
+    check("inventory add one-per-line", added === 3 && (await inventoryCounts(s(tenantA.id), autoSvc)).available === 3);
+    const autoBuyer = await signupCustomer(s(panelA.slug), `auto-buyer-${suffix}@test.local`, "Auto Buyer", "Password123!");
+    const custA2 = { user: autoBuyer.user };
+    await adjustBalance(s(tenantA.id), s(custA2.user.id), "50", "test topup", `auto-topup-${suffix}`);
+    const balBefore = Number(await walletBalance(s(custA2.user.id)));
+    const autoOrder = await placeOrder({ tenant: tenantA, userId: s(custA2.user.id), serviceId: autoSvc,
+      link: "", quantity: 2, idempotencyKey: `auto-1-${suffix}` });
+    check("auto inventory order completed instantly, per-item price, items delivered",
+      autoOrder.status === "completed" && Number(autoOrder.charge) === 4 &&
+      Array.isArray(autoOrder.delivery_items) && autoOrder.delivery_items.length === 2 &&
+      autoOrder.delivery_items[0] === "acc1@mail.com:pw1" && autoOrder.delivery_items[1] === "acc2@mail.com:pw2");
+    check("stock decremented atomically", (await inventoryCounts(s(tenantA.id), autoSvc)).available === 1);
+    // idempotent retry: same order, no second delivery / charge
+    const retry = await placeOrder({ tenant: tenantA, userId: s(custA2.user.id), serviceId: autoSvc,
+      link: "", quantity: 2, idempotencyKey: `auto-1-${suffix}` });
+    check("auto order retry is idempotent (no duplicate delivery)",
+      retry.id === autoOrder.id && (retry.delivery_items as string[]).length === 2 &&
+      (await inventoryCounts(s(tenantA.id), autoSvc)).available === 1 &&
+      Math.abs(Number(await walletBalance(s(custA2.user.id))) - (balBefore - 4)) < 0.000001);
+    // out of stock: qty > remaining rejected before charge
+    await assert.rejects(() => placeOrder({ tenant: tenantA, userId: s(custA2.user.id), serviceId: autoSvc,
+      link: "", quantity: 2, idempotencyKey: `auto-oos-${suffix}` }), /Only 1 left/);
+    check("out-of-stock order rejected, balance untouched",
+      Math.abs(Number(await walletBalance(s(custA2.user.id))) - (balBefore - 4)) < 0.000001);
+    const last = await placeOrder({ tenant: tenantA, userId: s(custA2.user.id), serviceId: autoSvc,
+      link: "", quantity: 1, idempotencyKey: `auto-2-${suffix}` });
+    check("last item delivered, stock now 0",
+      (last.delivery_items as string[])[0] === "acc3@mail.com:pw3" &&
+      (await inventoryCounts(s(tenantA.id), autoSvc)).available === 0);
+    await assert.rejects(() => placeOrder({ tenant: tenantA, userId: s(custA2.user.id), serviceId: autoSvc,
+      link: "", quantity: 1, idempotencyKey: `auto-oos2-${suffix}` }), /Out of stock/);
+    check("sold-out service rejects new orders", true);
+    // delivered order cannot be refunded/canceled
+    await assert.rejects(() => refundOrder(s(tenantA.id), s(autoOrder.id), "full"), /already auto-delivered/);
+    check("delivered auto order cannot be refunded", true);
+    // no inventory row delivered twice
+    const dupes = await one(`SELECT count(*)::int AS c FROM (SELECT inventory_id FROM order_deliveries
+      WHERE inventory_id IS NOT NULL GROUP BY inventory_id HAVING count(*) > 1) d`);
+    check("no inventory item delivered twice", Number(dupes?.c) === 0);
+
+    // unlimited mode
+    const unlSvc = id();
+    await query(`INSERT INTO services(id,tenant_id,name,rate_per_1000,min_qty,max_qty,kind,delivery_mode,delivery_item)
+      VALUES($1,$2,'Invite Link',0.5,1,5,'auto','unlimited','https://example.com/invite')`, [unlSvc, tenantA.id]);
+    const unl = await placeOrder({ tenant: tenantA, userId: s(custA2.user.id), serviceId: unlSvc,
+      link: "", quantity: 3, idempotencyKey: `auto-unl-${suffix}` });
+    check("unlimited delivery repeats item, per-item charge",
+      unl.status === "completed" && Number(unl.charge) === 1.5 &&
+      (unl.delivery_items as string[]).every((x) => x === "https://example.com/invite") &&
+      (unl.delivery_items as string[]).length === 3);
+
+    // webhook mode: local stub server
+    const { createServer } = await import("node:http");
+    let webhookHits = 0; let lastPayload: Record<string, unknown> | null = null;
+    const server = createServer((req, res) => {
+      let body = ""; req.on("data", (c) => { body += c; });
+      req.on("end", () => {
+        webhookHits++; try { lastPayload = JSON.parse(body); } catch { lastPayload = null; }
+        if (String(req.url).includes("fail")) { res.writeHead(500); res.end("nope"); return; }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ items: ["WH-CODE-1", "WH-CODE-2"] }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    const whSvc = id();
+    await query(`INSERT INTO services(id,tenant_id,name,rate_per_1000,min_qty,max_qty,kind,delivery_mode,delivery_webhook_url)
+      VALUES($1,$2,'Webhook Keys',3,1,5,'auto','webhook',$3)`,
+      [whSvc, tenantA.id, `http://127.0.0.1:${port}/deliver`]);
+    const wh = await placeOrder({ tenant: tenantA, userId: s(custA2.user.id), serviceId: whSvc,
+      link: "", quantity: 2, idempotencyKey: `auto-wh-${suffix}` });
+    check("webhook delivery delivers response items",
+      wh.status === "completed" && (wh.delivery_items as string[]).join(",") === "WH-CODE-1,WH-CODE-2" &&
+      webhookHits === 1 && (lastPayload as Record<string, unknown> | null)?.order_id === wh.id &&
+      (lastPayload as Record<string, unknown> | null)?.quantity === 2);
+    const whRetry = await placeOrder({ tenant: tenantA, userId: s(custA2.user.id), serviceId: whSvc,
+      link: "", quantity: 2, idempotencyKey: `auto-wh-${suffix}` });
+    check("webhook retry does not call webhook again", whRetry.id === wh.id && webhookHits === 1);
+    // webhook failure -> automatic full refund
+    await query("UPDATE services SET delivery_webhook_url=$1 WHERE id=$2",
+      [`http://127.0.0.1:${port}/fail`, whSvc]);
+    const balPreFail = Number(await walletBalance(s(custA2.user.id)));
+    const whFail = await placeOrder({ tenant: tenantA, userId: s(custA2.user.id), serviceId: whSvc,
+      link: "", quantity: 1, idempotencyKey: `auto-whfail-${suffix}` });
+    check("webhook failure cancels + refunds in full",
+      whFail.status === "canceled" && whFail.refunded === true &&
+      Math.abs(Number(await walletBalance(s(custA2.user.id))) - balPreFail) < 0.000001);
+    server.close();
+
+    // response parsing shapes
+    check("parseDeliveryResponse JSON/plain/short",
+      parseDeliveryResponse('{"items":["a","b","c"]}', 2).join() === "a,b" &&
+      parseDeliveryResponse('{"code":"XYZ"}', 1).join() === "XYZ" &&
+      parseDeliveryResponse("line1\nline2", 5).join() === "line1,line2" &&
+      parseDeliveryResponse('{"ok":true}', 1).length === 0 &&
+      parseDeliveryResponse("", 1).length === 0);
+    check("effectiveRate auto = price per item x qty",
+      effectiveRate({ listRate: "2.5", kind: "auto", quantity: 4 }).charge === "10.000000");
+  }
+
+  // ---- library image compression (~50 KB, silent) ----
+  {
+    const sharp = (await import("sharp")).default;
+    // noisy photo-like PNG, well over target
+    const w = 900, h = 900; const raw = Buffer.alloc(w * h * 3);
+    let seed = 42; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    for (let i = 0; i < raw.length; i++) raw[i] = Math.floor(rnd() * 255);
+    const bigPng = await sharp(raw, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+    const out = await compressLibraryImage(bigPng, "image/png");
+    check("big library image compressed to ~50KB webp",
+      bigPng.length > 200 * 1024 && out.mime === "image/webp" &&
+      out.buffer.length <= LIBRARY_IMAGE_TARGET_BYTES);
+    const meta = await sharp(out.buffer).metadata();
+    check("compressed image still valid + reasonable size", meta.format === "webp" && (meta.width ?? 0) >= 320);
+    const small = await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 10, g: 120, b: 200 } } }).png().toBuffer();
+    const smallOut = await compressLibraryImage(small, "image/png");
+    check("already-small image untouched", smallOut.buffer.equals(small) && smallOut.mime === "image/png");
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>');
+    const svgOut = await compressLibraryImage(svg, "image/svg+xml");
+    check("SVG untouched", svgOut.buffer.equals(svg));
+    const junkOut = await compressLibraryImage(Buffer.alloc(200 * 1024, 7), "image/png");
+    check("invalid image falls back to original", junkOut.buffer.length === 200 * 1024);
+  }
+
+  // ---- Event log section removed; logs only in Logs popup (top 10) ----
+  {
+    const { readFileSync: rf2 } = await import("node:fs");
+    const adm = rf2("src/components/admin.tsx", "utf8");
+    check("no Event log section on page, Logs popup top 10 only",
+      !adm.includes("Event log") && adm.includes("events.slice(0, 10)") &&
+      adm.includes("newest logs only"));
+    check("auto delivery UI present (tab, stock popup, availability)",
+      adm.includes("Auto delivery") && adm.includes("StockPopup") &&
+      rf2("src/components/panel.tsx", "utf8").includes("Out of stock"));
+  }
+
   console.log(`\n${passed}/${passed} tests passed`);
 }
 main().then(() => process.exit(0)).catch((e) => { console.error("FAIL", e); process.exit(1); });
