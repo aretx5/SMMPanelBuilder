@@ -454,3 +454,33 @@ Backend only (core/schema/route/tests); frontend in parallel.
   unchanged. Schema v15 additive only (description, fee_fixed,
   min_total_amount, daily_limit, verification_* on payment_methods;
   payable_amount, bonus_pct on payments). Tests 284/284, build pass.
+
+## Payment setup cleanup (27 December 2026)
+- Docs links verified live; fixed bKash, MoonPay, Cashfree, Flutterwave,
+  Skrill, Square, Paystack, Payeer. Perfect Money docs link removed (official
+  page unverifiable from here). Easypaisa/JazzCash link to official business
+  pages. PayFast/SSLCommerz/Easypaisa/JazzCash bot-block curl (403/timeout)
+  though the official pages exist.
+- One primary Webhook URL per gateway in admin; Callback/return URL shown
+  only for Easypaisa, JazzCash, Payeer (portal registration). Both endpoints
+  still work for every gateway; JSON POST to callback returns JSON.
+- Require proof / transaction ID / allowed countries: manual/custom only
+  (UI + server-forced). Allowed countries now enforced in add-funds.
+- Live only: Sandbox/Live selector removed, saves force live; old saved
+  sandbox config still honoured until re-save.
+- Short plain setup instructions; long status paragraphs removed.
+- Verification file served at /panel/<slug>/<file>.txt (proxy) and domain
+  root; meta tag rendered in panel page head. Short instructions.
+- All gateway/preset logos local in public/gateways (transparent, soft
+  rounded tile, immutable cache headers + service-worker cache). Preset
+  picker shows the real icon next to each option; custom upload saves to
+  tenant Library. Payeer has no local logo file (coloured badge fallback).
+- Webhook fixes: MoonPay URL-encoded base64 signature, Cashfree
+  case-sensitive signature compare, Flutterwave timing-safe verif-hash +
+  verify-by-reference, Mercado Pago verify by external_reference, Binance
+  amount check on re-query, UPI txn_date in Asia/Kolkata, Payeer
+  "<shopId>|success" acknowledgement.
+- Schema unchanged (no SQL run needed). Tests 296/296, typecheck + build OK.
+- Honest limits: real merchant keys + a small real payment are still needed
+  to prove each gateway live. Easypaisa has no signed callback, so hosted
+  payments stay pending admin approval.

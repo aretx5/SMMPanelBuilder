@@ -1834,12 +1834,12 @@ function IpBlacklist({ data, run, err }: { data: R; run: Run; err: (e: unknown) 
   </section>);
 }
 
-const GATEWAYS: { value: string; label: string; presetName: string; instructions: string }[] = [
+const GATEWAYS: { value: string; label: string; presetName: string; instructions: string; callbackRequired?: boolean }[] = [
   { value: "razorpay", label: "Razorpay", presetName: "Razorpay",
     instructions: "Razorpay Dashboard → Settings → API Keys: paste your Key ID (account/merchant ID) and Key Secret. Then add the callback URL below as a webhook (Settings → Webhooks) for payment.captured." },
-  { value: "easypaisa", label: "Easypaisa", presetName: "Easypaisa",
+  { value: "easypaisa", label: "Easypaisa", presetName: "Easypaisa", callbackRequired: true,
     instructions: "Enter your Easypaisa account number/title in the account details customers see. Customers send money, then submit transaction ID / proof for your approval — or paste merchant API credentials if you have an Easypaisa merchant account and set the callback URL in the merchant portal." },
-  { value: "jazzcash", label: "JazzCash", presetName: "JazzCash",
+  { value: "jazzcash", label: "JazzCash", presetName: "JazzCash", callbackRequired: true,
     instructions: "Enter your JazzCash account number/title in the account details customers see. Customers send money, then submit transaction ID / proof for your approval — or paste merchant API credentials if you have a JazzCash merchant account and set the callback URL in the merchant portal." },
   { value: "payfast", label: "PayFast (Pakistan)", presetName: "PayFast",
     instructions: "PayFast merchant portal → paste your Merchant ID and secured key/API credentials here, and set the callback URL below as your IPN/notify URL in the portal." },
@@ -1900,7 +1900,7 @@ function GatewayOps({ data, act }: { data: R; act: (b: R, m: string) => Promise<
           <div className="gw-conn-main">
             <div className="gw-conn-title"><strong>{m.name}</strong>
               <span className={`chip ${ok ? "chip-ok" : "chip-warn"}`}>{m.gateway_configured ? (last?.status === "failed" ? "last event failed — check keys" : "keys saved") : "keys missing"}</span>
-              <span className="chip">{m.gateway_mode || "live"}</span></div>
+</div>
             <span className="small muted">{gatewayInfo(String(m.gateway))?.label || m.gateway}
               {last ? ` · last ${dateStr(last.created_at)} · ${String(last.event_type).replace(/_/g, " ")} · ${last.status}` : " · no events yet"}</span>
           </div>
@@ -1954,7 +1954,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
     bonusPct: "0", feePct: "0", feeFixed: "0", minTotalAmount: "0", dailyLimit: "0", description: "",
     verificationFileName: "", verificationFileContent: "", verificationMeta: "",
     countries: "", status: "active", gateway: "manual",
-    secretKey: "", webhookSecret: "", clientId: "", clientSecret: "", webhookId: "", mode: "sandbox", logoUrl: "", accountId: "", publicKey: "",
+    secretKey: "", webhookSecret: "", clientId: "", clientSecret: "", webhookId: "", mode: "live", logoUrl: "", accountId: "", publicKey: "",
     apiKey: "", ipnSecret: "", integritySalt: "", currency: "", fxRate: "", checkoutUrl: "",
     keyId: "", merchantId: "", merchantKey: "", passphrase: "", securedKey: "", storeId: "", hashKey: "",
     password: "", accessToken: "", locationId: "", productId: "", storePassword: "",
@@ -1968,6 +1968,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
   const [step, setStep] = useState<"list" | "form">("list");
   const [callback, setCallback] = useState<{ webhookUrl: string; callbackUrl: string; instructions: string }>(
     { webhookUrl: "", callbackUrl: "", instructions: "" });
+  const [iconOpen, setIconOpen] = useState(false);
   const act = async (b: R, m: string) => { try { const r = await run(b, m); return r; } catch (e) { err(e); } };
   const gateway = form.gateway;
   const [page, setPage] = useState(0);
@@ -1983,6 +1984,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
   const gwInfo = (g: string) => catalogue.find((x) => x.value === g) || gatewayInfo(g);
   const selected: R | undefined = gwInfo(gateway) as R | undefined;
   const isGateway = gateway !== "manual" && gateway !== "custom";
+  const callbackRequired = Boolean(selected?.callbackRequired);
   const pickGateway = (g: R) => {
     setForm({ ...empty, gateway: g.value, name: g.value === "manual" ? "" : g.presetName,
       logoUrl: g.value === "manual" ? "preset:bank" : `preset:${g.value}` });
@@ -2056,7 +2058,9 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         if (savedWebhook || savedCallback) {
           setCallback({ webhookUrl: savedWebhook, callbackUrl: savedCallback,
             instructions: String(r.instructions || gwInfo(gateway)?.instructions || "") });
-          notify(`Saved. Paste in your gateway dashboard:\nWebhook URL: ${savedWebhook}\nCallback / return URL: ${savedCallback}\nOpening either URL in your browser shows a friendly status page — that is correct, it is not an error.`);
+          notify(callbackRequired
+            ? `Saved. Paste in your gateway dashboard:\nWebhook URL: ${savedWebhook}\nCallback / return URL: ${savedCallback}`
+            : `Saved. Paste this Webhook URL in your gateway dashboard:\n${savedWebhook}`);
         }
         setForm(empty); setOpts(noOpts); setVerOpen(""); setStep("list");
       }
@@ -2076,23 +2080,39 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         onChange={(e) => setForm({ ...form, name: e.target.value })}
         placeholder="e.g. Bank transfer, PayPal, USDT…" /></Field>
       <Field label="Payment system icon">
-        <select className="input" name="paymentIcon" value={iconValue} aria-label="Payment system icon"
-          onChange={(e) => {
-            const v = e.target.value;
-            setForm({ ...form, logoUrl: v === "custom" ? "" : v });
-          }}>
-          <option value="none">No icon</option>
-          <option value={`preset:${gateway === "manual" ? "bank" : gateway}`}>
-            {selected?.presetName || "Gateway"} icon</option>
-          <option value="custom">Custom icon (upload)</option>
-          <optgroup label="Preset icons">
-            {PAYMENT_LOGO_PRESETS.map((p) => (
-              <option key={p.key} value={`preset:${p.key}`}>{p.label}</option>))}
-          </optgroup>
-        </select>
+        <div className="pm-icon-pick">
+          <button type="button" className="input pm-icon-btn" aria-haspopup="listbox"
+            aria-expanded={iconOpen} aria-label="Payment system icon"
+            onClick={() => setIconOpen(!iconOpen)}>
+            <PaymentLogo name={form.name || selected?.presetName} gateway={gateway}
+              logoUrl={iconValue === "custom" ? (form.logoUrl || "none") : iconValue} size={30} />
+            <span>{iconValue === "none" ? "No icon"
+              : iconValue === "custom" ? "Custom icon (upload)"
+              : iconValue === `preset:${gateway === "manual" ? "bank" : gateway}`
+                ? `${selected?.presetName || "Gateway"} icon`
+                : PAYMENT_LOGO_PRESETS.find((p) => `preset:${p.key}` === iconValue)?.label || "Preset icon"}</span>
+            <span className="pm-icon-chev" aria-hidden>▾</span>
+          </button>
+          {iconOpen && <div className="pm-icon-list" role="listbox" aria-label="Preset icons">
+            {[{ value: "none", label: "No icon" },
+              { value: `preset:${gateway === "manual" ? "bank" : gateway}`,
+                label: `${selected?.presetName || "Gateway"} icon` },
+              { value: "custom", label: "Custom icon (upload from device)" },
+              ...PAYMENT_LOGO_PRESETS.map((p) => ({ value: `preset:${p.key}`, label: p.label }))]
+              .map((o) => (
+              <button key={o.value} type="button" role="option" aria-selected={iconValue === o.value}
+                className={`pm-icon-opt${iconValue === o.value ? " on" : ""}`}
+                onClick={() => { setForm({ ...form, logoUrl: o.value === "custom" ? "" : o.value }); setIconOpen(false); }}>
+                <PaymentLogo name={o.label} gateway={gateway}
+                  logoUrl={o.value === "custom" ? (form.logoUrl || "none") : o.value} size={34} />
+                <span>{o.label}</span>
+                {iconValue === o.value && <small>Selected</small>}
+              </button>))}
+          </div>}
+        </div>
       </Field>
       {iconValue === "custom" && (
-        <Field label="Custom icon" hint="Upload your own logo. Customers see it in Add funds.">
+        <Field label="Custom icon" hint="Upload from your device. It is saved to your Library and shown in Add funds.">
           <ImageUpload slug={data.tenant.slug} value={form.logoUrl || ""}
             onChange={(url) => setForm({ ...form, logoUrl: url })} kind="payment logo" label="Upload custom icon" />
         </Field>)}
@@ -2103,7 +2123,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
           : "Shown to customers in Add funds — they pay you directly, then submit proof for your approval."}</p>
         {selected?.instructions && <p className="small muted" style={{ margin: 0 }}>{selected.instructions}</p>}
         {selected?.docsUrl && <a className="small" href={selected.docsUrl} target="_blank" rel="noreferrer">
-          Official {selected.label} documentation ↗</a>}
+          Official {selected.label} page ↗</a>}
         {isGateway && <>
           {(selected?.credentialFields ?? []).map((f: R) => (
             <Field key={f.key} label={f.label} hint={f.hint || (f.secret ? "Blank keeps the saved value. Secret keys are encrypted and never shown again." : undefined)}>
@@ -2111,9 +2131,6 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
                 inputMode={f.key === "fxRate" ? "decimal" : undefined}
                 value={form[f.key] ?? ""} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })} />
             </Field>))}
-          {(selected?.configKeys ?? []).includes("mode") && (
-            <Field label="Mode"><select className="input" name="mode" value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}>
-              <option value="sandbox">Sandbox / test</option><option value="live">Live</option></select></Field>)}
           {(gateway === "easypaisa" || gateway === "jazzcash") && (
             <Field label="Account details shown to customer (manual fallback)"><textarea className="input" name="details" value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder="Account number — account title…" /></Field>)}
         </>}
@@ -2135,12 +2152,12 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
               4) Submit — you approve or reject in Transactions, and approval credits exactly once.</span>
           </div>
         </>}
-        <div>
+        {!isGateway && <div>
           <SwitchRow label="Require transaction ID" hint="Customer must enter the transaction ID when submitting this payment."
             checked={Boolean(form.requireTxnId)} onChange={(v) => setForm({ ...form, requireTxnId: v })} />
           <SwitchRow label="Require proof upload" hint="Customer must upload payment proof (screenshot/receipt) when submitting."
             checked={Boolean(form.requireProof)} onChange={(v) => setForm({ ...form, requireProof: v })} />
-        </div>
+        </div>}
       </section>
       {isGateway && (
       <section className="pm-section" aria-label="Verification method">
@@ -2157,10 +2174,8 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
             <Code2 size={17} aria-hidden /><span>Meta tag{form.verificationMeta ? " ✓" : ""}</span></button>
         </div>
         {verOpen === "file" && <div style={{ display: "grid", gap: 12 }}>
-          <p className="small muted" style={{ margin: 0 }}>If the payment system asks you to upload a verification
-            file to your site, save its name and content here. It is then served at your panel domain root
-            (https://your-panel-domain/{form.verificationFileName || "verify.txt"}) so the gateway can fetch it.
-            Clear both fields to remove it.</p>
+          <p className="small muted" style={{ margin: 0 }}>1) Paste the file name + content the payment system gave you.
+            2) Save. The file then opens at your panel address below. Clear both fields to remove it.</p>
           <Field label="File name"><input className="input" name="verificationFileName" spellCheck={false}
             value={form.verificationFileName} placeholder="e.g. verify123.txt"
             onChange={(e) => setForm({ ...form, verificationFileName: e.target.value })} /></Field>
@@ -2168,13 +2183,13 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
             value={form.verificationFileContent} placeholder="Paste the exact content the payment system gave you…"
             onChange={(e) => setForm({ ...form, verificationFileContent: e.target.value })} /></Field>
           {form.verificationFileName && form.verificationFileContent && (
-            <CopyField label="Verification file URL (test)"
-              value={`${origin}/api/verification-file?panel=${encodeURIComponent(String(data.tenant.slug))}&file=${encodeURIComponent(form.verificationFileName)}`}
-              hint="After saving, open this to check the exact content. On your panel subdomain/custom domain the same file answers at the domain root." />)}
+            <CopyField label="Verification file URL"
+              value={`${origin}/panel/${encodeURIComponent(String(data.tenant.slug))}/${encodeURIComponent(form.verificationFileName)}`}
+              hint="After saving, open this link to check. On your own domain/subdomain the same file opens at the domain root." />)}
         </div>}
         {verOpen === "meta" && <div style={{ display: "grid", gap: 12 }}>
-          <p className="small muted" style={{ margin: 0 }}>If the payment system gives you a meta tag to verify
-            your site, paste it here. It is added to your panel page head automatically. Clear it to remove.</p>
+          <p className="small muted" style={{ margin: 0 }}>1) Paste the meta tag the payment system gave you.
+            2) Save. It is added to your panel page head automatically. Clear it to remove.</p>
           <Field label="Meta tag"><textarea className="input" name="verificationMeta" spellCheck={false}
             value={form.verificationMeta} placeholder={'<meta name="verification" content="abc123">'}
             onChange={(e) => setForm({ ...form, verificationMeta: e.target.value })} /></Field>
@@ -2185,18 +2200,15 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         <h4>Webhooks</h4>
         <p className="pm-sub">Add this to payment system cabinet</p>
         <CopyField label="Webhook URL" value={webhookUrl}
-          hint="Paste in the gateway dashboard (Webhooks / IPN / notifications). The gateway sends signed payment confirmations here." />
-        <CopyField label="Callback / return URL" value={callbackUrl}
-          hint="Only if the dashboard asks for a return URL. Customers land here after checkout." />
+          hint="Paste this one URL in the gateway dashboard (Webhooks / IPN / notifications)." />
+        {callbackRequired && <CopyField label="Callback / return URL" value={callbackUrl}
+          hint="This gateway also asks for a return URL — paste this one there." />}
         <span className="row">
-          <a className="btn btn-sm" href={webhookUrl} target="_blank" rel="noreferrer">Open webhook to test</a>
-          <a className="btn btn-sm" href={callbackUrl} target="_blank" rel="noreferrer">Open callback to test</a>
+          <a className="btn btn-sm" href={webhookUrl} target="_blank" rel="noreferrer">Open to test</a>
+          {callbackRequired && <a className="btn btn-sm" href={callbackUrl} target="_blank" rel="noreferrer">Open callback to test</a>}
         </span>
-        <p className="small muted" style={{ margin: 0 }}>Opening either URL in your browser shows a friendly status
-          page (“endpoint active — waiting for POST from gateway”). That is correct, not an error, and it never
-          credits anyone. The final URL uses the saved method name, so if you change the name above, copy the URL
-          again after saving. After saving, tap Test connection in Gateway Operations. Test in Sandbox mode first,
-          then switch to Live.</p>
+        <p className="small muted" style={{ margin: 0 }}>Save first, then copy the URL. After saving, tap
+          Test connection in Gateway Operations.</p>
       </section>)}
       <section className="pm-section" aria-label="Options">
         <h4>Options</h4>
@@ -2229,20 +2241,20 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
             </div>)}
         </div>
         <div className="grid grid-2">
-          <Field label="Countries (blank = all)"><input className="input" name="countries" value={form.countries} onChange={(e) => setForm({ ...form, countries: e.target.value })} placeholder="PK,IN,BD…" /></Field>
+          {!isGateway && <Field label="Allowed countries (blank = all)"><input className="input" name="countries" value={form.countries} onChange={(e) => setForm({ ...form, countries: e.target.value })} placeholder="PK,IN,BD…" /></Field>}
           <Field label="Status"><select className="input" name="status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
             <option value="active">Active</option><option value="disabled">Disabled</option></select></Field>
         </div>
       </section>
-      {(callback.webhookUrl || callback.callbackUrl) && <div className="toast">
-        <strong>Saved — paste these in your gateway dashboard:</strong>
-        {callback.webhookUrl && <div style={{ marginTop: 10 }}>
+      {callback.webhookUrl && <div className="toast">
+        <strong>Saved — paste this in your gateway dashboard:</strong>
+        <div style={{ marginTop: 10 }}>
           <CopyField label="Webhook URL" value={callback.webhookUrl} hint="Webhooks / IPN / notifications" />
-          <a className="btn btn-sm" href={callback.webhookUrl} target="_blank" rel="noreferrer">Open to test</a></div>}
-        {callback.callbackUrl && <div style={{ marginTop: 10 }}>
-          <CopyField label="Callback / return URL" value={callback.callbackUrl} hint="Only if the dashboard asks for it" />
+          <a className="btn btn-sm" href={callback.webhookUrl} target="_blank" rel="noreferrer">Open to test</a></div>
+        {callbackRequired && callback.callbackUrl && <div style={{ marginTop: 10 }}>
+          <CopyField label="Callback / return URL" value={callback.callbackUrl} hint="Return URL in the gateway dashboard" />
           <a className="btn btn-sm" href={callback.callbackUrl} target="_blank" rel="noreferrer">Open to test</a></div>}
-        <div className="small muted" style={{ marginTop: 8 }}>Opening either URL in your browser shows a friendly status page — that is correct. Then tap Test connection in Gateway Operations above.</div>
+        <div className="small muted" style={{ marginTop: 8 }}>Then tap Test connection in Gateway Operations above.</div>
         {callback.instructions && <div className="small" style={{ marginTop: 6 }}>{callback.instructions}</div>}</div>}
       <div className="pm-savebar">
         <BusyBtn busy={saving} busyLabel="Processing Request" type="submit">
@@ -2266,7 +2278,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
         const toggleStatus = () => act({ action: "a.payment-method-save", methodId: m.id, name: m.name,
           details: m.details || "", instructions: m.instructions || "", minAmount: Number(m.min_amount ?? 0),
           maxAmount: Number(m.max_amount ?? 0), bonusPct: Number(m.bonus_pct ?? 0), feePct: Number(m.fee_pct ?? 0),
-          countries: m.countries || "", gateway: gw, mode: m.gateway_mode || "sandbox", logoUrl: m.logo_url || "",
+          countries: m.countries || "", gateway: gw, mode: "live", logoUrl: m.logo_url || "",
           requireTxnId, requireProof, status: m.status === "active" ? "disabled" : "active" },
           m.status === "active" ? "Method disabled — customers no longer see it." : "Method enabled — customers can use it now.");
         return (
@@ -2281,8 +2293,8 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
               {Number(m.bonus_pct) > 0 ? ` · +${Number(m.bonus_pct)}% bonus` : ""}
               {Number(m.fee_pct) > 0 || Number(m.fee_fixed) > 0
                 ? ` · extra fee ${Number(m.fee_pct) > 0 ? `${Number(m.fee_pct)}%` : ""}${Number(m.fee_pct) > 0 && Number(m.fee_fixed) > 0 ? " + " : ""}${Number(m.fee_fixed) > 0 ? money(m.fee_fixed) : ""}` : ""}
-              {m.countries ? ` · ${m.countries}` : ""}</div>
-            {(requireTxnId || requireProof) && <div className="row" style={{ marginTop: 6 }}>
+              {!isGw && m.countries ? ` · ${m.countries}` : ""}</div>
+            {!isGw && (requireTxnId || requireProof) && <div className="row" style={{ marginTop: 6 }}>
               {requireTxnId && <span className="chip">Transaction ID required</span>}
               {requireProof && <span className="chip">Proof upload required</span>}</div>}
             {isGw
@@ -2290,18 +2302,17 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
                   <span className="muted">{m.status !== "active"
                     ? "Status: disabled — customers cannot see or use this method. Enable it when ready."
                     : m.gateway_configured
-                      ? `Status: active, keys saved (${m.gateway_mode || "live"} mode). Paste the webhook URL in the gateway dashboard, then Test connection in Gateway Operations. Verified payments credit exactly once.`
+                      ? "Status: active, keys saved. Paste the Webhook URL in the gateway dashboard, then Test connection in Gateway Operations."
                       : "Status: active but keys are missing — customers cannot complete checkout until you Edit and paste the merchant keys."}
-                    {gw === "easypaisa" ? " Easypaisa sends no signed callback, so hosted payments stay pending until you approve them." : ""}</span>
+                    {gw === "easypaisa" ? " Easypaisa payments stay pending until you approve them." : ""}</span>
                   <CopyField label="Webhook URL" value={savedWebhookUrl}
                     hint="Paste in gateway dashboard (Webhooks / IPN)" />
-                  <CopyField label="Callback / return URL" value={savedCallbackUrl}
-                    hint="Only if the dashboard asks for a return URL" />
+                  {Boolean(m.callback_required) && <CopyField label="Callback / return URL" value={savedCallbackUrl}
+                    hint="Return URL in the gateway dashboard" />}
                   <span className="row">
-                    <a className="btn btn-sm" href={savedWebhookUrl} target="_blank" rel="noreferrer">Open webhook to test</a>
-                    <a className="btn btn-sm" href={savedCallbackUrl} target="_blank" rel="noreferrer">Open callback to test</a>
+                    <a className="btn btn-sm" href={savedWebhookUrl} target="_blank" rel="noreferrer">Open to test</a>
+                    {Boolean(m.callback_required) && <a className="btn btn-sm" href={savedCallbackUrl} target="_blank" rel="noreferrer">Open callback to test</a>}
                   </span>
-                  <span className="muted">Opening either URL in your browser shows a friendly status page (“endpoint active — waiting for POST from gateway”). That is correct, not an error.</span>
                   <span className="muted">{String(m.instructionsText || m.setup_instructions || m.setupInstructions || gatewayInfo(gw)?.instructions || "")}</span>
                 </div>
               : <div className="small muted" style={{ marginTop: 8 }}>Manual / custom method — no webhook or callback URL is needed. Customer pays to the account details above, submits {requireTxnId ? "transaction ID" : "transaction ID (optional)"}{requireProof ? " and proof upload" : " and proof (optional)"} in Add funds, and you approve or reject in Transactions → Recovery / proof payments. Approval credits exactly once.</div>}
@@ -2329,7 +2340,7 @@ function PaymentMethods({ data, run, err }: { data: R; run: Run; err: (e: unknow
                 verificationFileContent: m.verification_file_content || "",
                 verificationMeta: m.verification_meta || "",
                 countries: m.countries || "", requireTxnId, requireProof,
-                status: m.status, gateway: gw, mode: m.gateway_mode || "sandbox", logoUrl: m.logo_url || "" });
+                status: m.status, gateway: gw, mode: "live", logoUrl: m.logo_url || "" });
             }}>Edit</button>
             <button className="btn btn-sm btn-danger" onClick={() => void askConfirm(`Delete ${m.name}?`).then(ok => { if (ok) void act({ action: "a.payment-method-delete", methodId: m.id }, "Method deleted."); })}>Delete</button>
           </div>

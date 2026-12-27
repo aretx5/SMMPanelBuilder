@@ -20,6 +20,15 @@ export function proxy(req: NextRequest) {
       : `?host=${encodeURIComponent(parsed.host)}&file=${encodeURIComponent(file)}`;
     return NextResponse.rewrite(url);
   }
+  // Same file on the main-domain panel address:
+  // https://<main-domain>/panel/<slug>/<file>.txt
+  const panelFile = url.pathname.match(
+    /^\/panel\/([a-z0-9-]+)\/([A-Za-z0-9][A-Za-z0-9._-]*\.(?:txt|html))$/);
+  if (panelFile && !["robots.txt", "sitemap.xml"].includes(panelFile[2])) {
+    url.pathname = "/api/verification-file";
+    url.search = `?panel=${encodeURIComponent(panelFile[1])}&file=${encodeURIComponent(panelFile[2])}`;
+    return NextResponse.rewrite(url);
+  }
   if (parsed.kind === "subdomain" && !url.pathname.startsWith("/api/")) {
     if (url.pathname === "/" || url.pathname === "/login" || url.pathname === "/signup") {
       url.pathname = `/panel/${parsed.slug}`;

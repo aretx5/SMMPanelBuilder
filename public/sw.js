@@ -1,7 +1,7 @@
 // PanelForge PWA service worker.
 // Strategy: network-first for pages and API (never cache authenticated data),
-// cache-first only for static Next.js assets and the icon.
-const CACHE = "panelforge-static-v1";
+// cache-first only for static Next.js assets, the icon and local gateway logos.
+const CACHE = "panelforge-static-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -22,7 +22,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET") return;
   if (url.pathname.startsWith("/api/")) return; // never cache API/auth data
-  const isStatic = url.pathname.startsWith("/_next/static/") || url.pathname === "/icon.svg";
+  const isStatic = url.pathname.startsWith("/_next/static/") || url.pathname === "/icon.svg"
+    || url.pathname.startsWith("/gateways/");
   if (isStatic) {
     event.respondWith(
       caches.match(event.request).then((hit) => hit || fetch(event.request).then((res) => {

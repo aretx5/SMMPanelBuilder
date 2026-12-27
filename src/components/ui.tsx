@@ -130,46 +130,21 @@ export function paymentLogoPreset(name = "", gateway = "", logoUrl = "") {
     || (/crypto|nowpayments|coinbase/.test(n) ? PAYMENT_LOGO_PRESETS.find((x) => x.key === "crypto") : undefined);
   return match ?? PAYMENT_LOGO_PRESETS[PAYMENT_LOGO_PRESETS.length - 1];
 }
-/** Real brand logos fetched from official / brand CDN sources. Rendered on a
- *  white tile so dark wordmarks stay readable in dark mode; if an image
- *  fails to load, the coloured brand badge below is the fallback. */
-export const GATEWAY_LOGO_URLS: Record<string, string> = {
-  easypaisa: "/gateways/easypaisa.svg",
-  jazzcash: "/gateways/jazzcash.svg",
-  razorpay: "https://cdn.simpleicons.org/razorpay",
-  paypal: "/gateways/paypal.svg",
-  stripe: "/gateways/stripe.svg",
-  crypto_gateway: "https://nowpayments.io/images/logo/logo.svg",
-  nowpayments: "https://nowpayments.io/images/logo/logo.svg",
-  cryptomus: "https://www.google.com/s2/favicons?domain=cryptomus.com&sz=128",
-  payfast: "https://www.google.com/s2/favicons?domain=gopayfast.com&sz=128",
-  binance_pay: "https://cdn.simpleicons.org/binance",
-  binance: "https://cdn.simpleicons.org/binance",
-  moonpay: "https://www.google.com/s2/favicons?domain=moonpay.com&sz=128",
-  coingate: "https://www.google.com/s2/favicons?domain=coingate.com&sz=128",
-  cashfree: "/gateways/cashfree.svg",
-  flutterwave: "/gateways/flutterwave.svg",
-  paystack: "https://cdn.simpleicons.org/paystack",
-  mercadopago: "https://cdn.simpleicons.org/mercadopago",
-  phonepe: "https://cdn.simpleicons.org/phonepe",
-  paytm: "https://cdn.simpleicons.org/paytm",
-  upi_gateway: "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6f/UPI_logo.svg/250px-UPI_logo.svg.png",
-  skrill: "https://cdn.simpleicons.org/skrill",
-  perfectmoney: "https://www.google.com/s2/favicons?domain=perfectmoney.is&sz=128",
-  payeer: "https://www.google.com/s2/favicons?domain=payeer.com&sz=128",
-  visa: "https://cdn.simpleicons.org/visa",
-  mastercard: "https://cdn.simpleicons.org/mastercard",
-  wise: "https://cdn.simpleicons.org/wise",
-  btc: "https://cdn.simpleicons.org/bitcoin",
-  usdt: "https://cdn.simpleicons.org/tether",
-  square: "https://cdn.simpleicons.org/square",
-  paddle: "https://www.google.com/s2/favicons?domain=paddle.com&sz=128",
-  mollie: "https://www.google.com/s2/favicons?domain=mollie.com&sz=128",
-  xendit: "https://www.google.com/s2/favicons?domain=xendit.co&sz=128",
-  midtrans: "https://www.google.com/s2/favicons?domain=midtrans.com&sz=128",
-  sslcommerz: "https://www.google.com/s2/favicons?domain=sslcommerz.com&sz=128",
-  bkash: "/gateways/bkash.svg",
-};
+/** Real brand logos, served locally from public/gateways (transparent,
+ *  long-cache headers + service-worker cache) — no remote hotlinks that can
+ *  fail or flash a white box. Rendered on a soft rounded tile so dark
+ *  wordmarks stay readable in light and dark mode; if an image fails, the
+ *  coloured brand badge below is the fallback. */
+export const GATEWAY_LOGO_URLS: Record<string, string> = Object.fromEntries(
+  ["visa", "mastercard", "card", "paypal", "stripe", "bank", "btc", "usdt",
+   "crypto", "wise", "skrill", "binance", "cashapp", "razorpay", "easypaisa",
+   "jazzcash", "payfast", "cryptomus", "nowpayments", "moonpay", "coingate",
+   "cashfree", "flutterwave", "paystack", "mercadopago", "phonepe", "paytm",
+   "upi_gateway", "perfectmoney", "square", "paddle", "mollie", "xendit",
+   "midtrans", "sslcommerz", "bkash", "wallet"]
+    .map((k) => [k, `/gateways/${k}.svg`]));
+GATEWAY_LOGO_URLS.crypto_gateway = GATEWAY_LOGO_URLS.nowpayments;
+GATEWAY_LOGO_URLS.binance_pay = GATEWAY_LOGO_URLS.binance;
 export function PaymentLogo({ name = "", gateway = "", logoUrl = "", size = 44 }: {
   name?: string; gateway?: string; logoUrl?: string; size?: number;
 }) {
@@ -178,7 +153,8 @@ export function PaymentLogo({ name = "", gateway = "", logoUrl = "", size = 44 }
     return <span className="pay-logo pay-logo-none" style={{ width: size, height: size }} aria-hidden>
       {(name || gateway || "P").trim().slice(0, 1).toUpperCase()}</span>;
   if (logoUrl && !logoUrl.startsWith("preset:"))
-    return <img src={logoUrl} alt="" className="pay-logo" style={{ width: size, height: size }} />;
+    return (<span className="pay-logo pay-logo-real" style={{ width: size, height: size }} aria-hidden>
+      <img src={logoUrl} alt="" loading="lazy" /></span>);
   const preset = paymentLogoPreset(name, gateway, logoUrl);
   const realLogo = GATEWAY_LOGO_URLS[gateway] || GATEWAY_LOGO_URLS[preset.key]
     || (logoUrl.startsWith("preset:") ? GATEWAY_LOGO_URLS[logoUrl.slice(7)] : "");

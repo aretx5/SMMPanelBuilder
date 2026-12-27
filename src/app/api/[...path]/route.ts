@@ -267,41 +267,41 @@ async function gatewayStatusPage(req: NextRequest, kind: "webhook" | "callback",
   if (!info) {
     badge = "Unknown gateway"; badgeKind = "bad";
     headline = "This gateway name is not supported.";
-    detail = `“${rawGateway}” is not one of the payment gateways on this platform, so nothing can be received here. Check the spelling in the URL — use the exact webhook / callback URL shown in Admin → Payment Methods (for example /api/webhooks/jazzcash, /api/webhooks/stripe, /api/webhooks/binance_pay). No balance was changed.`;
+    detail = "Use the exact Webhook URL shown in Admin → Payment Methods. No balance was changed.";
   } else if (isManual) {
     badge = "No webhook needed"; badgeKind = "warn";
     headline = `${info.label} does not use a webhook.`;
-    detail = "Manual / custom payments are not confirmed by a gateway server. The customer pays to the account details you show, submits the transaction ID / proof in Add funds, and you approve or reject it in Admin → Transactions. Opening this page does not credit anyone.";
+    detail = "Customers submit proof in Add funds and you approve it in Admin → Transactions.";
   } else if (!panelSlug) {
     badge = "Setup incomplete"; badgeKind = "warn";
     headline = `${info.label} endpoint is active, but the panel is missing from this URL.`;
-    detail = "The URL must include your panel and method, exactly as shown in Admin → Payment Methods, for example ?panel=your-panel&method=YourMethodName. Copy the full URL from admin and paste that in the gateway dashboard.";
+    detail = "Copy the full Webhook URL from Admin → Payment Methods and paste it in the gateway dashboard.";
   } else if (!tenant) {
     badge = "Panel not found"; badgeKind = "warn";
     headline = `${info.label} endpoint is active, but panel “${panelSlug}” was not found.`;
-    detail = "Check the panel slug in the URL. Copy the exact webhook / callback URL from Admin → Payment Methods for the correct panel and paste that in the gateway dashboard. No balance was changed.";
+    detail = "Copy the exact Webhook URL from Admin → Payment Methods. No balance was changed.";
   } else if (!method) {
     badge = "Method not saved yet"; badgeKind = "warn";
     headline = `${info.label} endpoint is active — waiting for POST from gateway, but this method is not saved on panel “${s(tenant.slug)}” yet.`;
-    detail = `No ${info.label} payment method${methodName ? ` named “${methodName}”` : ""} is saved on this panel yet, so a real gateway POST would be rejected safely (no credit) until setup is finished. Go to Admin → Payment Methods → Add payment method → ${info.label}, enter your merchant keys, save it${methodName ? ` with the name “${methodName}”` : ""}, then paste this exact URL in the gateway dashboard.`;
+    detail = `Admin → Payment Methods → Add payment method → ${info.label}: enter your merchant keys and save${methodName ? ` with the name “${methodName}”` : ""}, then paste this URL in the gateway dashboard.`;
   } else if (s(method.status) !== "active") {
     badge = "Method disabled"; badgeKind = "warn";
     headline = `${info.label} endpoint is active — waiting for POST from gateway, but method “${s(method.name)}” is disabled.`;
-    detail = "Enable this method in Admin → Payment Methods so customers can pay with it. Verified gateway payments still credit exactly once; opening this page never credits anyone.";
+    detail = "Enable this method in Admin → Payment Methods so customers can pay with it.";
   } else if (missingKeys.length) {
     badge = "Keys incomplete"; badgeKind = "warn";
     headline = `${info.label} endpoint is active — waiting for POST from gateway, but setup is incomplete: missing ${missingKeys.join(", ")}.`;
-    detail = `Method “${s(method.name)}” exists on panel “${s(tenant.slug)}”, but these credentials are not saved yet: ${missingKeys.join(", ")}. Until they are saved, gateway payments cannot be verified and will be rejected safely (no credit). Add the exact keys from your ${info.label} dashboard in Admin → Payment Methods, save, then use Test connection in Gateway Operations.`;
+    detail = `Add the missing keys in Admin → Payment Methods, save, then tap Test connection in Gateway Operations.`;
   } else {
     headline = kind === "webhook"
       ? `${info.label} webhook endpoint active — waiting for POST from gateway.`
       : `${info.label} callback endpoint active — waiting for the gateway return.`;
     detail = kind === "webhook"
-      ? "This is correct: a webhook URL is not a web page for customers. When a real payment happens, the gateway sends a signed POST here, the signature is verified, and the customer balance credits exactly once. Opening this page in a browser does not credit anyone and does not change any balance."
-      : "This is correct: customers only land here when the gateway sends them back after checkout. The payment is verified with the gateway before any credit, and credit happens exactly once. Opening this page yourself does not credit anyone.";
+      ? "This is correct. The gateway sends signed payment confirmations here and balances credit exactly once. Opening this page credits no one."
+      : "This is correct. Customers land here after checkout and the payment is verified before any credit.";
   }
   if (gateway === "easypaisa" && info)
-    detail += " Note: Easypaisa sends no signed callback, so hosted Easypaisa payments stay pending until you check your Easypaisa account and approve them in Admin → Transactions.";
+    detail += " Easypaisa payments stay pending until you approve them in Admin → Transactions.";
   const canonical = `${originFromReq(req)}/api/${kind === "webhook" ? "webhooks" : "gateway/callback"}/${gateway}`
     + (panelSlug || methodName
       ? `?panel=${encodeURIComponent(panelSlug)}&method=${encodeURIComponent(methodName)}` : "");
@@ -340,12 +340,12 @@ a{color:#2456d6;font-weight:600}
 <code>${escapeHtml(canonical)}</code>
 <p><strong>What to do next</strong></p>
 <ol>
-<li>Copy the URL above exactly — do not change the gateway name, panel or method.</li>
-<li>Paste it in your ${escapeHtml(info ? info.label : "gateway")} dashboard under Webhooks / IPN / notification settings${kind === "callback" ? " (or return / callback URL if the dashboard asks for that)" : ""}.</li>
-<li>Save the method with your merchant keys in Admin → Payment Methods, test in Sandbox mode first, then switch to Live.</li>
-<li>Make a small real payment. The gateway sends a signed POST here and the balance credits automatically, exactly once.</li>
+<li>Copy the URL above exactly.</li>
+<li>Paste it in your ${escapeHtml(info ? info.label : "gateway")} dashboard (Webhooks / IPN).</li>
+<li>Save your merchant keys in Admin → Payment Methods.</li>
+<li>Make a small real payment to check the balance credits.</li>
 </ol>
-${info?.docsUrl ? `<p><a href="${escapeHtml(info.docsUrl)}" target="_blank" rel="noreferrer">Official ${escapeHtml(info.label)} documentation</a></p>` : ""}
+${info?.docsUrl ? `<p><a href="${escapeHtml(info.docsUrl)}" target="_blank" rel="noreferrer">Official ${escapeHtml(info.label)} page</a></p>` : ""}
 ${tenant ? `<p><a href="/panel/${encodeURIComponent(s(tenant.slug))}">Back to panel ${escapeHtml(s(tenant.slug))}</a></p>` : ""}
 </div></main></body></html>`;
   return new NextResponse(html, { status: info ? 200 : 404, headers: {
@@ -887,6 +887,12 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         const methods = await ensurePaymentMethods(tenant);
         const method = methods.find((m) => (s(m.name) === s(b.method) || s(m.id) === s(b.methodId)) && m.status === "active");
         if (!method) throw new HttpError(400, "Pick an active payment method.");
+        const allowedCountries = s(method.countries).split(",").map((c) => c.trim().toUpperCase()).filter(Boolean);
+        if (allowedCountries.length) {
+          const country = clientCountry(req);
+          if (country && !allowedCountries.includes(country))
+            throw new HttpError(400, "This payment method is not available in your country.");
+        }
         const minDeposit = Math.max(Number(tenant.min_deposit ?? 0), Number(method.min_amount ?? 0));
         if (amount < minDeposit) throw new HttpError(400, `Minimum deposit for ${s(method.name)} is ${await moneyFor(user.currency || tenant.currency, minDeposit)}.`);
         if (Number(method.max_amount ?? 0) > 0 && amount > Number(method.max_amount))
@@ -1640,8 +1646,14 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         if (b.clearGatewayConfig) for (const key of Object.keys(cfg)) delete cfg[key];
         const boolFlag = (v: unknown, fallback: boolean) =>
           v === undefined ? fallback : (v === true || v === "true" || v === 1 || v === "1");
-        const requireTxnId = boolFlag(b.requireTxnId ?? b.require_txn_id, Boolean(existingMethod?.require_txn_id));
-        const requireProof = boolFlag(b.requireProof ?? b.require_proof, Boolean(existingMethod?.require_proof));
+        const isManualMethod = gateway === "manual" || gateway === "custom";
+        // Proof / transaction ID / allowed countries are manual-method
+        // options only — a gateway confirms payments itself.
+        const requireTxnId = isManualMethod && boolFlag(b.requireTxnId ?? b.require_txn_id, Boolean(existingMethod?.require_txn_id));
+        const requireProof = isManualMethod && boolFlag(b.requireProof ?? b.require_proof, Boolean(existingMethod?.require_proof));
+        // Live only: new saves always store live (an old saved sandbox
+        // value keeps working until the method is re-saved).
+        if (!isManualMethod) cfg.mode = "live";
         // SocPanel options. When a toggle is off the client sends 0/empty,
         // which clears the option; omitted fields keep the saved values
         // (enable/disable button and other partial saves stay safe).
@@ -1667,7 +1679,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         const fields = [tid, name, s(b.details), s(b.instructions), Math.max(0, Number(b.minAmount) || 0),
           Math.min(100, Math.max(0, Number(b.bonusPct) || 0)), s(b.status) === "disabled" ? "disabled" : "active",
           gateway, Math.min(100, Math.max(0, Number(b.feePct) || 0)), Math.max(0, Number(b.maxAmount) || 0),
-          s(b.countries).trim(), Object.keys(cfg).length ? encryptSecret(JSON.stringify(cfg)) : null,
+          isManualMethod ? s(b.countries).trim() : "", Object.keys(cfg).length ? encryptSecret(JSON.stringify(cfg)) : null,
           requireTxnId, requireProof];
         if (b.methodId) {
           try {
@@ -2577,11 +2589,11 @@ function binanceHeaders(cfg: Record<string, string>, body: string): Record<strin
   return { "content-type": "application/json", "BinancePay-Timestamp": ts, "BinancePay-Nonce": nonce,
     "BinancePay-Certificate-SN": cfg.apiKey, "BinancePay-Signature": sig };
 }
-async function binanceQuery(cfg: Record<string, string>, paymentId: string): Promise<boolean> {
+async function binanceQuery(cfg: Record<string, string>, paymentId: string): Promise<Row | null> {
   const body = JSON.stringify({ merchantTradeNo: paymentId });
   const { res, data } = await gwFetch("https://bpay.binanceapi.com/binancepay/openapi/v2/order/query",
     { method: "POST", headers: binanceHeaders(cfg, body), body });
-  return res.ok && data?.data?.status === "PAID";
+  return res.ok && data?.data?.status === "PAID" ? data.data : null;
 }
 async function phonepeToken(cfg: Record<string, string>): Promise<string> {
   const base = cfg.mode === "sandbox" ? "https://api-preprod.phonepe.com/apis/pg-sandbox" : "https://api.phonepe.com/apis/identity-manager";
@@ -2667,10 +2679,10 @@ async function createExtraCheckout(req: NextRequest, tenant: Row, user: Row, met
       baseCurrencyCode: "usd", baseCurrencyAmount: amount.toFixed(2), lockAmount: "true",
       externalTransactionId: paymentId, externalCustomerId: s(user.id), redirectURL: successUrl });
     const query = `?${qs.toString()}`;
-    const signature = createHmac("sha256", cfg.secretKey).update(query).digest("base64")
-      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    // MoonPay docs: append the URL-encoded base64 HMAC of the query string.
+    const signature = createHmac("sha256", cfg.secretKey).update(query).digest("base64");
     await setExternal(paymentId);
-    return { url: `${host}${query}&signature=${signature}`,
+    return { url: `${host}${query}&signature=${encodeURIComponent(signature)}`,
       instructions: "MoonPay is a fiat-to-crypto on-ramp: crypto is delivered to the panel wallet after KYC. Balance credits on the signed webhook.",
       message: instantMsg };
   }
@@ -2978,7 +2990,9 @@ async function processExtraGatewayEvent(gateway: string, tenant: Row, method: Ro
     // No trust in the webhook body alone: re-query Binance order status.
     let paymentId = s(event.merchantTradeNo);
     try { const d = JSON.parse(s(event.data || "{}")); paymentId = paymentId || s(d.merchantTradeNo); } catch { /* keep */ }
-    const paid = Boolean(paymentId) && await binanceQuery(cfg, paymentId);
+    const order = paymentId ? await binanceQuery(cfg, paymentId) : null;
+    const orderAmount = Number(order?.orderAmount ?? order?.totalFee ?? NaN);
+    const paid = Boolean(order) && (await amountOk(paymentId, Number.isFinite(orderAmount) ? orderAmount : null));
     return { paid, paymentId, eventKey: `binance:${paymentId}:${s(event.bizStatus)}`, note: s(event.bizStatus || "query") };
   }
   if (gateway === "moonpay") {
@@ -3027,7 +3041,8 @@ async function processExtraGatewayEvent(gateway: string, tenant: Row, method: Ro
     }
     const ts = headers.get("x-webhook-timestamp") || "";
     const expected = createHmac("sha256", cfg.secretKey).update(ts + raw).digest("base64");
-    if (!safeEqualHex(expected, headers.get("x-webhook-signature") || ""))
+    // Cashfree signature is base64 — case-sensitive compare.
+    if (!safeEqualStr(expected, headers.get("x-webhook-signature") || ""))
       throw new HttpError(401, "Bad Cashfree signature.");
     const order = event.data?.order ?? {};
     const payment = event.data?.payment ?? {};
@@ -3042,10 +3057,14 @@ async function processExtraGatewayEvent(gateway: string, tenant: Row, method: Ro
     if (event.__verify) {
       const paymentId = s(event.paymentId);
       const txnId = s(event.transactionId || event.externalId);
-      if (!paymentId || !txnId || !cfg.secretKey)
+      if (!paymentId || !cfg.secretKey)
         return { paid: false, paymentId, eventKey: `flutterwave-verify:${txnId}`, note: "verify" };
-      const { res, data: v } = await gwFetch(
-        `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(txnId)}/verify`,
+      // Checkout stores our payment id as external_id, not Flutterwave's
+      // transaction id — verify by tx_ref in that case.
+      const verifyUrl = txnId && txnId !== paymentId
+        ? `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(txnId)}/verify`
+        : `https://api.flutterwave.com/v3/transactions/verify_by_reference?tx_ref=${encodeURIComponent(paymentId)}`;
+      const { res, data: v } = await gwFetch(verifyUrl,
         { headers: { authorization: `Bearer ${cfg.secretKey}` } });
       const currency = (cfg.currency || "USD").trim().toUpperCase();
       const fx = currency === "USD" ? 1 : Number(cfg.fxRate) || 0;
@@ -3055,7 +3074,7 @@ async function processExtraGatewayEvent(gateway: string, tenant: Row, method: Ro
         paymentId, eventKey: `flutterwave:${txnId}:${s(v?.data?.status)}`,
         note: s(v?.data?.status || "verify") };
     }
-    if (!cfg.webhookSecret || headers.get("verif-hash") !== cfg.webhookSecret)
+    if (!cfg.webhookSecret || !safeEqualStr(headers.get("verif-hash") || "", cfg.webhookSecret))
       throw new HttpError(401, "Bad Flutterwave verif-hash.");
     const data = event.data ?? {};
     const paymentId = s(data.tx_ref);
@@ -3096,6 +3115,23 @@ async function processExtraGatewayEvent(gateway: string, tenant: Row, method: Ro
       paymentId, eventKey: `paystack:${s(data.id)}:${s(event.event)}`, note: s(event.event) };
   }
   if (gateway === "mercadopago") {
+    if (event.__verify) {
+      const paymentId = s(event.paymentId);
+      if (!paymentId || !cfg.secretKey)
+        return { paid: false, paymentId, eventKey: `mp-verify:${paymentId}`, note: "verify" };
+      const { res, data } = await gwFetch(
+        `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(paymentId)}`,
+        { headers: { authorization: `Bearer ${cfg.secretKey}` } });
+      const found = (Array.isArray(data.results) ? data.results : [])
+        .find((r: Row) => s(r.external_reference) === paymentId && r.status === "approved");
+      const currency = (cfg.currency || "USD").trim().toUpperCase();
+      const fx = currency === "USD" ? 1 : Number(cfg.fxRate) || 0;
+      const usd = fx > 0 && found?.transaction_amount != null
+        ? Number(found.transaction_amount) / fx : null;
+      return { paid: res.ok && Boolean(found) && await amountOk(paymentId, usd), paymentId,
+        eventKey: `mp:${s(found?.id || paymentId)}:${s(found?.status || "verify")}`,
+        note: s(found?.status || "verify") };
+    }
     const dataId = s(event.data?.id);
     if (cfg.webhookSecret) {
       const sig = headers.get("x-signature") || "";
@@ -3139,8 +3175,10 @@ async function processExtraGatewayEvent(gateway: string, tenant: Row, method: Ro
     const paymentId = s(form.client_txn_id || event.client_txn_id);
     const p = paymentId ? await one("SELECT created_at FROM payments WHERE id=$1 AND tenant_id=$2", [paymentId, tenant.id]) : null;
     if (!p || !cfg.apiKey) return { paid: false, paymentId, eventKey: `upi:${paymentId}`, note: "unknown" };
-    const d = new Date(s(p.created_at));
-    const txnDate = `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`;
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata",
+      day: "2-digit", month: "2-digit", year: "numeric" }).formatToParts(new Date(s(p.created_at)));
+    const part = (type: string) => parts.find((x) => x.type === type)?.value || "";
+    const txnDate = `${part("day")}-${part("month")}-${part("year")}`;
     const { res, data } = await gwFetch("https://merchant.upigateway.com/api/check_order_status", { method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ key: cfg.apiKey, client_txn_id: paymentId, txn_date: txnDate }) });
@@ -3451,7 +3489,7 @@ async function testExtraGateway(tenant: Row, method: Row): Promise<{ ok: boolean
     }
     if (gateway === "phonepe") {
       await phonepeToken(cfg);
-      return done(true, `PhonePe ${cfg.mode === "sandbox" ? "sandbox" : "live"} OAuth token issued.`, "POST PhonePe OAuth token", 200);
+      return done(true, "PhonePe OAuth token issued.", "POST PhonePe OAuth token", 200);
     }
     if (gateway === "binance_pay") {
       const body = JSON.stringify({ merchantTradeNo: "pf-connectivity-test" });
@@ -3466,14 +3504,14 @@ async function testExtraGateway(tenant: Row, method: Row): Promise<{ ok: boolean
       const url = `${squareBase(cfg)}/v2/locations/${encodeURIComponent(cfg.locationId)}`;
       const { res } = await gwFetch(url, { headers: { authorization: `Bearer ${cfg.accessToken}`,
         "Square-Version": "2025-01-23" } });
-      return done(res.ok, res.ok ? `Square ${cfg.mode === "sandbox" ? "sandbox" : "live"} API reachable; access token + location accepted.`
+      return done(res.ok, res.ok ? "Square API reachable; access token + location accepted."
         : `Square rejected the token/location (HTTP ${res.status}).`, `GET ${url}`, res.status);
     }
     if (gateway === "paddle") {
       const url = `${paddleBase(cfg)}/products/${encodeURIComponent(cfg.productId)}`;
       const { res } = await gwFetch(url, { headers: { authorization: `Bearer ${cfg.apiKey}`,
         "Paddle-Version": "1" } });
-      return done(res.ok, res.ok ? `Paddle ${cfg.mode === "sandbox" ? "sandbox" : "live"} API reachable; API key + product accepted.`
+      return done(res.ok, res.ok ? "Paddle API reachable; API key + product accepted."
         : `Paddle rejected the API key/product (HTTP ${res.status}).`, `GET ${url}`, res.status);
     }
     if (gateway === "mollie") {
@@ -3496,7 +3534,7 @@ async function testExtraGateway(tenant: Row, method: Row): Promise<{ ok: boolean
         { headers: { authorization: basicAuth(cfg.secretKey) } });
       // 404 "transaction not found" proves the Server Key was accepted.
       const authOk = res.ok || res.status === 404;
-      return done(authOk, authOk ? `Midtrans ${cfg.mode === "sandbox" ? "sandbox" : "live"} API reachable; Server Key accepted (test order not found is expected).`
+      return done(authOk, authOk ? "Midtrans API reachable; Server Key accepted (test order not found is expected)."
         : `Midtrans rejected the Server Key: ${s(data?.status_message) || res.status}`,
         `GET ${apiHost}/v2/{order_id}/status`, res.status);
     }
@@ -3557,7 +3595,7 @@ async function createGatewayCheckoutInner(req: NextRequest, tenant: Row, user: R
     const data = await res.json().catch(() => ({})) as Record<string, unknown>;
     const links = Array.isArray(data.links) ? data.links as Record<string, unknown>[] : [];
     const approve = links.find((l) => l.rel === "approve")?.href;
-    if (!res.ok || !approve) throw new HttpError(502, "PayPal order creation failed. Check keys and mode (sandbox/live).");
+    if (!res.ok || !approve) throw new HttpError(502, "PayPal order creation failed. Check the Client ID and Secret.");
     await query("UPDATE payments SET external_id=$1 WHERE id=$2", [s(data.id), paymentId]);
     return { url: s(approve), message: instantMsg };
   }
@@ -3749,7 +3787,7 @@ async function testGatewayConnection(tenant: Row, method: Row): Promise<{ ok: bo
     if (gateway === "paypal") {
       if (!cfg.clientId || !cfg.clientSecret) return done(false, "Client ID / Client Secret are not saved.", "POST /v1/oauth2/token", null);
       await paypalToken(cfg);
-      return done(true, `PayPal ${cfg.mode === "sandbox" ? "sandbox" : "live"} OAuth token issued.`, "POST /v1/oauth2/token", 200);
+      return done(true, "PayPal OAuth token issued.", "POST /v1/oauth2/token", 200);
     }
     if (gateway === "razorpay") {
       const keyId = cfg.keyId || cfg.publicKey;
@@ -4108,6 +4146,10 @@ async function gatewayWebhook(req: NextRequest, rawGateway: string) {
       `webhook.${result.note || "event"}`, `/api/webhooks/${gateway}`, 200,
       credited ? "credited" : result.paid ? "verified" : "received",
       credited ? "Signature verified; balance credited exactly once." : result.note, Date.now() - started);
+    // Payeer expects a plain-text "<shopId>|success" acknowledgement.
+    if (gateway === "payeer" && result.paid)
+      return new NextResponse(`${gatewayConfig(method).merchantId || ""}|success`,
+        { headers: { "content-type": "text/plain" } });
     return json({ received: true, credited, note: result.note });
   } catch (e) {
     if (tenant) await logGatewayEvent(s(tenant.id), gateway, s(method?.name), null, "inbound",
@@ -4233,8 +4275,9 @@ async function gatewayCallback(req: NextRequest, rawGateway: string) {
     await logGatewayEvent(s(tenant.id), gateway, s(method.name), result.paymentId || null, "inbound",
       `callback.${result.note || "return"}`, `/api/gateway/callback/${gateway}`, 200,
       credited ? "credited" : result.paid ? "verified" : "received", result.note);
-    if (["razorpay", "cryptomus", "stripe", "paypal", "crypto_gateway"].includes(gateway)
-      && (req.headers.get("content-type") || "").includes("json"))
+    // A gateway server POSTing JSON here gets JSON back (any gateway);
+    // browser form returns still redirect the customer to the panel.
+    if ((req.headers.get("content-type") || "").includes("json"))
       return json({ received: true, credited, note: result.note });
     return back(credited ? "success" : "pending");
   } catch (e) {

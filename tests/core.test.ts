@@ -8,7 +8,7 @@ import {
   splitDrip, createDripOrder, processDripRun, isPopupActive, ensurePaymentMethods,
   platformWalletState, createChildPanel, activePopup, sanitizePopupHtml, normalizePopupInput, login,
   normalizeServiceSettings, normalizeRegistrationFields, validateCustomFields, ensureSystemPages,
-  paymentQuote, parseVerificationMeta,
+  paymentQuote, parseVerificationMeta, GATEWAYS, GATEWAY_IDS,
   discountTierPct, effectiveRate,
   normalizeProviderUrl, importProviderServices,
   isPremium, FREE_SERVICE_LIMIT, FREE_PANEL_LIMIT, PREMIUM_PANEL_LIMIT, PREMIUM_PRICE_USD, ANNOUNCE_PRICES, isBlacklisted, parseIpBlacklist, domainCheck,
@@ -871,11 +871,17 @@ async function main() {
   const easySave = await act({ action: "a.payment-method-save", name: "Easypaisa Manual", gateway: "easypaisa",
     details: "Easypaisa 0300-0000000", instructions: "Send then submit txn id",
     requireTxnId: true, requireProof: false, status: "active" });
-  check("payment-method-save returns callbackUrl+instructions+flags", easySave.status === 200 &&
+  // Gateway methods never carry proof/txn/countries options (manual only),
+  // even if a client sends them; mode is always live on save.
+  check("payment-method-save returns callbackUrl+instructions, gateway flags forced off",
+    easySave.status === 200 &&
     String(easySave.data.callbackUrl).includes("/api/gateway/callback/easypaisa") &&
     String(easySave.data.instructions).includes("Easypaisa") &&
-    easySave.data.method.require_txn_id === true && easySave.data.method.require_proof === false);
-  const noTxn = await custAct({ action: "c.add-funds", method: "Easypaisa Manual", amount: 5 });
+    easySave.data.method.require_txn_id === false && easySave.data.method.require_proof === false &&
+    easySave.data.method.gateway_mode === "live" && easySave.data.method.callback_required === true);
+  await act({ action: "a.payment-method-save", name: "Manual Txn", gateway: "manual",
+    details: "Bank 123", requireTxnId: true, requireProof: false, countries: "PK", status: "active" });
+  const noTxn = await custAct({ action: "c.add-funds", method: "Manual Txn", amount: 5 });
   check("add-funds missing required txnId rejected", noTxn.status === 400 &&
     /transaction ID/i.test(String(noTxn.data.error)));
   const withTxn = await custAct({ action: "c.add-funds", method: "Easypaisa Manual", amount: 5, txnId: "TXN-12345" });
@@ -1137,7 +1143,10 @@ async function main() {
     ["square", "paddle", "mollie", "xendit", "midtrans", "sslcommerz", "bkash"].every((g) => {
       const row = gw15.find((x) => x.id === g);
       return row && row.instant === true && row.credentialFields.length >= 2 &&
-        String(row.instructions).length > 120 && String(row.docsUrl).startsWith("https://");
+        String(row.instructions).length > 40 && String(row.instructions).length < 400 &&
+        !/sandbox/i.test(String(row.instructions)) &&
+        !(row.configKeys as string[]).includes("mode") &&
+        String(row.docsUrl).startsWith("https://");
     }));
   const postHook = async (gateway: string, methodName: string, body: string,
     headers: Record<string, string>) => {
@@ -1516,6 +1525,44 @@ async function main() {
     adminSrc.includes('<CopyField label="Webhook URL"') &&
     adminSrc.includes('<CopyField label="Callback / return URL"') &&
     cssSrc.includes(".url-pill .input{white-space:nowrap"));
+  // ---- Payment setup cleanup: docs, one webhook, live-only, local logos ----
+  check("catalogue: 30 methods (28 gateways + manual/custom), no mode key, short instructions, no sandbox wording",
+    Object.keys(GATEWAYS).length === 30 && Object.values(GATEWAYS).every((g) =>
+      !g.configKeys.includes("mode") && g.instructions.length < 420 &&
+      !/sandbox/i.test(g.instructions)));
+  check("broken docs URLs replaced (bkash/moonpay/cashfree/flutterwave/skrill/square/paystack)",
+    GATEWAYS.bkash.docsUrl === "https://developer.bka.sh/v1.2.0-beta/docs/tokenized-checkout-process" &&
+    GATEWAYS.moonpay.docsUrl!.includes("/widget/on-ramp/customization/url-signing") &&
+    GATEWAYS.cashfree.docsUrl!.endsWith("/payments/online/web/redirect") &&
+    GATEWAYS.flutterwave.docsUrl!.includes("flutterwave-standard") &&
+    GATEWAYS.skrill.docsUrl!.endsWith(".pdf") &&
+    GATEWAYS.square.docsUrl === "https://developer.squareup.com/docs/checkout-api" &&
+    GATEWAYS.paystack.docsUrl!.startsWith("https://docs-v2.paystack.com/") &&
+    GATEWAYS.perfectmoney.docsUrl === undefined);
+  check("callback URL only required for easypaisa/jazzcash/payeer",
+    ["easypaisa", "jazzcash", "payeer"].every((g) => GATEWAYS[g].callbackRequired === true) &&
+    ["stripe", "paypal", "razorpay", "bkash", "square"].every((g) => !GATEWAYS[g].callbackRequired));
+  const uiSrc = readFileSync("src/components/ui.tsx", "utf8");
+  const logoKeys = ["visa", "mastercard", "card", "paypal", "stripe", "bank", "btc", "usdt",
+    "crypto", "wise", "skrill", "binance", "cashapp", "razorpay", "easypaisa", "jazzcash",
+    "payfast", "cryptomus", "nowpayments", "moonpay", "coingate", "cashfree", "flutterwave",
+    "paystack", "mercadopago", "phonepe", "paytm", "upi_gateway", "perfectmoney", "square",
+    "paddle", "mollie", "xendit", "midtrans", "sslcommerz", "bkash", "wallet"];
+  check("all preset/gateway logos are local files, no remote hotlinks in ui",
+    logoKeys.every((k) => existsSync(`public/gateways/${k}.svg`)) &&
+    !uiSrc.includes("https://") && uiSrc.includes("/gateways/${k}.svg"));
+  check("logo tile is soft rounded, not plain white; cache headers + SW cache",
+    !cssSrc.includes(".pay-logo-real{display:inline-grid;place-items:center;background:#fff") &&
+    readFileSync("next.config.ts", "utf8").includes("max-age=31536000, immutable") &&
+    readFileSync("public/sw.js", "utf8").includes('"/gateways/"'));
+  check("admin form: no mode selector, proof/countries manual-only, one webhook, icon list",
+    !adminSrc.includes("Sandbox / test") && !adminSrc.includes("Opening either URL") &&
+    adminSrc.includes("{!isGateway && <div>") &&
+    adminSrc.includes("{callbackRequired && <CopyField label=\"Callback / return URL\"") &&
+    adminSrc.includes("pm-icon-list") && adminSrc.includes("Custom icon (upload from device)"));
+  check("proxy serves verification file at /panel/<slug>/<file>.txt",
+    readFileSync("src/proxy.ts", "utf8").includes("panelFile") &&
+    readFileSync("src/app/panel/[slug]/page.tsx", "utf8").includes("panelVerificationMetas"));
 
   // ---- Owner env seeding: promote existing platform user + reset pw ----
   const promoteEmail = `promote-${suffix}@test.local`;
