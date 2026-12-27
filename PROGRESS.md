@@ -610,3 +610,12 @@ Backend only (core/schema/route/tests); frontend in parallel.
   SEO fields incl. keywords, content editor toolbar + markdown-lite rendering.
 - Meta SEO Blog: indexing checks + warnings list + one-tap Optimize buttons.
 - Schema v19 additive/idempotent, app auto-migrates; schema.sql mirror updated.
+
+## 2026-12-27 round 3: premium SaaS sidebar redesign (no SQL)
+- Desktop sidebar, phone drawer and landing drawer share one system: 24px
+  Lucide icons in 44px rounded-square soft-tint containers (muted accent
+  palette, dark-mode tint lifted for true black), 58px items, section
+  headings, soft active wash + indicator bar, brand row with logo + close,
+  nav scrolls independently with brand/logout pinned. Sidebar 292px PC,
+  drawer min(320px,88vw) phone. All nav items/routes/functionality kept.
+  Tests 346/346, build pass.

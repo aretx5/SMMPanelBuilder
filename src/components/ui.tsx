@@ -189,7 +189,8 @@ export function ThemeToggle() {
 export function Logo({ name = "PanelForge", href = "/", mark, logoUrl }: { name?: string; href?: string; mark?: string; logoUrl?: string }) {
   return <Link className="logo" href={href}><span className="logo-mark" aria-hidden>{logoUrl ? <img src={logoUrl} alt="" /> : mark ? mark.slice(0, 1).toUpperCase() : <Layers size={21} />}</span><span className="logo-text">{name}</span></Link>;
 }
-const NAV_COLORS = ["#4f46e5","#0891b2","#db2777","#ea580c","#16a34a","#7c3aed","#ca8a04","#dc2626","#0d9488","#2563eb","#c026d3","#65a30d"];
+/* Muted, premium accent palette for nav icon chips (soft tints, not candy). */
+const NAV_COLORS = ["#5b5bd6","#0e7490","#b84a6e","#b85c14","#2f7d4f","#7c5cbf","#9a7b12","#b3402e","#0f766e","#3b6ea5","#9b4d8f","#5f7a2e"];
 export const navColor = (i: number) => NAV_COLORS[i % NAV_COLORS.length];
 /** Brand social badge (inline SVG, brand colour). Custom uploaded icon wins. */
 export function SocialBadge({ name = "", iconUrl, size }: { name?: string; iconUrl?: string; size?: number }) {
@@ -308,7 +309,7 @@ export function Header() {
         <aside className="pf-drawer" aria-label="Menu">
           <div className="pf-drawer-head">
             <Logo />
-            <button className="btn btn-sm" aria-label="Close menu" onClick={() => setOpen(false)}><X size={16} aria-hidden /></button>
+            <button type="button" className="side-close" aria-label="Close menu" onClick={() => setOpen(false)}><X size={18} aria-hidden /></button>
           </div>
           <nav className="pf-drawer-nav" aria-label="Mobile">
             {groups.map((g) => (
@@ -318,7 +319,7 @@ export function Header() {
                   <Link key={item.href} href={item.href} onClick={() => setOpen(false)}
                     className={`pf-drawer-link${isActive(item.href) ? " on" : ""}`}
                     aria-current={isActive(item.href) ? "page" : undefined}>
-                    <span className="pf-drawer-ic" style={{ background: navColor(i + g.title.length) + "1c", color: navColor(i + g.title.length) }}>{item.icon}</span>
+                    <span className="pf-drawer-ic" style={{ "--nav-c": navColor(i + g.title.length) } as React.CSSProperties}>{item.icon}</span>
                     <span className="pf-drawer-text"><strong>{item.label}</strong><small>{item.hint}</small></span>
                     <ChevronRight size={17} aria-hidden className="pf-drawer-chev" />
                   </Link>
@@ -718,7 +719,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
           <span key={n.key} style={{ display: "contents" }}>
             {head && <span className="side-head">{head}</span>}
             <button className={`side-link ${tab === n.key ? "active" : ""}`} onClick={() => go(n.key)} aria-current={tab === n.key ? "page" : undefined}>
-              <span className="side-ic" style={{ background: navColor(i) + "14", color: navColor(i), border: `1px solid ${navColor(i)}26` }}>{n.icon}</span><span className="side-label">{n.label}</span>{Boolean(n.badge) && <span className="chip chip-warn" style={{ marginInlineStart: "auto" }}>{n.badge}</span>}
+              <span className="side-ic" style={{ "--nav-c": navColor(i) } as React.CSSProperties}>{n.icon}</span><span className="side-label">{n.label}</span>{Boolean(n.badge) && <span className="side-badge">{n.badge}</span>}
             </button>
           </span>
         );
@@ -726,7 +727,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
     </>
   );
   const foot = (
-    <div style={{ marginTop: "auto", paddingTop: 18 }} className="row">
+    <div className="side-foot">
       <button className="btn btn-sm" onClick={async () => { await api("/api/auth/logout", logoutSlug ? { slug: logoutSlug } : {}); location.href = logoutSlug ? `/panel/${logoutSlug}` : "/"; }}>
         <LogOut size={16} aria-hidden /> <span className="side-foot-text">Log out</span>
       </button>
@@ -734,10 +735,12 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
   );
   return (
     <div className={`shell density-${theme.density}${sideOpen ? " side-open" : ""}`} data-layout={theme.layout} data-theme-slug={theme.slug} style={tenant ? themeStyle(tenant) : undefined}>
-      <aside className="sidebar">
-        <Logo name={tenant?.logo_text || tenant?.name || "PanelForge"} href={tenant ? `/panel/${tenant.slug}` : "/"} mark={tenant?.name} logoUrl={tenant?.logo_url} />
-        <div style={{ height: 16 }} />
-        {navList}
+      <aside className="sidebar" aria-label="Sidebar">
+        <div className="side-brand">
+          <Logo name={tenant?.logo_text || tenant?.name || "PanelForge"} href={tenant ? `/panel/${tenant.slug}` : "/"} mark={tenant?.name} logoUrl={tenant?.logo_url} />
+          <button type="button" className="side-close" aria-label="Close menu" onClick={() => setSideOpen(false)}><X size={18} aria-hidden /></button>
+        </div>
+        <nav className="side-nav" aria-label="Main">{navList}</nav>
         {foot}
       </aside>
       <main className="main">
@@ -765,12 +768,11 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
       {drawer && <>
         <div className="drawer-back" onClick={() => setDrawer(false)} aria-hidden />
         <aside className="drawer" aria-label="Menu">
-          <div className="spread">
+          <div className="side-brand">
             <Logo name={tenant?.logo_text || tenant?.name || "PanelForge"} href={tenant ? `/panel/${tenant.slug}` : "/"} mark={tenant?.name} logoUrl={tenant?.logo_url} />
-            <button className="btn btn-sm" aria-label="Close menu" onClick={() => setDrawer(false)}><X size={16} aria-hidden /></button>
+            <button type="button" className="side-close" aria-label="Close menu" onClick={() => setDrawer(false)}><X size={18} aria-hidden /></button>
           </div>
-          <div style={{ height: 14 }} />
-          {navList}
+          <nav className="side-nav" aria-label="Main">{navList}</nav>
           {foot}
         </aside>
       </>}
