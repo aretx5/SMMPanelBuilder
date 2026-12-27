@@ -533,3 +533,21 @@ Backend only (core/schema/route/tests); frontend in parallel.
 - Honest limits: real merchant keys + a small real payment are still needed
   to prove each gateway live. Easypaisa has no signed callback, so hosted
   payments stay pending admin approval.
+
+## Payment form fixes + OxaPay/BTCPay (27 December 2026)
+- Category ⋯ menu flips above the row near the bottom, scrollable, fully visible.
+- Webhook URL pill: start visible, tap copies, no sideways slide.
+- NOWPayments logo: white wordmark on white tile fixed to dark text.
+- Verification file: direct upload from device (name+content read from file),
+  no filename/content text fields.
+- Payment icon picker: default gateway logo only, change via device upload;
+  other gateway logos no longer listed.
+- Gateway connectivity card: test result wraps to its own row (vertical
+  letter glitch fixed).
+- After saving a payment method, a popup shows the Webhook URL (and callback
+  where required) with copy + open-to-test, instead of only a message.
+- New crypto gateways (official docs): OxaPay (Merchant API Key, invoice API,
+  HMAC-SHA512 webhook) and BTCPay Server (instance URL/store/API key/webhook
+  secret, Greenfield invoices, BTCPay-Sig verify + settled re-query).
+  Heleket NOT added: UK sanctions designation (Oct 2026) linked to Cryptomus.
+  Catalogue now 32 methods. Schema unchanged, no SQL run needed.

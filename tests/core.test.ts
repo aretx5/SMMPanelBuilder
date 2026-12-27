@@ -1544,8 +1544,8 @@ async function main() {
     adminSrc.includes('<CopyField label="Callback / return URL"') &&
     cssSrc.includes(".url-pill .input{white-space:nowrap"));
   // ---- Payment setup cleanup: docs, one webhook, live-only, local logos ----
-  check("catalogue: 30 methods (28 gateways + manual/custom), no mode key, short instructions, no sandbox wording",
-    Object.keys(GATEWAYS).length === 30 && Object.values(GATEWAYS).every((g) =>
+  check("catalogue: 32 methods (30 gateways + manual/custom), no mode key, short instructions, no sandbox wording",
+    Object.keys(GATEWAYS).length === 32 && Object.values(GATEWAYS).every((g) =>
       !g.configKeys.includes("mode") && g.instructions.length < 420 &&
       !/sandbox/i.test(g.instructions)));
   check("broken docs URLs replaced (bkash/moonpay/cashfree/flutterwave/skrill/square/paystack)",
@@ -1565,7 +1565,7 @@ async function main() {
     "crypto", "wise", "skrill", "binance", "cashapp", "razorpay", "easypaisa", "jazzcash",
     "payfast", "cryptomus", "nowpayments", "moonpay", "coingate", "cashfree", "flutterwave",
     "paystack", "mercadopago", "phonepe", "paytm", "upi_gateway", "perfectmoney", "square",
-    "paddle", "mollie", "xendit", "midtrans", "sslcommerz", "bkash", "wallet"];
+    "paddle", "mollie", "xendit", "midtrans", "sslcommerz", "bkash", "wallet", "oxapay", "btcpay"];
   check("all preset/gateway logos are local files, no remote hotlinks in ui",
     logoKeys.every((k) => existsSync(`public/gateways/${k}.svg`)) &&
     !uiSrc.includes("https://") && uiSrc.includes("/gateways/${k}.svg"));
@@ -1578,6 +1578,27 @@ async function main() {
     adminSrc.includes("{!isGateway && <div>") &&
     adminSrc.includes("{callbackRequired && <CopyField label=\"Callback / return URL\"") &&
     adminSrc.includes("pm-icon-list") && adminSrc.includes("Custom icon (upload from device)"));
+  check("icon picker: default gateway logo + device upload only, no other gateway logos",
+    !adminSrc.includes("PAYMENT_LOGO_PRESETS.map") &&
+    adminSrc.includes("icon (default)"));
+  check("verification file: direct device upload, no filename/content text fields",
+    adminSrc.includes('type="file" name="verificationFileUpload"') &&
+    !adminSrc.includes('name="verificationFileName"') &&
+    !adminSrc.includes('name="verificationFileContent"'));
+  check("category action menu flips up; webhook pill tap-copy shows start; NOWPayments logo visible",
+    uiSrc.includes("action-menu-pop-up") && uiSrc.includes("scrollLeft = 0") &&
+    cssSrc.includes(".action-menu-pop-up{top:auto") &&
+    !readFileSync("public/gateways/nowpayments.svg", "utf8").includes("#FEFEFE"));
+  check("oxapay + btcpay gateways with docs and credential fields",
+    GATEWAYS.oxapay.docsUrl!.includes("docs.oxapay.com") &&
+    GATEWAYS.btcpay.docsUrl!.includes("docs.btcpayserver.org") &&
+    GATEWAYS.oxapay.credentialFields![0].label === "Merchant API Key" &&
+    GATEWAYS.btcpay.configKeys.includes("instanceUrl"));
+  check("connectivity card wraps test result; saved webhook shows popup",
+    cssSrc.includes(".gw-conn{flex-wrap:wrap}") &&
+    adminSrc.includes('<Modal title="Payment method saved"'));
+  check("saved payment method full-width card, webhook pill not squeezed",
+    adminSrc.includes("pm-saved-card") && cssSrc.includes(".pm-saved-card{display:grid"));
   check("no top chip slider/tabrow; phone sidebar hidden, drawer covers (27 Dec glitch)",
     !uiSrc.includes("topnav-strip") && !uiSrc.includes('className="tabrow"') &&
     cssSrc.includes(".tabrow,.topnav-strip{display:none!important}") &&

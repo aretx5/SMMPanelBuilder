@@ -2519,13 +2519,15 @@ const GATEWAY_ENDPOINTS: Record<string, string> = {
   midtrans: "POST /snap/v1/transactions (app.midtrans.com / app.sandbox.midtrans.com)",
   sslcommerz: "POST /gwprocess/v4/api.php (securepay.sslcommerz.com / sandbox.sslcommerz.com)",
   bkash: "POST /tokenized/checkout/create (tokenized.pay.bka.sh / tokenized.sandbox.bka.sh)",
+  oxapay: "POST https://api.oxapay.com/v1/payment/invoice",
+  btcpay: "POST {instanceUrl}/api/v1/stores/{storeId}/invoices",
 };
 
 // ---- Extra gateways (official-docs based; credit only after verified
 // signature and/or server-side status re-query, exactly once) ----
 const EXTRA_GATEWAYS = ["binance_pay","moonpay","coingate","cashfree","flutterwave","paystack",
   "mercadopago","phonepe","paytm","upi_gateway","skrill","perfectmoney","payeer",
-  "square","paddle","mollie","xendit","midtrans","sslcommerz","bkash"];
+  "square","paddle","mollie","xendit","midtrans","sslcommerz","bkash","oxapay","btcpay"];
 const basicAuth = (user: string, pass = "") =>
   "Basic " + Buffer.from(`${user}:${pass}`).toString("base64");
 /** Case-sensitive timing-safe compare (webhook tokens are case-sensitive). */
@@ -2947,6 +2949,32 @@ async function createExtraCheckout(req: NextRequest, tenant: Row, user: Row, met
       throw new HttpError(502, `SSLCommerz session failed: ${s(data?.failedreason || data?.status) || res.status}`);
     await setExternal(tranId);
     return { url: s(data.GatewayPageURL), message: instantMsg };
+  }
+  if (gateway === "oxapay") {
+    need(["apiKey"], "OxaPay");
+    const { res, data } = await gwFetch("https://api.oxapay.com/v1/payment/invoice", { method: "POST",
+      headers: { merchant_api_key: cfg.apiKey, "content-type": "application/json" },
+      body: JSON.stringify({ amount: Number(amount.toFixed(2)), currency: "USD",
+        order_id: paymentId, callback_url: webhook, return_url: successUrl,
+        email: s(user.email), description: `Add funds — ${s(tenant.name)}`, lifetime: 60 }) });
+    const url = s(data?.data?.payment_url);
+    if (!res.ok || !url) throw new HttpError(502, `OxaPay invoice failed: ${s(data?.message) || res.status}`);
+    await setExternal(s(data?.data?.track_id || paymentId));
+    return { url, message: instantMsg };
+  }
+  if (gateway === "btcpay") {
+    need(["instanceUrl", "storeId", "apiKey"], "BTCPay Server");
+    const base = cfg.instanceUrl.trim().replace(/\/+$/, "");
+    if (!/^https:\/\//.test(base)) throw new HttpError(400, "BTCPay Instance URL must start with https://");
+    const { res, data } = await gwFetch(`${base}/api/v1/stores/${encodeURIComponent(cfg.storeId)}/invoices`,
+      { method: "POST", headers: { authorization: `token ${cfg.apiKey}`, "content-type": "application/json" },
+        body: JSON.stringify({ amount: amount.toFixed(2), currency: "USD",
+          metadata: { orderId: paymentId, buyerEmail: s(user.email) },
+          checkout: { redirectURL: successUrl } }) });
+    if (!res.ok || !data.checkoutLink)
+      throw new HttpError(502, `BTCPay invoice failed: ${s(data?.message) || res.status}`);
+    await setExternal(s(data.id || paymentId));
+    return { url: s(data.checkoutLink), message: instantMsg };
   }
   if (gateway === "bkash") {
     need(["appKey", "appSecret", "username", "password"], "bKash");
@@ -3414,6 +3442,36 @@ async function processExtraGatewayEvent(gateway: string, tenant: Row, method: Ro
     return { paid, paymentId, eventKey: `sslcommerz:${tranId}:${s(verdict.status)}`,
       note: s(verdict.status || form.status) };
   }
+  if (gateway === "oxapay") {
+    if (!cfg.apiKey) throw new HttpError(400, "OxaPay Merchant API Key not saved.");
+    const expected = createHmac("sha512", cfg.apiKey).update(raw).digest("hex");
+    if (!safeEqualHex(expected, headers.get("hmac") || ""))
+      throw new HttpError(401, "Bad OxaPay HMAC signature.");
+    const paymentId = s(event.order_id);
+    const status = s(event.status).toLowerCase();
+    return { paid: status === "paid" && await amountOk(paymentId,
+        event.amount != null ? Number(event.amount) : null),
+      paymentId, eventKey: `oxapay:${s(event.track_id)}:${status}`, note: status };
+  }
+  if (gateway === "btcpay") {
+    if (!cfg.webhookSecret) throw new HttpError(400, "BTCPay webhook secret not saved.");
+    const sig = (headers.get("btcpay-sig") || "").replace(/^sha256=/i, "");
+    if (!safeEqualHex(hmacHex("sha256", cfg.webhookSecret, raw), sig))
+      throw new HttpError(401, "Bad BTCPay signature.");
+    const paymentId = s(event.metadata?.orderId);
+    const invoiceId = s(event.invoiceId);
+    let paid = false;
+    if (event.type === "InvoiceSettled" && invoiceId && cfg.instanceUrl && cfg.storeId && cfg.apiKey) {
+      const base = cfg.instanceUrl.trim().replace(/\/+$/, "");
+      const { res, data } = await gwFetch(
+        `${base}/api/v1/stores/${encodeURIComponent(cfg.storeId)}/invoices/${encodeURIComponent(invoiceId)}`,
+        { headers: { authorization: `token ${cfg.apiKey}` } });
+      paid = res.ok && s(data.status) === "Settled"
+        && s(data.metadata?.orderId) === paymentId
+        && await amountOk(paymentId, data.amount != null ? Number(data.amount) : null);
+    }
+    return { paid, paymentId, eventKey: `btcpay:${invoiceId}:${s(event.type)}`, note: s(event.type) };
+  }
   if (gateway === "bkash") {
     if (!cfg.appKey || !cfg.appSecret || !cfg.username || !cfg.password)
       throw new HttpError(400, "bKash App Key/Secret/Username/Password not saved.");
@@ -3459,7 +3517,8 @@ async function testExtraGateway(tenant: Row, method: Row): Promise<{ ok: boolean
     paddle: ["apiKey", "productId", "webhookSecret"], mollie: ["apiKey"],
     xendit: ["secretKey", "webhookSecret"], midtrans: ["secretKey", "fxRate"],
     sslcommerz: ["storeId", "storePassword", "fxRate"],
-    bkash: ["appKey", "appSecret", "username", "password", "fxRate"] };
+    bkash: ["appKey", "appSecret", "username", "password", "fxRate"],
+    oxapay: ["apiKey"], btcpay: ["instanceUrl", "storeId", "apiKey", "webhookSecret"] };
   const missing = (required[gateway] || []).filter((k) => !cfg[k]);
   const endpoint = GATEWAY_ENDPOINTS[gateway] || gateway;
   if (missing.length) return done(false, `Missing: ${missing.join(", ")}.`, endpoint, null);
@@ -3535,6 +3594,13 @@ async function testExtraGateway(tenant: Row, method: Row): Promise<{ ok: boolean
       return done(authOk, authOk ? "Midtrans API reachable; Server Key accepted (test order not found is expected)."
         : `Midtrans rejected the Server Key: ${s(data?.status_message) || res.status}`,
         `GET ${apiHost}/v2/{order_id}/status`, res.status);
+    }
+    if (gateway === "btcpay") {
+      const base = cfg.instanceUrl.trim().replace(/\/+$/, "");
+      const url = `${base}/api/v1/stores/${encodeURIComponent(cfg.storeId)}`;
+      const { res } = await gwFetch(url, { headers: { authorization: `token ${cfg.apiKey}` } });
+      return done(res.ok, res.ok ? "BTCPay instance reachable; API key + store accepted."
+        : `BTCPay rejected the API key/store (HTTP ${res.status}).`, `GET ${url}`, res.status);
     }
     if (gateway === "bkash") {
       await bkashToken(cfg);

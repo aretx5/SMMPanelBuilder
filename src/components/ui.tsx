@@ -114,6 +114,8 @@ export const PAYMENT_LOGO_PRESETS: { key: string; label: string; gateway: string
   { key: "midtrans", label: "Midtrans", gateway: "midtrans", bg: "#00aae7", text: "midtrans" },
   { key: "sslcommerz", label: "SSLCommerz", gateway: "sslcommerz", bg: "#2b6cb0", text: "SSLCommerz" },
   { key: "bkash", label: "bKash", gateway: "bkash", bg: "#e2136e", text: "bKash" },
+  { key: "oxapay", label: "OxaPay", gateway: "oxapay", bg: "#0ea5a4", text: "OxaPay" },
+  { key: "btcpay", label: "BTCPay", gateway: "btcpay", bg: "#51b13e", text: "BTCPay" },
   { key: "wallet", label: "Wallet / local", gateway: "manual", bg: "#475569", text: "PAY" },
 ];
 export function paymentLogoPreset(name = "", gateway = "", logoUrl = "") {
@@ -141,7 +143,7 @@ export const GATEWAY_LOGO_URLS: Record<string, string> = Object.fromEntries(
    "jazzcash", "payfast", "cryptomus", "nowpayments", "moonpay", "coingate",
    "cashfree", "flutterwave", "paystack", "mercadopago", "phonepe", "paytm",
    "upi_gateway", "perfectmoney", "square", "paddle", "mollie", "xendit",
-   "midtrans", "sslcommerz", "bkash", "wallet", "payeer"]
+   "midtrans", "sslcommerz", "bkash", "wallet", "payeer", "oxapay", "btcpay"]
     .map((k) => [k, `/gateways/${k}.svg`]));
 GATEWAY_LOGO_URLS.crypto_gateway = GATEWAY_LOGO_URLS.nowpayments;
 GATEWAY_LOGO_URLS.binance_pay = GATEWAY_LOGO_URLS.binance;
@@ -772,7 +774,17 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
 /** 3-dot (⋮) row action menu: compact rows, actions in a popup. */
 export function ActionMenu({ label = "Actions", children }: { label?: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [flip, setFlip] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  const toggle = () => {
+    if (!open && ref.current) {
+      const r = ref.current.getBoundingClientRect();
+      // Flip above the row when there is not enough room below (menu was
+      // cut off at the bottom of the screen / behind the bottom nav).
+      setFlip(window.innerHeight - r.bottom < 300 && r.top > 300);
+    }
+    setOpen(!open);
+  };
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -783,8 +795,8 @@ export function ActionMenu({ label = "Actions", children }: { label?: string; ch
   }, [open ]);
   return <span className="action-menu" ref={ref}>
     <button type="button" className="btn btn-sm action-menu-btn" aria-label={label} aria-haspopup="menu"
-      aria-expanded={open} onClick={() => setOpen(!open)}><MoreVertical size={18} aria-hidden /></button>
-    {open && <span className="action-menu-pop" role="menu" onClick={() => setOpen(false)}>{children}</span>}
+      aria-expanded={open} onClick={toggle}><MoreVertical size={18} aria-hidden /></button>
+    {open && <span className={`action-menu-pop${flip ? " action-menu-pop-up" : ""}`} role="menu" onClick={() => setOpen(false)}>{children}</span>}
   </span>;
 }
 /** Belt-and-braces client strip. The server already sanitises pop-up HTML
@@ -1097,18 +1109,23 @@ export function PasswordField({ label, name, value, onChange, autoComplete, requ
 /** Read-only pill (e.g. Login) with a copy icon inside the field. */
 export function CopyField({ label, value, hint }: { label: string; value: string; hint?: string }) {
   const [done, setDone] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (inputRef.current) inputRef.current.scrollLeft = 0; }, [value]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setDone(true); setTimeout(() => setDone(false), 1600);
+      notify(`${label} copied.`);
+    } catch { inputRef.current?.select(); notify("Copy failed — long-press the URL to copy it manually."); }
+  };
   return <label className="field"><span>{label}</span>
     <span className="pill-field url-pill">
-      <input className="input" value={value} readOnly aria-label={label} spellCheck={false}
-        onFocus={(e) => e.target.select()} />
+      <input ref={inputRef} className="input" value={value} readOnly aria-label={label} spellCheck={false}
+        dir="ltr" title={value}
+        onClick={() => void copy()}
+        onFocus={(e) => { e.target.scrollLeft = 0; e.target.select(); }} />
       <button type="button" className="pill-field-icon" aria-label={`Copy ${label.toLowerCase()}`}
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(value);
-            setDone(true); setTimeout(() => setDone(false), 1600);
-            notify(`${label} copied.`);
-          } catch { notify("Copy failed — long-press the URL to copy it manually."); }
-        }}>
+        onClick={() => void copy()}>
         {done ? <Check size={19} aria-hidden /> : <Copy size={19} aria-hidden />}
       </button>
     </span>

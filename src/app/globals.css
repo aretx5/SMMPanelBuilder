@@ -1643,3 +1643,24 @@ pre{background:#111111;color:#f5f5f5}
 .cat-main small{color:var(--muted);font-size:.82rem}
 .cat-row .action-menu{flex:none}
 .cat-row .action-menu-pop .btn{justify-content:flex-start}
+
+/* Action menu flips above the row near the bottom; always fully visible */
+.action-menu-pop{max-height:min(70dvh,420px);overflow-y:auto}
+.action-menu-pop-up{top:auto;bottom:calc(100% + 6px)}
+/* Webhook URL pill: start of URL visible, tap copies, no sideways slide */
+.url-pill .input{direction:ltr;text-align:left;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+
+/* Gateway connectivity: test result wraps to its own row, never squeezes
+   the name/status into vertical letter-per-line text */
+.gw-conn{flex-wrap:wrap}
+.gw-conn-main{flex:1 1 180px;min-width:160px}
+.gw-conn [role="status"]{flex:1 1 100%;order:4;overflow-wrap:anywhere}
+@media(max-width:560px){.gw-conn .btn{margin-inline-start:auto}}
+
+/* Saved payment method: full-width clean card, webhook pill full width */
+.pm-saved-card{display:grid;gap:12px;width:100%;box-sizing:border-box;
+  border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px;background:var(--surface)}
+.pm-saved-main{min-width:0;width:100%}
+.pm-saved-main .field,.pm-saved-main .url-pill{width:100%}
+.pm-saved-actions{justify-content:flex-start;flex-wrap:wrap}
+.pm-saved-actions .btn{flex:0 1 auto}

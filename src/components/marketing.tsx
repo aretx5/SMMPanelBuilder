@@ -34,7 +34,7 @@ const PF6_PAYMENT_LOGOS: [string, string][] = [
   ["razorpay", "Razorpay"], ["paystack", "Paystack"], ["flutterwave", "Flutterwave"],
   ["mercadopago", "Mercado Pago"], ["nowpayments", "NOWPayments"], ["cashapp", "Cash App"],
   ["upi_gateway", "UPI"], ["bkash", "bKash"], ["easypaisa", "easypaisa"], ["jazzcash", "JazzCash"],
-  ["cryptomus", "Cryptomus"], ["moonpay", "MoonPay"], ["coingate", "CoinGate"],
+  ["cryptomus", "Cryptomus"], ["moonpay", "MoonPay"], ["coingate", "CoinGate"], ["oxapay", "OxaPay"], ["btcpay", "BTCPay"],
   ["cashfree", "Cashfree"], ["phonepe", "PhonePe"], ["paytm", "Paytm"], ["square", "Square"],
   ["paddle", "Paddle"], ["mollie", "Mollie"], ["xendit", "Xendit"], ["midtrans", "Midtrans"],
   ["sslcommerz", "SSLCommerz"],
