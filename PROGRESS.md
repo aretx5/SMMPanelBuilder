@@ -6,6 +6,10 @@
   bottom nav, footer, modals/popups and theme previews. Light theme is true
   white (#fff paper/surface, #f5f5f5 surface2, #0a0a0a ink). Blue/indigo stays
   only as accent (buttons/links/active/icon chips/brand logos).
+- Sidebar glitch fixed: no horizontal chip slider/tabrow on top in any layout
+  (topbar theme included); phone sidebar never renders as a squeezed
+  letter-per-line column behind the drawer — drawer + backdrop fully cover,
+  PC uses the classic sidebar via the hamburger in every layout.
 - Tenant shell no longer forces a white sidebar / pale accent-soft in dark
   mode; it follows the global light/dark setting. 4 themes, prices and all
   plan rules unchanged. CSS/theme values only — no SQL/schema change.

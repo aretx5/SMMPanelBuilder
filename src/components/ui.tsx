@@ -741,17 +741,6 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
               {headerRight}<ThemeToggle />
             </div>
           </div>
-          {theme.layout === "topbar" && tenant && (
-            <nav className="topnav-strip" aria-label="Panel">
-              {nav.map((n, i) => (
-                <button key={n.key} className={`topnav-link${tab === n.key ? " active" : ""}`}
-                  aria-current={tab === n.key ? "page" : undefined} onClick={() => go(n.key)}>
-                  <span className="side-ic" style={{ background: navColor(i) + "1c", color: navColor(i) }}>{n.icon}</span>
-                  {n.label}{Boolean(n.badge) && <span className="chip chip-warn">{n.badge}</span>}
-                </button>
-              ))}
-            </nav>
-          )}
           {subHeader && <div className="topbar-sub"><div className="topbar-sub-in">{subHeader}</div></div>}
         </div>
         <div className="main-inner">

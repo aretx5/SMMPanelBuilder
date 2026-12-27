@@ -1571,6 +1571,12 @@ async function main() {
     adminSrc.includes("{!isGateway && <div>") &&
     adminSrc.includes("{callbackRequired && <CopyField label=\"Callback / return URL\"") &&
     adminSrc.includes("pm-icon-list") && adminSrc.includes("Custom icon (upload from device)"));
+  check("no top chip slider/tabrow; phone sidebar hidden, drawer covers (27 Dec glitch)",
+    !uiSrc.includes("topnav-strip") && !uiSrc.includes('className="tabrow"') &&
+    cssSrc.includes(".tabrow,.topnav-strip{display:none!important}") &&
+    cssSrc.includes(".shell .sidebar{display:none!important}") &&
+    cssSrc.includes(".drawer-back{position:fixed;inset:0;z-index:110") &&
+    cssSrc.includes(".side-label{flex:1;min-width:0;white-space:nowrap"));
   check("proxy serves verification file at /panel/<slug>/<file>.txt",
     readFileSync("src/proxy.ts", "utf8").includes("panelFile") &&
     readFileSync("src/app/panel/[slug]/page.tsx", "utf8").includes("panelVerificationMetas"));

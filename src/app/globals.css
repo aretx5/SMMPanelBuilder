@@ -1553,3 +1553,34 @@ pre{background:#111111;color:#f5f5f5}
 .pf6-skel{background:linear-gradient(100deg,#1a1a1a 40%,#262626 50%,#1a1a1a 60%);background-size:200% 100%}
 .pf6-auth{background:var(--paper)}
 .hero{background:var(--paper)}
+
+/* ===== v18b: sidebar/drawer glitch fix (Anas screenshots, 27 Dec) =====
+   Root cause: the topbar layout forced .sidebar{display:flex} at every
+   width, so on phone it became a squeezed grid column with letter-per-line
+   menu text visible behind the drawer, plus a horizontal chip slider
+   (Dashboard/Statistics/Orders) on top. Now: no chip slider/tabrow at all,
+   phone navigation is drawer + bottom nav only, PC is the classic sidebar
+   (hamburger toggles it, every layout including topbar). */
+.tabrow,.topnav-strip{display:none!important}
+@media(max-width:959px){
+  .shell,.shell[data-layout="topbar"],.shell[data-layout="rail"],
+  .shell[data-layout="shop"],.shell[data-layout="sidebar"]{grid-template-columns:minmax(0,1fr)}
+  .shell .sidebar{display:none!important}
+}
+@media(min-width:960px){
+  .shell.side-open[data-layout="topbar"]{grid-template-columns:264px minmax(0,1fr)}
+  .shell.side-open[data-layout="topbar"] .sidebar{display:flex!important}
+}
+/* drawer fully covers with backdrop above topbar/bottomnav, clean classic */
+.drawer-back{position:fixed;inset:0;z-index:110;background:rgba(0,0,0,.6)}
+.drawer{position:fixed;top:0;bottom:0;inset-inline-start:0;z-index:111;
+  width:min(300px,88vw);max-width:88vw;overflow-y:auto;overflow-x:hidden;
+  background:var(--sidebar-bg);color:var(--sidebar-ink);
+  border-inline-end:1px solid var(--line);box-shadow:24px 0 60px -28px rgba(0,0,0,.45)}
+[dir="rtl"] .drawer{box-shadow:-24px 0 60px -28px rgba(0,0,0,.45)}
+.sidebar,.drawer{gap:2px}
+.side-link{display:flex;align-items:center;gap:11px;width:100%;min-width:0;
+  border-radius:12px;padding:8px 10px;min-height:46px;text-align:start}
+.side-link .side-ic{flex:none}
+.side-label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side-head{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
