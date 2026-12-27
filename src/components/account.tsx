@@ -2,19 +2,12 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LayoutDashboard, Plus, Store, ShieldCheck, Users, CreditCard, ScrollText, ExternalLink, Settings2, Wallet, Trophy, Megaphone, Ban, Eye, EyeOff } from "lucide-react";
-import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, BusyBtn, CopyBtn, Logo, ThemeToggle, Spinner, Collapsible, PageHead, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, type R } from "./ui";
-import { THEMES, CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
+import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, dateStr, ThemePreview, ThemeCarousel, PlanComparisonTable, BusyBtn, CopyBtn, Logo, ThemeToggle, Spinner, Collapsible, PageHead, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, type R } from "./ui";
+import { CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 
 const isPremiumPanel = (t: R) => (t?.is_premium === true || t?.is_premium === 1 || t?.is_premium === "true")
   && !(t?.premium_until && new Date(String(t.premium_until)).getTime() <= Date.now());
-const FREE_FEATURES = ["5 panels per email", "Up to 1,000 services per panel", "Custom domain included",
-  "Your own logo, favicon & share image", "All payment gateways + manual methods",
-  "Fast support + live chat", "“Built on SmmBuild” watermark"];
-const PREMIUM_FEATURES = ["Unlimited panels", "Unlimited services", "Custom domain included",
-  "Your own logo, favicon & share image", "No watermark — “Built on SmmBuild” removed",
-  "IP / country blacklist", "Priority support + live chat"];
-
 function PasswordField({ label, value, onChange, autoComplete, hint }: {
   label: string; value: string; onChange: (v: string) => void; autoComplete: string; hint?: string;
 }) {
@@ -124,8 +117,8 @@ export function CreatePanel() {
   const { ok, err, node } = useMsg();
   const [form, setForm] = useState(() => {
     const t = typeof location !== "undefined" ? new URLSearchParams(location.search).get("theme") : null;
-    const theme = THEMES.find((x) => x.slug === t);
-    return { name: "", slug: "", theme: theme?.slug ?? "harbour", accent: theme?.accent ?? "#0f766e", landingLayout: theme?.landing ?? "classic", language: "en", currency: "USD" };
+    const theme = themeBySlug(t);
+    return { name: "", slug: "", theme: theme.slug, accent: theme.accent, landingLayout: theme.landing, language: "en", currency: "USD" };
   });
   const [slugState, setSlugState] = useState<{ available: boolean; reason?: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -141,7 +134,7 @@ export function CreatePanel() {
     }, 350);
     return () => clearTimeout(timer);
   }, [form.slug]);
-  const theme = THEMES.find((t) => t.slug === form.theme) ?? THEMES[1];
+  const theme = themeBySlug(form.theme);
   return (<><Header /><main className="section"><div className="wrap">
     <h1 style={{ fontSize: "2.2rem", marginBottom: 8 }}>Build your panel</h1>
     <p className="muted" style={{ maxWidth: "60ch" }}>Name it, pick the address customers will visit, choose a look. You can change everything later in admin settings.</p>
@@ -164,36 +157,32 @@ export function CreatePanel() {
           const name = e.target.value;
           setForm((f) => ({ ...f, name, slug: f.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) }));
         }} placeholder="Example: BoostBazaar…" /></Field>
-        <Field label="Subdomain" hint={form.slug && slugState ? (slugState.available ? `✓ ${form.slug}.${stats.data?.baseDomain || "smm-panel-builder.vercel.app/panel"} is available` : slugState.reason) : "3–30 lowercase letters, numbers or hyphens. This becomes your panel address."}>
-          <div className="row" style={{ flexWrap: "nowrap" }}>
-            <input className="input" name="slug" spellCheck={false} autoComplete="off" required value={form.slug}
-              onChange={(e) => setForm({ ...form, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") })} placeholder="yourpanel…" />
-            <span className="chip" style={{ whiteSpace: "nowrap" }}>.{stats.data?.baseDomain || "smm-panel-builder.vercel.app/panel"}</span>
+        <Field label="Panel address" hint={form.slug && slugState
+            ? (slugState.available ? `✓ ${form.slug} is available` : slugState.reason)
+            : "3–30 lowercase letters, numbers or hyphens."}>
+          <div className="slug-field">
+            <input className="slug-input" name="slug" spellCheck={false} autoComplete="off" required value={form.slug}
+              aria-label="Panel address name"
+              onChange={(e) => setForm({ ...form, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") })} placeholder="yourpanel" />
+            <span className="slug-suffix" title={stats.data?.baseDomain ? `.${stats.data.baseDomain}` : "/panel"}>
+              {stats.data?.baseDomain ? `.${stats.data.baseDomain}` : "/panel"}</span>
           </div>
         </Field>
-        {!stats.data?.baseDomain && <div className="toast">Your panel address: <strong>smm-panel-builder.vercel.app/panel/{form.slug || "yourpanel"}</strong> — live instantly. Attach your own domain later for a true subdomain, same panel, same data.</div>}
-        <Field label="Theme — changes layout, not just colour">
-          <div className="grid grid-2" style={{ gap: 12 }}>
-            {THEMES.map((t) => (
-              <button type="button" key={t.slug} aria-pressed={form.theme === t.slug}
-                className="card" style={{ padding: 12, textAlign: "start", cursor: "pointer", outline: form.theme === t.slug ? `3px solid ${t.accent}` : "none" }}
-                onClick={() => setForm({ ...form, theme: t.slug, accent: t.accent, landingLayout: t.landing })}>
-                <ThemePreview theme={t} name={form.name || "Your Panel"} compact dark={darkPrev} />
-                <strong style={{ display: "block", marginTop: 9 }}>{t.name}</strong>
-                <span className="small muted">{t.layout} · {t.landing} landing · {t.density}</span>
-              </button>
-            ))}
-          </div>
+        <p className="small muted slug-preview">
+          Live at <strong>{stats.data?.baseDomain
+            ? `${form.slug || "yourpanel"}.${stats.data.baseDomain}`
+            : `smm-panel-builder.vercel.app/panel/${form.slug || "yourpanel"}`}</strong>
+          {" "}· own domain can be attached later, free.</p>
+        <Field label="Theme — layout, not just colour">
+          <ThemeCarousel selected={form.theme} name={form.name || "Your Panel"} dark={darkPrev}
+            onSelect={(t) => setForm({ ...form, theme: t.slug, accent: t.accent, landingLayout: t.landing })} />
         </Field>
-        <Field label="Landing page layout">
-          <div className="grid grid-2" style={{ gap: 10 }}>
+        <Field label="Landing layout">
+          <div className="landing-chips" role="radiogroup" aria-label="Landing layout">
             {LANDING_LAYOUTS.map((l) => (
-              <label key={l.slug} className="card card-flat" style={{ padding: 12, display: "flex", gap: 10, cursor: "pointer",
-                outline: form.landingLayout === l.slug ? "3px solid var(--accent)" : "none" }}>
-                <input type="radio" name="landingLayout" checked={form.landingLayout === l.slug}
-                  onChange={() => setForm({ ...form, landingLayout: l.slug })} />
-                <span><strong className="small">{l.name}</strong><span className="small muted" style={{ display: "block" }}>{l.blurb}</span></span>
-              </label>
+              <button type="button" key={l.slug} role="radio" aria-checked={form.landingLayout === l.slug}
+                className={`landing-chip${form.landingLayout === l.slug ? " on" : ""}`} title={l.blurb}
+                onClick={() => setForm({ ...form, landingLayout: l.slug })}>{l.name}</button>
             ))}
           </div>
         </Field>
@@ -218,7 +207,9 @@ export function CreatePanel() {
         </div>
         <div className="preview" aria-label="Live preview" style={{ maxWidth: device === "mobile" ? 390 : undefined, marginInline: device === "mobile" ? "auto" : undefined }}>
           <div className="preview-bar"><span className="dot" /><span className="dot" /><span className="dot" />
-            <span style={{ marginInlineStart: 8 }}>{form.slug || "yourpanel"}.{stats.data?.baseDomain || "smm-panel-builder.vercel.app/panel"}</span></div>
+            <span className="preview-addr">{stats.data?.baseDomain
+              ? `${form.slug || "yourpanel"}.${stats.data.baseDomain}`
+              : `smm-panel-builder.vercel.app/panel/${form.slug || "yourpanel"}`}</span></div>
           <div style={{ padding: 14, background: darkPrev ? "#10160f" : theme.paper }}>
             <ThemePreview theme={theme} accent={form.accent} name={form.name || "Your Panel"} dark={darkPrev} />
             <div style={{ padding: "16px 4px 4px", color: darkPrev ? "#e9efe9" : theme.ink, fontFamily: theme.font }}>
@@ -331,18 +322,10 @@ function Billing({ panels, data: me }: { panels: R[]; data: R }) {
         <Pager page={topupPage} setPage={setTopupPage} total={topups.length} />
       </div>}
     </div>
-    <div className="grid grid-2">
-      {([["Free", "$0", FREE_FEATURES], ["Premium", "$0.99 / 30 days", PREMIUM_FEATURES]] as [string, string, string[]][]).map(([name, price, features]) => (
-        <article key={name} className="card"><h3 style={{ fontSize: "1.2rem" }}>{name}</h3>
-          <p className="stat-num" style={{ margin: "8px 0" }}>{price}</p>
-          <ul className="muted small" style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 6 }}>
-            {features.map((f) => <li key={f}>{f}</li>)}
-          </ul>
-          {name === "Premium" && panels[0] &&
-            <Link className="btn btn-primary btn-sm" style={{ marginTop: 12 }} href={`/panel/${panels[0].slug}/admin?tab=wallet`}>Buy Premium</Link>}
-        </article>
-      ))}
-    </div>
+    <PlanComparisonTable
+      premiumCta={panels[0]
+        ? <Link className="btn btn-primary btn-sm" href={`/panel/${panels[0].slug}/admin?tab=wallet`}>Buy Premium</Link>
+        : undefined} />
   </div>);
 }
 

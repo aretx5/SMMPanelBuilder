@@ -1,3 +1,20 @@
+# PanelForge — latest round (27 Dec 2026, design fixes)
+
+- Compact footer (brand + short line + badges, 2-column links on phone).
+- Exactly 4 themes: Harbour Classic (sidebar/classic), Ledger Rail (rail/minimal),
+  Violet Topbar (topbar/centred), Rose Shop (shop/shop-grid) — distinct layout,
+  typography, animation and SVG decor. Removed slugs (signal, brick, slate-shop,
+  mono, emerald-pro, royal-blue, sunset, carbon-rail) alias to the nearest theme;
+  no SQL/schema change. Auto-sliding carousel (swipe/arrows/dots) with proper mini
+  landing-page previews on home, /themes, create-panel and Admin → Design.
+- Free vs Premium = ONE phone-readable comparison table (pricing, home, Pakistan,
+  dashboard billing); prices unchanged ($0.99/30d, banner $0.49, notification $0.19).
+- Create-panel: slug suffix contained inside the field, short address text,
+  theme carousel + compact landing-layout chips.
+- Classic SocPanel-style sidebar/drawer: rounded 12px items, subtle tinted icons,
+  rounded drawer, floating pill bottom nav. Topbar theme gets a horizontal nav strip.
+- Tests 298/298, typecheck + build pass.
+
 # PanelForge V2 — Progress, Audit & Honest Limits
 
 Date: 26 December 2026. Repo `aretx5/SMMPanelBuilder`, live V1 at

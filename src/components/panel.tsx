@@ -19,7 +19,7 @@ export function Panel({ slug, initialName }: { slug: string; initialName?: strin
   );
   const tenant = pub.data.tenant;
   if (!cust.data) return (
-    <div style={themeStyle(tenant)} dir={["ur", "ar"].includes(tenant.language) ? "rtl" : "ltr"}>
+    <div className={`pf-tenant-theme pf-theme-${themeBySlug(tenant.theme).slug}`} data-anim={themeBySlug(tenant.theme).anim} style={themeStyle(tenant)} dir={["ur", "ar"].includes(tenant.language) ? "rtl" : "ltr"}>
       <DisplayCurrencyProvider currency={tenant.currency || "USD"}>
         <PublicPanel slug={slug} tenant={tenant} services={pub.data.services ?? []} stats={pub.data.stats ?? {}}
           categories={pub.data.categories ?? []} paymentMethods={pub.data.paymentMethods ?? []} popup={pub.data.popup} pages={pub.data.pages ?? []} />
@@ -46,7 +46,7 @@ export function PanelAuthPage({ slug, mode }: { slug: string; mode: "login" | "s
   );
   const tenant = pub.data.tenant;
   return (
-    <div style={themeStyle(tenant)} dir={["ur", "ar"].includes(tenant.language) ? "rtl" : "ltr"}>
+    <div className={`pf-tenant-theme pf-theme-${themeBySlug(tenant.theme).slug}`} data-anim={themeBySlug(tenant.theme).anim} style={themeStyle(tenant)} dir={["ur", "ar"].includes(tenant.language) ? "rtl" : "ltr"}>
       <header className="header"><div className="wrap-wide header-in">
         <Logo name={tenant.logo_text || tenant.name} href={`/panel/${slug}`} mark={tenant.name} logoUrl={panelLogoUrl(tenant)} />
         <div className="header-actions">

@@ -15,7 +15,7 @@ import {
 } from "../src/lib/core";
 import { createHash, createHmac } from "node:crypto";
 import { parseTenantHost, panelAddress } from "../src/lib/host";
-import { THEMES, LANDING_LAYOUTS } from "../src/lib/themes";
+import { THEMES, LANDING_LAYOUTS, themeBySlug, resolveThemeSlug } from "../src/lib/themes";
 import { id, newTotpSecret, verifyTotp, encryptSecret, currentTotp, sha256 } from "../src/lib/crypto";
 import { formatDisplayMoney, currencySymbol, displayToUsd } from "../src/lib/money";
 import { SCHEMA_VERSION } from "../src/lib/schema";
@@ -188,9 +188,17 @@ async function main() {
   check("no base domain shows vercel panel address", panelAddress("demo", "", null, null) === "smm-panel-builder.vercel.app/panel/demo");
 
   // ---- V2: themes change layout ----
-  check("twelve themes", THEMES.length === 12);
-  check("at least four distinct shell layouts", new Set(THEMES.map((x) => x.layout)).size >= 4);
-  check("six distinct landing layouts", new Set(LANDING_LAYOUTS.map((x) => x.slug)).size === 6 && new Set(THEMES.map((x) => x.landing)).size >= 3);
+  check("exactly four themes", THEMES.length === 4);
+  check("four distinct shell layouts sidebar/rail/topbar/shop",
+    JSON.stringify(THEMES.map((x) => x.layout).sort()) === JSON.stringify(["rail", "shop", "sidebar", "topbar"]));
+  check("themes differ in landing/typography/animation/decor, not colour only",
+    new Set(THEMES.map((x) => x.landing)).size === 4 && new Set(THEMES.map((x) => x.headingFont)).size === 4 &&
+    new Set(THEMES.map((x) => x.anim)).size === 4 && new Set(THEMES.map((x) => x.decor)).size === 4);
+  check("removed themes map to nearest of the four",
+    themeBySlug("signal").slug === "violet-desk" && themeBySlug("carbon-rail").slug === "ledger" &&
+    themeBySlug("sunset").slug === "rose-shop" && themeBySlug("emerald-pro").slug === "harbour" &&
+    resolveThemeSlug("unknown-theme") === "harbour" && resolveThemeSlug("ledger") === "ledger");
+  check("six distinct landing layouts kept for existing panels", new Set(LANDING_LAYOUTS.map((x) => x.slug)).size === 6);
   check("every theme has sidebar colours/fonts/radius", THEMES.every((x) => x.sidebarBg && x.sidebarInk && x.headingFont && x.font && x.radius));
 
   // ---- V2: popup scheduling ----
@@ -529,7 +537,7 @@ async function main() {
   const custAfter = await apiGet(new NextRequest(`https://example.com/api/customer/${panelA.slug}`,
     { headers: { cookie: both } }), { params: Promise.resolve({ path: ["customer", s(panelA.slug)] }) });
   check("customer still logged in alongside admin", custAfter.status === 200);
-  check("12 pre-built themes", THEMES.length >= 12);
+  check("4 pre-built themes", THEMES.length === 4);
 
   // ---- V9: SocPanel settings, custom prices, discount tiers, top users ----
   const def9 = normalizeServiceSettings({});

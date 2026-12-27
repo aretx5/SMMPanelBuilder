@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet, ChevronDown, ChevronRight, ArrowLeft, MoreVertical, Eye, EyeOff, Plus, TicketPercent, Search, Gift, Tag, Percent, Sparkles, Megaphone, Star, Heart, Zap, Bell, LayoutGrid, Palette, Plug, Store, BookOpen, CircleHelp, Mail, LogIn, UserPlus, LayoutDashboard, Globe, ShieldCheck } from "lucide-react";
+import { Layers, Moon, Sun, LogOut, Menu, X, Copy, Check, Wallet, ChevronDown, ChevronLeft, ChevronRight, ArrowLeft, MoreVertical, Eye, EyeOff, Plus, TicketPercent, Search, Gift, Tag, Percent, Sparkles, Megaphone, Star, Heart, Zap, Bell, LayoutGrid, Palette, Plug, Store, BookOpen, CircleHelp, Mail, LogIn, UserPlus, LayoutDashboard, Globe, ShieldCheck } from "lucide-react";
 import type { Theme } from "@/lib/themes";
-import { themeBySlug } from "@/lib/themes";
+import { THEMES, themeBySlug } from "@/lib/themes";
 import { formatDisplayMoney, currencySymbol, displayToUsd } from "@/lib/money";
 export { displayToUsd };
 
@@ -305,7 +305,7 @@ export function Header() {
                   <Link key={item.href} href={item.href} onClick={() => setOpen(false)}
                     className={`pf-drawer-link${isActive(item.href) ? " on" : ""}`}
                     aria-current={isActive(item.href) ? "page" : undefined}>
-                    <span className="pf-drawer-ic" style={{ background: navColor(i + g.title.length) }}>{item.icon}</span>
+                    <span className="pf-drawer-ic" style={{ background: navColor(i + g.title.length) + "1c", color: navColor(i + g.title.length) }}>{item.icon}</span>
                     <span className="pf-drawer-text"><strong>{item.label}</strong><small>{item.hint}</small></span>
                     <ChevronRight size={17} aria-hidden className="pf-drawer-chev" />
                   </Link>
@@ -339,26 +339,24 @@ export function Footer() {
       <div className="wrap-wide pf-foot-grid">
         <div className="pf-foot-brand">
           <Logo />
-          <p className="muted small">Create your own branded SMM panel without coding — services, payments, wallet and support built in. We run the software, you keep the money.</p>
+          <p className="muted small">Your own branded SMM panel — no coding. We run the software, you keep the money.</p>
           <div className="pf-foot-chips">
             <span className="chip chip-ok"><Check size={13} aria-hidden /> Free forever</span>
             <span className="chip"><Wallet size={13} aria-hidden /> No commission</span>
-            <span className="chip"><Globe size={13} aria-hidden /> Custom domain included</span>
-            <span className="chip"><ShieldCheck size={13} aria-hidden /> Premium $0.99/30 days</span>
+            <span className="chip"><Globe size={13} aria-hidden /> Custom domain</span>
           </div>
         </div>
-        {col("Product", [["Features", "/features"], ["Themes", "/themes"], ["Providers", "/providers"],
-          ["Pricing", "/pricing"], ["Live demo panel", "/panel/demo"]])}
-        {col("Panel owners", [["Create your panel", "/signup"], ["Log in", "/login"],
-          ["My panels", "/dashboard"], ["New panel", "/create-panel"], ["API docs", "/docs"]])}
-        {col("Help", [["FAQ", "/faq"], ["Contact", "/contact"], ["Terms", "/legal/terms"],
-          ["Privacy", "/legal/privacy"], ["Refunds", "/legal/refund"]])}
+        <div className="pf-foot-links">
+          {col("Product", [["Features", "/features"], ["Themes", "/themes"], ["Pricing", "/pricing"], ["Demo panel", "/panel/demo"]])}
+          {col("Panel owners", [["Create panel", "/signup"], ["Log in", "/login"], ["My panels", "/dashboard"], ["API docs", "/docs"]])}
+          {col("Help", [["FAQ", "/faq"], ["Contact", "/contact"], ["Terms", "/legal/terms"], ["Privacy", "/legal/privacy"]])}
+        </div>
       </div>
       <div className="wrap-wide pf-foot-bottom">
-        <span>© 2026 PanelForge. Original software, built for panel owners everywhere.</span>
+        <span>© 2026 PanelForge · Premium $0.99/30 days</span>
         <span className="pf-foot-bottom-links">
           <Link href="/pricing">Free vs Premium</Link>
-          <Link href="/faq">FAQ</Link>
+          <Link href="/legal/refund">Refunds</Link>
           <Link href="/contact">Support</Link>
         </span>
       </div>
@@ -436,39 +434,249 @@ export function themeStyle(tenant: R): React.CSSProperties {
     "--body-font": t.font,
     "--sidebar-bg": t.sidebarBg,
     "--sidebar-ink": t.sidebarInk,
+    "--theme-paper": t.paper,
+    "--theme-ink": t.ink,
   } as React.CSSProperties;
 }
-export function ThemePreview({ theme, name = "Your Panel", dark = false, compact = false, accent }: { theme: Theme; name?: string; dark?: boolean; compact?: boolean; accent?: string }) {
-  const acc = accent || theme.accent;
-  const paper = dark ? "#141b16" : theme.paper;
-  const ink = dark ? "#e9efe9" : theme.ink;
-  const surface = dark ? "#1b251e" : theme.surface;
-  const links = theme.layout === "rail" ? ["◈", "▦", "☰", "◎"] : ["Dashboard", "New order", "Orders", "Add funds"];
+/** SVG vector decoration per theme (waves / grid / blobs / sparkles). */
+export function ThemeDecor({ theme, accent }: { theme: Theme; accent?: string }) {
+  const c = accent || theme.accent;
+  const common = { className: "tp-decor", "aria-hidden": true, focusable: false } as const;
+  if (theme.decor === "grid") return (
+    <svg {...common} viewBox="0 0 200 120" preserveAspectRatio="none">
+      {Array.from({ length: 9 }, (_, i) => <line key={`v${i}`} x1={i * 25} y1="0" x2={i * 25} y2="120" stroke={c} strokeOpacity=".14" />)}
+      {Array.from({ length: 6 }, (_, i) => <line key={`h${i}`} x1="0" y1={i * 24} x2="200" y2={i * 24} stroke={c} strokeOpacity=".14" />)}
+      <rect x="150" y="14" width="34" height="34" fill="none" stroke={c} strokeOpacity=".4" strokeWidth="2" />
+    </svg>);
+  if (theme.decor === "blobs") return (
+    <svg {...common} viewBox="0 0 200 120" preserveAspectRatio="none">
+      <circle cx="172" cy="18" r="42" fill={c} fillOpacity=".16" />
+      <circle cx="140" cy="52" r="20" fill={c} fillOpacity=".22" />
+      <circle cx="18" cy="108" r="30" fill={c} fillOpacity=".12" />
+      <circle cx="186" cy="86" r="7" fill={c} fillOpacity=".5" />
+    </svg>);
+  if (theme.decor === "sparkles") return (
+    <svg {...common} viewBox="0 0 200 120" preserveAspectRatio="none">
+      {[[168, 22, 13], [138, 58, 8], [186, 74, 9], [24, 96, 8], [52, 108, 6]].map(([x, y, r], i) => (
+        <path key={i} transform={`translate(${x} ${y})`} fill={c} fillOpacity={i ? .35 : .55}
+          d={`M0 ${-r} L${r * .28} ${-r * .28} L${r} 0 L${r * .28} ${r * .28} L0 ${r} L${-r * .28} ${r * .28} L${-r} 0 L${-r * .28} ${-r * .28} Z`} />
+      ))}
+      <circle cx="108" cy="18" r="4" fill={c} fillOpacity=".5" />
+    </svg>);
   return (
-    <div className="theme-preview" data-layout={theme.layout} style={{ background: paper, color: ink, fontFamily: theme.font, minHeight: compact ? 140 : 170 }} aria-hidden>
-      <div className="tp-side" style={{ background: theme.sidebarBg, color: theme.sidebarInk }}>
-        <strong style={{ fontSize: ".72rem", padding: "2px 7px", whiteSpace: "nowrap", overflow: "hidden" }}>{theme.layout === "rail" ? name.slice(0, 1) : name}</strong>
-        {links.map((l, i) => (
-          <span key={l} className="tp-link" style={i === 1
-            ? { background: acc, color: "#fff", borderRadius: theme.radius }
-            : { color: theme.sidebarInk, opacity: .8 }}>{l}</span>
+    <svg {...common} viewBox="0 0 200 120" preserveAspectRatio="none">
+      <path d="M0 84 Q 50 58 100 84 T 200 84 V120 H0 Z" fill={c} fillOpacity=".13" />
+      <path d="M0 98 Q 50 74 100 98 T 200 98 V120 H0 Z" fill={c} fillOpacity=".18" />
+      <circle cx="176" cy="24" r="16" fill="none" stroke={c} strokeOpacity=".45" strokeWidth="3" />
+    </svg>);
+}
+
+const TP_SERVICES: [string, string, string][] = [
+  ["Instagram Followers", "$1.80", "IG"], ["TikTok Views", "$0.35", "TT"], ["YouTube Views", "$4.20", "YT"],
+];
+/** Proper mini landing-page preview: nav, hero, buttons, stats, services.
+    Arrangement follows the theme's landing layout (classic split / minimal
+    price list / centred hero / shop grid), with its type, radius, decor
+    and animation style. */
+export function LandingPreview({ theme, name = "Your Panel", dark = false, accent, landing }: {
+  theme: Theme; name?: string; dark?: boolean; accent?: string; landing?: string;
+}) {
+  const acc = accent || theme.accent;
+  const paper = dark ? "#101623" : theme.paper;
+  const ink = dark ? "#e9eef7" : theme.ink;
+  const surface = dark ? "#182236" : theme.surface;
+  const layout = landing || theme.landing;
+  const nav = (
+    <div className="lp-nav">
+      <strong className="lp-brand"><span className="lp-mark" style={{ background: acc, borderRadius: theme.radius }}>{name.slice(0, 1).toUpperCase()}</span>{name}</strong>
+      <span className="lp-navlinks" aria-hidden><i>Services</i><i>Prices</i><i>FAQ</i></span>
+      <span className="lp-btn lp-btn-ghost" style={{ borderRadius: theme.radius }}>Log in</span>
+      <span className="lp-btn" style={{ background: acc, borderRadius: theme.radius }}>Register</span>
+    </div>
+  );
+  const heroText = (centered = false) => (
+    <div className={`lp-hero${centered ? " lp-center" : ""}`}>
+      <span className="lp-eyebrow" style={{ background: theme.accentSoft, color: acc }}>★ {name} · live in minutes</span>
+      <strong className="lp-title" style={{ fontFamily: theme.headingFont }}>Grow your accounts with {name}</strong>
+      <span className="lp-sub">Followers, likes and views at honest prices. Register, add funds, order in minutes.</span>
+      <span className="lp-cta">
+        <span className="lp-btn lp-btn-lg" style={{ background: acc, borderRadius: theme.radius }}>Register free →</span>
+        <span className="lp-btn lp-btn-ghost lp-btn-lg" style={{ borderRadius: theme.radius }}>See prices</span>
+      </span>
+    </div>
+  );
+  const stats = (
+    <div className="lp-stats">
+      {[["12,480", "Orders"], ["98%", "Completed"], ["3,210", "Customers"]].map(([v, k]) => (
+        <span key={k} className="lp-stat" style={{ background: surface, borderRadius: theme.radius }}>
+          <strong>{v}</strong><small>{k}</small></span>
+      ))}
+    </div>
+  );
+  const serviceRows = (
+    <div className="lp-services">
+      {TP_SERVICES.map(([n, price, tag]) => (
+        <span key={n} className="lp-service" style={{ background: surface, borderRadius: theme.radius }}>
+          <i className="lp-svc-ic" style={{ background: acc }}>{tag}</i>
+          <span className="lp-svc-name">{n}<small>per 1,000 · fast start</small></span>
+          <strong style={{ color: acc }}>{price}</strong>
+        </span>
+      ))}
+    </div>
+  );
+  const shopCards = (
+    <div className="lp-shop">
+      {TP_SERVICES.map(([n, price, tag]) => (
+        <span key={n} className="lp-card" style={{ background: surface, borderRadius: theme.radius }}>
+          <i className="lp-svc-ic" style={{ background: acc }}>{tag}</i>
+          <strong>{n}</strong><small>per 1,000</small>
+          <span className="lp-card-foot"><b style={{ color: acc }}>{price}</b>
+            <span className="lp-btn" style={{ background: acc, borderRadius: theme.radius }}>Order</span></span>
+        </span>
+      ))}
+    </div>
+  );
+  const form = (
+    <div className="lp-form" style={{ background: surface, borderRadius: theme.radius }}>
+      <strong>Create account</strong>
+      <span className="lp-input">Email</span><span className="lp-input">Password</span>
+      <span className="lp-btn lp-btn-lg" style={{ background: acc, borderRadius: theme.radius }}>Register free</span>
+    </div>
+  );
+  return (
+    <div className={`landing-preview lp-anim-${theme.anim}`} data-layout={theme.layout} data-landing={layout}
+      style={{ background: paper, color: ink, fontFamily: theme.font }} aria-hidden>
+      <ThemeDecor theme={theme} accent={acc} />
+      <div className="lp-in">
+        {nav}
+        {layout === "centered" ? <>{heroText(true)}{stats}{serviceRows}</>
+          : layout === "shop" ? <>{heroText()}{shopCards}{stats}</>
+          : layout === "minimal" ? <>{heroText()}{serviceRows}</>
+          : <div className="lp-split"><div className="lp-split-main">{heroText()}{stats}</div>{form}</div>}
+      </div>
+    </div>
+  );
+}
+/** Back-compat name: previews are landing pages now, not dashboard mocks. */
+export function ThemePreview({ theme, name = "Your Panel", dark = false, accent }: {
+  theme: Theme; name?: string; dark?: boolean; compact?: boolean; accent?: string;
+}) {
+  return <LandingPreview theme={theme} name={name} dark={dark} accent={accent} />;
+}
+
+/** Auto-sliding theme carousel: swipe / arrows / dots, pauses on hover,
+    touch or focus. One slide at a time — no long scroll list. */
+export function ThemeCarousel({ selected, onSelect, name = "Your Panel", dark = false, autoPlay = true, cta }: {
+  selected?: string; onSelect?: (theme: Theme) => void; name?: string; dark?: boolean;
+  autoPlay?: boolean; cta?: (theme: Theme) => React.ReactNode;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [index, setIndex] = useState(() => Math.max(0, THEMES.findIndex((t) => t.slug === selected)));
+  const [paused, setPaused] = useState(false);
+  const goTo = useCallback((i: number) => {
+    const track = trackRef.current; if (!track) return;
+    const next = (i + THEMES.length) % THEMES.length;
+    track.scrollTo({ left: next * track.clientWidth, behavior: "smooth" });
+    setIndex(next);
+  }, []);
+  useEffect(() => {
+    if (!autoPlay || paused) return;
+    if (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const id = setInterval(() => goTo(index + 1), 3800);
+    return () => clearInterval(id);
+  }, [autoPlay, paused, index, goTo]);
+  return (
+    <div className="theme-carousel" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}
+      onTouchStart={() => setPaused(true)} onTouchEnd={() => setTimeout(() => setPaused(false), 2500)}>
+      <div className="tc-track" ref={trackRef} role="region" aria-label="Theme previews"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const i = Math.round(el.scrollLeft / Math.max(1, el.clientWidth));
+          if (i !== index && i >= 0 && i < THEMES.length) setIndex(i);
+        }}>
+        {THEMES.map((t) => (
+          <article key={t.slug} className={`tc-slide${selected === t.slug ? " tc-selected" : ""}`}
+            style={selected === t.slug ? { borderColor: t.accent } : undefined}>
+            <LandingPreview theme={t} name={name} dark={dark} />
+            <div className="tc-meta">
+              <div className="spread" style={{ gap: 8 }}>
+                <strong>{t.name}</strong>
+                <span className="chip" style={{ background: t.accentSoft, color: t.accent, borderColor: "transparent" }}>{t.layoutLabel}</span>
+              </div>
+              <p className="muted small" style={{ margin: "5px 0 10px" }}>{t.blurb}</p>
+              {onSelect
+                ? <button type="button" className={`btn btn-sm${selected === t.slug ? " btn-primary" : ""}`}
+                    aria-pressed={selected === t.slug} onClick={() => onSelect(t)}>
+                    {selected === t.slug ? "✓ Selected" : `Use ${t.name}`}</button>
+                : cta?.(t)}
+            </div>
+          </article>
         ))}
       </div>
-      <div className="tp-main">
-        <div className="spread">
-          <strong style={{ fontFamily: theme.headingFont, fontSize: "1rem" }}>{name}</strong>
-          <span className="chip" style={{ background: theme.accentSoft, color: acc, borderColor: "transparent", fontSize: ".7rem" }}>$24.50</span>
-        </div>
-        <div className="grid grid-3" style={{ gap: 8 }}>
-          {[["Balance", "$24.50"], ["Orders", "48"], ["Spent", "$131"]].map(([k, v]) => (
-            <div key={k} className="mini-card" style={{ background: surface, borderRadius: theme.radius, color: ink }}>
-              <div style={{ fontSize: ".65rem", opacity: .65 }}>{k}</div><strong style={{ fontSize: ".92rem" }}>{v}</strong>
-            </div>
+      <div className="tc-controls">
+        <button type="button" className="btn btn-sm tc-arrow" aria-label="Previous theme" onClick={() => goTo(index - 1)}>
+          <ChevronLeft size={17} aria-hidden /></button>
+        <span className="tc-dots" role="tablist" aria-label="Choose theme preview">
+          {THEMES.map((t, i) => (
+            <button key={t.slug} type="button" role="tab" aria-selected={i === index} aria-label={t.name}
+              className={`tc-dot${i === index ? " on" : ""}`}
+              style={i === index ? { background: t.accent } : undefined} onClick={() => goTo(i)} />
           ))}
-        </div>
-        <span className="btn btn-sm" style={{ background: acc, color: "#fff", borderColor: "transparent", borderRadius: theme.radius, justifySelf: "start", minHeight: 34 }}>New order</span>
-        <div style={{ fontSize: ".72rem", opacity: .7 }}>Landing: {theme.landing} · Layout: {theme.layout} · {theme.density}</div>
+        </span>
+        <button type="button" className="btn btn-sm tc-arrow" aria-label="Next theme" onClick={() => goTo(index + 1)}>
+          <ChevronRight size={17} aria-hidden /></button>
       </div>
+    </div>
+  );
+}
+
+/** ONE Free vs Premium comparison table. Short values + check icons so it
+    stays readable at 360px: feature column widest, small text, no squeeze. */
+const PLAN_ROWS: [string, string, string][] = [
+  ["Price", "Free forever", "$0.99 / 30 days"],
+  ["Panels per email", "5", "Unlimited"],
+  ["Services per panel", "1,000", "Unlimited"],
+  ["Commission", "None", "None"],
+  ["Custom domain", "✓", "✓"],
+  ["Logo & favicon", "✓", "✓"],
+  ["Payment gateways", "All", "All"],
+  ["Support", "Fast + live chat", "Priority + chat"],
+  ["Announcements & pop-ups", "✓", "✓"],
+  ["Drip-feed & API", "✓", "✓"],
+  ["Watermark", "Small badge", "None"],
+  ["IP / country blacklist", "—", "✓"],
+];
+export function PlanComparisonTable({ premiumCta, freeCta }: {
+  premiumCta?: React.ReactNode; freeCta?: React.ReactNode;
+}) {
+  const cell = (v: string) => v === "✓"
+    ? <span className="plan-check" aria-label="Included"><Check size={16} aria-hidden /></span>
+    : v === "—" ? <span className="muted" aria-label="Not included">—</span> : v;
+  return (
+    <div className="plan-table-wrap">
+      <table className="plan-table">
+        <thead><tr>
+          <th scope="col">Free vs Premium</th>
+          <th scope="col">Free</th>
+          <th scope="col" className="plan-premium">Premium</th>
+        </tr></thead>
+        <tbody>
+          {PLAN_ROWS.map(([feature, free, premium]) => (
+            <tr key={feature}>
+              <th scope="row">{feature}</th>
+              <td>{cell(free)}</td>
+              <td className="plan-premium">{cell(premium)}</td>
+            </tr>
+          ))}
+          {(freeCta || premiumCta) && (
+            <tr className="plan-cta-row"><th scope="row" aria-hidden />
+              <td>{freeCta}</td><td className="plan-premium">{premiumCta}</td></tr>
+          )}
+        </tbody>
+      </table>
+      <p className="small muted" style={{ margin: "10px 2px 0" }}>
+        Custom domain included on both plans. Optional add-ons: Banner $0.49 · Notification $0.19. No commission on either plan.</p>
     </div>
   );
 }
@@ -498,7 +706,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
           <span key={n.key} style={{ display: "contents" }}>
             {head && <span className="side-head">{head}</span>}
             <button className={`side-link ${tab === n.key ? "active" : ""}`} onClick={() => go(n.key)} aria-current={tab === n.key ? "page" : undefined}>
-              <span className="side-ic" style={{ background: navColor(i) }}>{n.icon}</span><span className="side-label">{n.label}</span>{Boolean(n.badge) && <span className="chip chip-warn" style={{ marginInlineStart: "auto" }}>{n.badge}</span>}
+              <span className="side-ic" style={{ background: navColor(i) + "1c", color: navColor(i) }}>{n.icon}</span><span className="side-label">{n.label}</span>{Boolean(n.badge) && <span className="chip chip-warn" style={{ marginInlineStart: "auto" }}>{n.badge}</span>}
             </button>
           </span>
         );
@@ -513,7 +721,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
     </div>
   );
   return (
-    <div className={`shell density-${theme.density}${sideOpen ? " side-open" : ""}`} data-layout={theme.layout} style={tenant ? themeStyle(tenant) : undefined}>
+    <div className={`shell density-${theme.density}${sideOpen ? " side-open" : ""}`} data-layout={theme.layout} data-theme-slug={theme.slug} style={tenant ? themeStyle(tenant) : undefined}>
       <aside className="sidebar">
         <Logo name={tenant?.logo_text || tenant?.name || "PanelForge"} href={tenant ? `/panel/${tenant.slug}` : "/"} mark={tenant?.name} logoUrl={tenant?.logo_url} />
         <div style={{ height: 16 }} />
@@ -536,6 +744,17 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
               {headerRight}<ThemeToggle />
             </div>
           </div>
+          {theme.layout === "topbar" && tenant && (
+            <nav className="topnav-strip" aria-label="Panel">
+              {nav.map((n, i) => (
+                <button key={n.key} className={`topnav-link${tab === n.key ? " active" : ""}`}
+                  aria-current={tab === n.key ? "page" : undefined} onClick={() => go(n.key)}>
+                  <span className="side-ic" style={{ background: navColor(i) + "1c", color: navColor(i) }}>{n.icon}</span>
+                  {n.label}{Boolean(n.badge) && <span className="chip chip-warn">{n.badge}</span>}
+                </button>
+              ))}
+            </nav>
+          )}
           {subHeader && <div className="topbar-sub"><div className="topbar-sub-in">{subHeader}</div></div>}
         </div>
         <div className="main-inner">

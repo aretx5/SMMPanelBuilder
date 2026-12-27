@@ -2,12 +2,12 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Paperclip, LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, Images, Upload, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2, Lock, Crown, Gift, Flame, Percent, Check } from "lucide-react";
-import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, askConfirm, notify, SubHead, SettingRow, SwitchRow, DisplayCurrencyProvider, useDisplayCurrency, FundsSheet, MoneyInput, SearchField, CopyField, type R } from "./ui";
+import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, ThemeCarousel, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, askConfirm, notify, SubHead, SettingRow, SwitchRow, DisplayCurrencyProvider, useDisplayCurrency, FundsSheet, MoneyInput, SearchField, CopyField, type R } from "./ui";
 import { formatDisplayMoney } from "@/lib/money";
 /** Provider balances are in the provider's own currency — never convert them. */
 const providerMoney = (balance: unknown, currency: unknown) =>
   formatDisplayMoney(balance as number, String(currency || "USD"), 1);
-import { THEMES, CURRENCY_OPTIONS, LANGUAGES, TIMEZONES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
+import { CURRENCY_OPTIONS, LANGUAGES, TIMEZONES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 export function Admin({ slug }: { slug: string }) {
   const { data, error, reload } = useLoad(`/api/admin/${slug}`);
@@ -1570,7 +1570,7 @@ function Settings({ data, run, err, ok, go }: { data: R; run: Run; err: (e: unkn
   const setC = (patch: Partial<SvcCfg>) => setCfg((c) => ({ ...c, ...patch }));
   const saveGeneral = async (message = "General settings saved.") => {
     // Logo, logo text, favicon and OG image are free on every plan — always send form values.
-    await run({ action: "a.settings", theme: t.theme, accent: t.accent, whatsapp: t.whatsapp, telegram: t.telegram, ...form }, message);
+    await run({ action: "a.settings", theme: themeBySlug(t.theme).slug, accent: t.accent, whatsapp: t.whatsapp, telegram: t.telegram, ...form }, message);
   };
   const saveSvc = async (message: string) => {
     await run({ action: "a.service-settings", settings: svcPayload(raw, cfg) }, message);
@@ -2471,7 +2471,7 @@ function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: 
   let faq0: { q: string; a: string }[] = [];
   try { faq0 = JSON.parse(t.faq_json || "[]"); } catch { faq0 = []; }
   const [form, setForm] = useState({
-    theme: t.theme, accent: t.accent, landingLayout: t.landing_layout || themeBySlug(t.theme).landing,
+    theme: themeBySlug(t.theme).slug, accent: t.accent, landingLayout: t.landing_layout || themeBySlug(t.theme).landing,
     logoText: t.logo_text || "", heroTitle: t.hero_title || "", heroSubtitle: t.hero_subtitle || "", logoUrl: t.logo_url || "",
     seoTitle: t.seo_title || "", seoDescription: t.seo_description || "", seoKeywords: t.seo_keywords || "", ogImageUrl: t.og_image_url || "", faviconUrl: t.favicon_url || "",
     darkLogoUrl: readSvcSettings(t).cfg.darkLogoUrl,
@@ -2497,7 +2497,7 @@ function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: 
     <div>
       <div className="spread">
         <div><h2 style={{ fontSize: "1.35rem" }}>Theme — layout, not just colour</h2>
-          <p className="muted small" style={{ margin: "4px 0 0" }}>Each theme changes sidebar/topbar, dashboard density, landing hero and typography. Applies to landing page, customer panel and this admin.</p></div>
+          <p className="muted small" style={{ margin: "4px 0 0" }}>Four themes: sidebar, icon rail, top bar or shop — each changes landing hero, typography, animation and decoration. Applies to landing page, customer panel and this admin.</p></div>
         <div className="row">
           <div className="row" role="tablist" aria-label="Preview device">
             {(["desktop", "mobile"] as const).map((d) => (
@@ -2511,16 +2511,9 @@ function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: 
       <div style={{ maxWidth: device === "mobile" ? 380 : 720, margin: "20px auto 4px" }}>
         <ThemePreview theme={themeBySlug(form.theme)} accent={form.accent} name={t.name} dark={dark} />
       </div>
-      <div className="theme-grid" style={{ marginTop: 20 }}>
-        {THEMES.map((th) => (
-          <button key={th.slug} type="button" className="card" aria-pressed={form.theme === th.slug}
-            style={{ textAlign: "start", cursor: "pointer", outline: form.theme === th.slug ? `3px solid ${th.accent}` : "none" }}
-            onClick={() => setForm({ ...form, theme: th.slug, accent: th.accent })}>
-            <ThemePreview theme={th} name={t.name} dark={dark} />
-            <strong style={{ display: "block", marginTop: 10 }}>{th.name}</strong>
-            <span className="small muted">{th.layout === "topbar" ? "Top bar layout" : th.layout === "rail" ? "Icon rail layout" : "Sidebar layout"} · {th.density} spacing</span>{form.theme === th.slug && <span className="chip chip-on" style={{ marginLeft: 8 }}>Applied</span>}
-          </button>
-        ))}
+      <div style={{ marginTop: 20, maxWidth: 760, marginInline: "auto" }}>
+        <ThemeCarousel selected={form.theme} name={t.name} dark={dark}
+          onSelect={(th) => setForm({ ...form, theme: th.slug, accent: th.accent, landingLayout: th.landing })} />
       </div>
       <div className="row" style={{ marginTop: 18 }}>
         <button type="button" className="btn btn-sm" onClick={() => {
@@ -2535,7 +2528,7 @@ function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: 
               const j = JSON.parse(await f.text());
               if (j.kind !== "panelforge-theme") throw new Error("That file is not a PanelForge theme backup.");
               const pick = (k: string, dflt: string) => typeof j[k] === "string" ? j[k] : dflt;
-              setForm({ theme: pick("theme", form.theme), accent: pick("accent", form.accent),
+              setForm({ theme: themeBySlug(pick("theme", form.theme)).slug, accent: pick("accent", form.accent),
                 landingLayout: pick("landingLayout", form.landingLayout), logoText: pick("logoText", ""),
                 heroTitle: pick("heroTitle", ""), heroSubtitle: pick("heroSubtitle", ""), logoUrl: pick("logoUrl", ""),
                 seoTitle: pick("seoTitle", ""), seoDescription: pick("seoDescription", ""), seoKeywords: pick("seoKeywords", ""),
@@ -2551,14 +2544,11 @@ function Appearance({ data, run, err, slug, go }: { data: R; run: Run; err: (e: 
     </Collapsible>
     <Collapsible title="Landing page" summary={form.landingLayout}>
       <div>
-        <div style={{ display: "grid", gap: 10 }}>
+        <div className="landing-chips" role="radiogroup" aria-label="Landing layout">
           {LANDING_LAYOUTS.map((l) => (
-            <label key={l.slug} className="card card-flat" style={{ padding: 14, display: "flex", gap: 12, cursor: "pointer",
-              outline: form.landingLayout === l.slug ? "3px solid var(--accent)" : "none" }}>
-              <input type="radio" name="landingLayout" checked={form.landingLayout === l.slug}
-                onChange={() => setForm({ ...form, landingLayout: l.slug })} />
-              <span><strong>{l.name}</strong><span className="small muted" style={{ display: "block" }}>{l.blurb}</span></span>
-            </label>
+            <button type="button" key={l.slug} role="radio" aria-checked={form.landingLayout === l.slug}
+              className={`landing-chip${form.landingLayout === l.slug ? " on" : ""}`} title={l.blurb}
+              onClick={() => setForm({ ...form, landingLayout: l.slug })}>{l.name}</button>
           ))}
         </div>
         <p className="small muted" style={{ marginTop: 12 }}>
@@ -3063,7 +3053,7 @@ function LanguageSettings({ data, run, err }: { data: R; run: Run; err: (e: unkn
     <form onSubmit={async (e) => {
     e.preventDefault();
     try {
-      await run({ action: "a.settings", name: t.name, theme: t.theme, accent: t.accent,
+      await run({ action: "a.settings", name: t.name, theme: themeBySlug(t.theme).slug, accent: t.accent,
         announcement: t.announcement, paymentDetails: t.payment_details, whatsapp: t.whatsapp, telegram: t.telegram,
         language: form.language, currency: form.currency, minDeposit: t.min_deposit,
         guestOrderEnabled: t.guest_order_enabled, referralBonusPct: t.referral_bonus_pct,

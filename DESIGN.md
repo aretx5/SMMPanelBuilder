@@ -4,4 +4,4 @@ Direction from UI/UX Pro Max search "SMM SaaS dashboard panel" + Impeccable crit
 - Dark: slate-navy #0b1220/#121c2e, not green-black.
 - Navigation only in sidebar (desktop) / drawer + 5-item bottom nav (phone). No top chip wall.
 - Center ring loading + shimmer skeletons. Brand social SVG badges (YouTube/Instagram/TikTok/Facebook/Telegram/WhatsApp/X/Spotify/Discord/Twitch/Snapchat/LinkedIn/Pinterest), custom uploaded icons win.
-- Themes: 6 layout themes, light sidebars (one navy), each accent/landing/density distinct.
+- Themes: exactly 4 (Harbour sidebar / Ledger rail / Violet topbar / Rose shop), each distinct in layout, landing, typography, animation and SVG decor; removed slugs alias to nearest. Auto-sliding landing-preview carousel; compact 2-col footer; one Free vs Premium table; classic rounded sidebar items with subtle tinted icons, floating pill bottom nav.

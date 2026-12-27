@@ -2,11 +2,11 @@
 import Link from "next/link";
 import { useState } from "react";
 import {
-  Store, Wallet, Plug, Palette, Globe, ShieldCheck, Ticket, Code2, ArrowRight, Check, Zap,
+  Store, Wallet, Plug, Palette, Globe, ShieldCheck, Ticket, Code2, ArrowRight, Check,
   Megaphone, Repeat, Blocks, ListOrdered, CreditCard, Languages, Gauge, LayoutDashboard,
   Users, LifeBuoy, BadgePercent, MonitorSmartphone, Search, Play, TrendingUp, MousePointerClick,
 } from "lucide-react";
-import { Header, Footer, api, useLoad, useMsg, Field, Loading, money, ThemePreview, BusyBtn, SocialBadge, navColor, type R } from "./ui";
+import { Header, Footer, api, useLoad, useMsg, Field, Loading, ThemeCarousel, PlanComparisonTable, BusyBtn, SocialBadge, navColor, type R } from "./ui";
 import { THEMES, LANDING_LAYOUTS, CURRENCY_OPTIONS, LANGUAGES } from "@/lib/themes";
 
 const FEATURES = [
@@ -16,7 +16,7 @@ const FEATURES = [
   [BadgePercent, "Promocodes", "Balance coupons and deposit-bonus codes with min, expiry, per-user and first-deposit rules."],
   [Megaphone, "Pop-up messages", "Target guests or customers with scheduled pop-ups and view/dismiss stats, plus announcements to everyone."],
   [CreditCard, "Payments your customers use", "Bank transfer, card, PayPal and manual crypto with proof review — or Stripe and NOWPayments with your own keys and verified webhooks."],
-  [Palette, "Real layout themes", "Six themes that change layout, navigation and landing page — not just colour. Light and dark in every theme."],
+  [Palette, "Real layout themes", "Four themes that change layout, navigation, typography, animation and landing page — not just colour. Light and dark in every theme."],
   [Code2, "Reseller API", "SMM API v2 with multi-status/cancel/refill, plus a separate Tenant Admin API key for stats, wallet, orders and users."],
   [Blocks, "Integrations", "WhatsApp/Telegram, socials, GA, Meta Pixel, SMTP email, signed webhooks and Telegram bot alerts — with test buttons."],
   [Wallet, "Wallet that adds up", "Append-only ledger, server-side pricing, refunds exactly once. Balances can never go below zero."],
@@ -26,105 +26,6 @@ const FEATURES = [
 
 const PF6_SOCIALS = ["Instagram", "TikTok", "YouTube", "Telegram", "Facebook", "WhatsApp", "X / Twitter", "Spotify", "Discord", "Twitch", "Snapchat", "LinkedIn"];
 const PF6_PAYMENTS = ["Visa", "Mastercard", "PayPal", "Stripe", "Bank transfer", "USDT", "Bitcoin", "Binance Pay", "Wise", "Skrill", "Neteller", "Payeer", "Perfect Money", "Razorpay", "Paystack", "Flutterwave", "Mercado Pago", "Coinbase Commerce", "NOWPayments", "Cash App", "Venmo", "Zelle", "UPI", "bKash"];
-
-// Plan model: Free forever with NO commission; Premium $0.99/30 days.
-const FREE_FEATURES = [
-  "Free forever — no commission, ever",
-  "5 panels per email",
-  "Up to 1,000 services per panel",
-  "Custom domain included",
-  "Your own logo, favicon & share image",
-  "All payment gateways + your own manual methods",
-  "Fast support + live chat",
-  "Announcements, pop-ups and promocodes",
-  "Drip-feed, mass orders and reseller API",
-  "All layout themes + landing layouts",
-  "Small “Built on SmmBuild” watermark",
-];
-const PREMIUM_FEATURES = [
-  "Everything in Free",
-  "Unlimited panels",
-  "Unlimited services",
-  "Custom domain included",
-  "Your own logo, favicon & share image",
-  "No watermark",
-  "IP / country blacklist",
-  "Priority support + live chat",
-  "All payment gateways + manual methods",
-  "Still no commission, ever",
-];
-const PLAN_COMPARISON: [string, string, string][] = [
-  ["Price", "Free forever", "$0.99 / 30 days"],
-  ["Panels per email", "5 panels", "Unlimited panels"],
-  ["Commission on orders", "None", "None"],
-  ["Services", "Up to 1,000 per panel", "Unlimited"],
-  ["Custom domain", "Included", "Included"],
-  ["Logo & favicon", "Your own logo + favicon", "Your own logo + favicon"],
-  ["Customer support", "Fast support + live chat", "Priority support + live chat"],
-  ["Payment gateways", "All gateways + manual methods", "All gateways + manual methods"],
-  ["Watermark", "“Built on SmmBuild” watermark", "No watermark"],
-  ["IP / country blacklist", "Not included", "Included"],
-  ["Announcements & pop-ups", "Included", "Included"],
-  ["Drip-feed, promocodes, API", "Included", "Included"],
-];
-function PlanCards() {
-  return (
-    <div className="grid grid-2" style={{ alignItems: "start" }}>
-      <article className="card price-card">
-        <h3 style={{ fontSize: "1.4rem", margin: 0 }}>Free</h3>
-        <p style={{ margin: "12px 0" }}><span className="stat-num">Free</span> <span className="muted">forever</span></p>
-        <p className="muted">5 panels, custom domain and up to 1,000 services — sell from day one with no commission.</p>
-        <div style={{ display: "grid", gap: 9, margin: "16px 0 22px" }}>
-          {FREE_FEATURES.map((f) => <span key={f} className="tick"><Check size={17} aria-hidden />{f}</span>)}
-        </div>
-        <Link className="btn" href="/signup" style={{ width: "100%" }}>Start free</Link>
-      </article>
-      <article className="card price-card price-pop">
-        <span className="chip chip-accent" style={{ position: "absolute", top: 16, insetInlineEnd: 16 }}>Best value</span>
-        <h3 style={{ fontSize: "1.4rem", margin: 0 }}>Premium</h3>
-        <p style={{ margin: "12px 0" }}><span className="stat-num">$0.99</span> <span className="muted">/ month</span></p>
-        <p className="muted">Unlimited panels and services, no watermark, priority support — still no commission.</p>
-        <div style={{ display: "grid", gap: 9, margin: "16px 0 22px" }}>
-          {PREMIUM_FEATURES.map((f) => <span key={f} className="tick"><Check size={17} aria-hidden />{f}</span>)}
-        </div>
-        <Link className="btn btn-primary" href="/signup" style={{ width: "100%" }}>Start free, upgrade any time</Link>
-      </article>
-    </div>
-  );
-}
-function PlanComparison() {
-  const card = (name: string, price: string, pick: (row: [string, string, string]) => string, pop: boolean) => (
-    <article className={`card pf-compare-card${pop ? " price-pop" : ""}`}>
-      <div className="spread">
-        <h3 style={{ fontSize: "1.25rem", margin: 0 }}>{name}</h3>
-        {pop && <span className="chip chip-accent">Best value</span>}
-      </div>
-      <p style={{ margin: "10px 0 4px" }}><span className="stat-num">{price}</span></p>
-      <dl className="pf-compare-list">
-        {PLAN_COMPARISON.slice(1).map((row) => (
-          <div key={row[0]} className="pf-compare-row">
-            <dt>{row[0]}</dt>
-            <dd>{pick(row) === "Not included"
-              ? <span className="muted">Not included</span>
-              : <span className="tick"><Check size={16} aria-hidden />{pick(row)}</span>}</dd>
-          </div>
-        ))}
-      </dl>
-    </article>
-  );
-  return (
-    <div style={{ marginTop: 22 }}>
-      <h3 style={{ fontSize: "1.3rem", marginBottom: 14 }}>Free vs Premium — side by side</h3>
-      <div className="pf-compare-grid">
-        {card("Free", "Free forever", (r) => r[1], false)}
-        {card("Premium", "$0.99 / 30 days", (r) => r[2], true)}
-      </div>
-      <p className="small muted" style={{ marginTop: 12 }}>
-        Custom domain is included on both plans. Optional add-ons: Banner $0.49 · Notification $0.19.
-        Neither plan takes any commission on your orders.</p>
-    </div>
-  );
-}
 
 /** Custom-domain entry: real availability check against connected panels,
  *  then a guided path to create a panel / attach the domain. Free plan too. */
@@ -375,22 +276,13 @@ export function Home() {
         </div>
         <div className="spread" style={{ marginTop: 40 }}>
           <div>
-            <h3 className="pf6-h3">Themes that change the layout, not just the colour</h3>
-            <p className="muted" style={{ margin: "6px 0 0", maxWidth: "62ch" }}>Sidebar, icon rail, top-bar, compact or wide dashboards and six landing layouts — light and dark in every theme.</p>
+            <h3 className="pf6-h3">Four themes that change the layout, not just the colour</h3>
+            <p className="muted" style={{ margin: "6px 0 0", maxWidth: "62ch" }}>Sidebar, icon rail, top bar or shop storefront — each with its own landing page, typography and animation. Swipe or wait, it slides by itself.</p>
           </div>
           <Link className="btn btn-primary" href="/themes">Browse themes</Link>
         </div>
-        <div className="grid grid-3" style={{ marginTop: 22 }}>
-          {THEMES.map((t) => (
-            <article key={t.slug} className="theme-card">
-              <ThemePreview theme={t} compact />
-              <div style={{ padding: 16 }}>
-                <div className="spread"><strong>{t.name}</strong><span className="chip">{t.layout} · {t.landing}</span></div>
-                <p className="muted small" style={{ margin: "6px 0 12px" }}>{t.blurb}</p>
-                <Link className="btn btn-sm" href={`/signup?theme=${t.slug}`}>Use {t.name}</Link>
-              </div>
-            </article>
-          ))}
+        <div style={{ marginTop: 22, maxWidth: 860, marginInline: "auto" }}>
+          <ThemeCarousel cta={(t) => <Link className="btn btn-sm btn-primary" href={`/signup?theme=${t.slug}`}>Use {t.name}</Link>} />
         </div>
       </div></section>
 
@@ -401,8 +293,9 @@ export function Home() {
         <span className="eyebrow">Honest pricing</span>
         <h2 style={{ marginTop: 14 }}>Free forever. Premium $0.99/30 days. No commission.</h2>
         <p className="sub" style={{ maxWidth: "66ch" }}>Create free and sell from day one — 5 panels per email, custom domain, up to 1,000 services, fast support with live chat and all payment gateways included. Upgrade to Premium for unlimited panels and services, no watermark, IP/country blacklist and priority support.</p>
-        <div style={{ marginTop: 26 }}><PlanCards /></div>
-        <PlanComparison />
+        <div style={{ marginTop: 26 }}><PlanComparisonTable
+          freeCta={<Link className="btn btn-sm" href="/signup">Start free</Link>}
+          premiumCta={<Link className="btn btn-sm btn-primary" href="/signup">Start free, upgrade any time</Link>} /></div>
         <p style={{ marginTop: 20 }}><Link className="btn" href="/pricing">Full pricing</Link></p>
       </div></section>
 
@@ -479,43 +372,23 @@ export function Features() {
 
 export function Themes() {
   const [dark, setDark] = useState(false);
-  const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
-  const [picked, setPicked] = useState(THEMES[0]);
   return (<><Header /><main className="section"><div className="wrap-wide">
     <div className="spread">
       <div><span className="eyebrow">Themes</span>
-        <h1 style={{ fontSize: "2.5rem", marginTop: 12 }}>Layout themes, not colour swaps</h1>
-        <p className="muted" style={{ maxWidth: "64ch" }}>Each theme changes navigation structure, dashboard density, landing-page layout, typography and corners. Pick one in the wizard, switch any time in Admin → Design, preview on desktop and mobile.</p></div>
-      <div className="row">
-        <span className="device-toggle" role="group" aria-label="Preview device">
-          <button className={device === "desktop" ? "on" : ""} onClick={() => setDevice("desktop")}>Desktop</button>
-          <button className={device === "mobile" ? "on" : ""} onClick={() => setDevice("mobile")}>Mobile</button>
-        </span>
-        <button className="btn" onClick={() => setDark(!dark)}>{dark ? "Preview light" : "Preview dark"}</button>
-      </div>
+        <h1 style={{ fontSize: "2.5rem", marginTop: 12 }}>Four layout themes, not colour swaps</h1>
+        <p className="muted" style={{ maxWidth: "64ch" }}>Sidebar, icon rail, top bar or shop storefront — each theme changes navigation, landing page, typography, animation and decoration. It slides by itself; swipe or use the arrows. Pick one in the wizard, switch any time in Admin → Design.</p></div>
+      <button className="btn" onClick={() => setDark(!dark)}>{dark ? "Preview light" : "Preview dark"}</button>
     </div>
-    <div className="card" style={{ marginTop: 26 }}>
-      <div className="spread" style={{ marginBottom: 16 }}>
-        <div><strong style={{ fontSize: "1.2rem" }}>{picked.name}</strong>
-          <span className="muted small"> · {picked.layout} dashboard · {picked.landing} landing · {picked.density}</span></div>
-        <Link className="btn btn-primary btn-sm" href={`/signup?theme=${picked.slug}`}>Create panel with {picked.name}</Link>
-      </div>
-      {device === "mobile"
-        ? <div className="phone-frame"><ThemePreview theme={picked} dark={dark} /></div>
-        : <div className="theme-card"><ThemePreview theme={picked} dark={dark} /></div>}
+    <div style={{ marginTop: 26, maxWidth: 900, marginInline: "auto" }}>
+      <ThemeCarousel dark={dark}
+        cta={(t) => <Link className="btn btn-sm btn-primary" href={`/signup?theme=${t.slug}`}>Create panel with {t.name}</Link>} />
     </div>
-    <div className="grid grid-3" style={{ marginTop: 22 }}>
+    <div className="grid grid-2" style={{ marginTop: 26 }}>
       {THEMES.map((t) => (
-        <article key={t.slug} className="theme-card" style={picked.slug === t.slug ? { borderColor: "var(--accent)", borderWidth: 2 } : undefined}>
-          <ThemePreview theme={t} dark={dark} compact />
-          <div style={{ padding: 16 }}>
-            <div className="spread"><strong>{t.name}</strong><span className="chip">{t.layout}</span></div>
-            <p className="muted small" style={{ margin: "6px 0 12px" }}>{t.blurb}</p>
-            <div className="row">
-              <button className="btn btn-sm" onClick={() => setPicked(t)}>Preview</button>
-              <Link className="btn btn-sm btn-primary" href={`/signup?theme=${t.slug}`}>Use {t.name}</Link>
-            </div>
-          </div>
+        <article key={t.slug} className="card" style={{ padding: 16 }}>
+          <div className="spread"><strong>{t.name}</strong>
+            <span className="chip" style={{ background: t.accentSoft, color: t.accent, borderColor: "transparent" }}>{t.layoutLabel}</span></div>
+          <p className="muted small" style={{ margin: "6px 0 0" }}>{t.blurb} {t.density === "compact" ? "Compact spacing." : "Comfortable spacing."}</p>
         </article>
       ))}
     </div>
@@ -598,7 +471,9 @@ export function Pakistan() {
           </tbody></table></div>
         <p className="small muted" style={{ marginTop: 10 }}>We take no commission — the profit above is yours. Prices are in USD by default; you can show customers another currency at live rates.</p>
       </div>
-      <div style={{ marginTop: 26 }}><PlanCards /><PlanComparison /></div>
+      <div style={{ marginTop: 26 }}><PlanComparisonTable
+          freeCta={<Link className="btn btn-sm" href="/signup">Start free</Link>}
+          premiumCta={<Link className="btn btn-sm btn-primary" href="/signup">Start free, upgrade any time</Link>} /></div>
       <div className="grid grid-2" style={{ marginTop: 26, alignItems: "start" }}>
         <div className="card"><h2 style={{ fontSize: "1.25rem" }}>Built for phone owners</h2>
           <p className="muted" style={{ margin: 0 }}>Run everything from your phone: approve customer deposits, check orders, answer tickets and edit prices. Your customers get their own login and signup pages, drip-feed, mass orders and an API for resellers.</p></div>
@@ -619,8 +494,9 @@ export function Pricing() {
       Create and set up your panel free and sell from day one — <strong>no commission on either plan</strong>, no activation fee.
       Free includes 5 panels per email, a custom domain, up to 1,000 services, fast support with live chat and all payment gateways.
       Premium adds unlimited panels and services, no watermark, IP/country blacklist and priority support.</p>
-    <div style={{ marginTop: 26 }}><PlanCards /></div>
-    <PlanComparison />
+    <div style={{ marginTop: 26 }}><PlanComparisonTable
+          freeCta={<Link className="btn btn-sm" href="/signup">Start free</Link>}
+          premiumCta={<Link className="btn btn-sm btn-primary" href="/signup">Start free, upgrade any time</Link>} /></div>
     <div className="grid grid-3" style={{ marginTop: 22 }}>
       {[[Wallet, "Free means free", "Your panel is live the moment you create it. No trial, no activation top-up and no commission — connect a provider, add payment methods and start selling."],
         [BadgePercent, "No commission, ever", "Your customers pay you directly and you keep it all on both plans. Premium is a flat $0.99/30 days, not a cut of your orders."],

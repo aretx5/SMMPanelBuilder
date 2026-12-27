@@ -17,6 +17,7 @@ import { id, token, sha256, hashPassword, verifyPassword, newTotpSecret, verifyT
 import { createHmac, createHash, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { toMicro, fromMicro, formatDisplayMoney } from "@/lib/money";
 import { storageConfigured, storagePut, storageGet, storageDelete } from "@/lib/storage";
+import { resolveThemeSlug } from "@/lib/themes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -1568,7 +1569,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
             registration_enabled=$15,maintenance_mode=$16,maintenance_message=$17,timezone=$18,
             logo_url=$19,logo_text=$20,seo_title=$21,seo_description=$22,seo_keywords=$23,og_image_url=$24,favicon_url=$25,
             support_email=$26,markup_pct=$27 WHERE id=$14`,
-          [s(b.name).trim() || tenant.name, s(b.theme) || tenant.theme, /^#[0-9a-fA-F]{6}$/.test(s(b.accent)) ? s(b.accent) : tenant.accent,
+          [s(b.name).trim() || tenant.name, resolveThemeSlug(s(b.theme) || String(tenant.theme ?? "")), /^#[0-9a-fA-F]{6}$/.test(s(b.accent)) ? s(b.accent) : tenant.accent,
            s(b.announcement), s(b.paymentDetails), s(b.whatsapp), s(b.telegram), s(b.language) || tenant.language || "en",
            /^[A-Z]{3}$/.test(s(b.currency)) ? s(b.currency) : (tenant.currency || "USD"),
            Math.max(0, Number(b.minDeposit ?? tenant.min_deposit ?? 1) || 0),
@@ -1793,7 +1794,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
         }
         await query(`UPDATE tenants SET theme=$1,accent=$2,landing_layout=$3,logo_text=$4,hero_title=$5,hero_subtitle=$6,faq_json=$7,
           logo_url=$9,seo_title=$10,seo_description=$11,seo_keywords=$12,og_image_url=$13,favicon_url=$14 WHERE id=$8`,
-          [s(b.theme) || tenant.theme, /^#[0-9a-fA-F]{6}$/.test(s(b.accent)) ? s(b.accent) : tenant.accent,
+          [resolveThemeSlug(s(b.theme) || String(tenant.theme ?? "")), /^#[0-9a-fA-F]{6}$/.test(s(b.accent)) ? s(b.accent) : tenant.accent,
            landing, b.logoText === undefined ? s(tenant.logo_text) : s(b.logoText).trim().slice(0, 80),
            s(b.heroTitle).trim(), s(b.heroSubtitle).trim(), faqJson, tid,
            b.logoUrl === undefined ? s(tenant.logo_url) : s(b.logoUrl).slice(0,500),

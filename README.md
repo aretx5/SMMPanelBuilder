@@ -34,10 +34,14 @@ button loading states everywhere.
 
 ## Themes & tenant landing
 
-Six layout themes (sidebar / dark sidebar / top-bar / icon rail / compact /
-wide; density, typography, radius, sidebar colours; light+dark) and six landing
-layouts (classic, centred, shop, bold, minimal, price-first split). Picker with
-live desktop/mobile preview in wizard + Admin → Design, applies instantly.
+Four layout themes only — Harbour Classic (sidebar), Ledger Rail (icon rail),
+Violet Topbar (top bar), Rose Shop (shop storefront) — each with its own landing
+layout, typography, radius, animation style and SVG decoration (light+dark).
+Panels saved with a removed theme slug map to the nearest of the four. Six
+landing layouts remain selectable (classic, centred, shop, bold, minimal,
+price-first split). Auto-sliding carousel with mini landing-page previews on the
+home/themes pages, in the wizard and in Admin → Design. Free vs Premium is one
+phone-readable comparison table (pricing, home, billing).
 Landing: real services/prices, stats, why-us, payment methods, FAQ, login/signup,
 optional fast/guest order + child-panel offer, announcement, targeted pop-up,
 WhatsApp float, socials, GA/Pixel when saved, custom pages in footer.
