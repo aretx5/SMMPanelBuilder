@@ -472,18 +472,13 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
         ? await query("SELECT * FROM tenants WHERE owner_user_id=$1 ORDER BY created_at", [user.id]) : [];
       const panels = [];
       for (const panel of panelRows) {
-        const [today, checklist, wallet] = await Promise.all([
+        const [today, wallet] = await Promise.all([
           one(`SELECT count(*)::int AS orders, coalesce(sum(charge),0) AS revenue FROM orders
             WHERE tenant_id=$1 AND created_at >= date_trunc('day', now())`, [panel.id]),
-          one(`SELECT
-            (SELECT count(*)::int FROM providers WHERE tenant_id=$1 AND status='active') AS providers,
-            (SELECT count(*)::int FROM services WHERE tenant_id=$1 AND status='active') AS services,
-            (SELECT count(*)::int FROM payment_methods WHERE tenant_id=$1 AND status='active' AND details<>'') AS payment_methods,
-            (SELECT count(*)::int FROM users WHERE tenant_id=$1) AS customers`, [panel.id]),
           platformWalletState(panel),
         ]);
         panels.push({ ...publicTenant(panel), today_orders: today?.orders ?? 0, today_revenue: today?.revenue ?? "0",
-          checklist, wallet });
+          wallet });
       }
       const topups = panels.length
         ? strip(await query(`SELECT pt.*, t.name AS panel_name, t.slug AS panel_slug FROM platform_topups pt
@@ -1213,11 +1208,11 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
       case "o.tenant-plan": {
         const plan = await one("SELECT * FROM plans WHERE id=$1", [s(b.planId)]);
         if (!plan) throw new HttpError(404, "Plan not found.");
-        // Premium plan = premium with no expiry needed; any other plan
-        // clears premium_until so downgrading actually revokes premium.
+        // Premium is lifetime; any other plan clears the lifetime flag so
+        // downgrading actually revokes premium.
         const t = s(plan.id) === "premium"
-          ? await one("UPDATE tenants SET plan_id='premium' WHERE id=$1 RETURNING *", [s(b.tenantId)])
-          : await one("UPDATE tenants SET plan_id=$1,premium_until=NULL WHERE id=$2 RETURNING *", [plan.id, s(b.tenantId)]);
+          ? await one("UPDATE tenants SET plan_id='premium',premium_lifetime=true,premium_until=NULL WHERE id=$1 RETURNING *", [s(b.tenantId)])
+          : await one("UPDATE tenants SET plan_id=$1,premium_lifetime=false,premium_until=NULL WHERE id=$2 RETURNING *", [plan.id, s(b.tenantId)]);
         if (!t) throw new HttpError(404, "Panel not found.");
         // Unlimited comes from an active Premium panel, not this column:
         // keep the Free floor (5+) and clear any baked-in 9999 on downgrade.
@@ -1225,7 +1220,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           ELSE GREATEST(panel_limit,$2) END WHERE id=$3`,
           [PREMIUM_PANEL_LIMIT, FREE_PANEL_LIMIT, t.owner_user_id]);
         await audit(s(user.id), s(t.id), "tenant.plan", s(plan.id));
-        return { ok: true, planId: s(plan.id), isPremium: isPremium(t), premiumUntil: t.premium_until ?? null };
+        return { ok: true, planId: s(plan.id), isPremium: isPremium(t), premiumLifetime: isPremium(t) };
       }
       case "o.tenant-balance": {
         const amount = s(b.amount);
@@ -1738,8 +1733,8 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           `${result.kind} $${result.charged} -> ${result.sent} customers: ${s(b.title).trim()}`);
         return { ok: true, ...result,
           message: result.kind === "banner"
-            ? `Banner is live${result.expiresAt ? ` until ${result.expiresAt.slice(0, 10)}` : ""}. Charged $${result.charged.toFixed(2)}; wallet balance $${result.balance}.`
-            : `Announcement sent to ${result.sent} customers. Charged $${result.charged.toFixed(2)}; wallet balance $${result.balance}.` };
+            ? `Banner is live${result.expiresAt ? ` until ${result.expiresAt.slice(0, 10)}` : ""}. Charged $${result.charged.toFixed(2)}; wallet balance $${Number(result.balance).toFixed(2)}.`
+            : `Announcement sent to ${result.sent} customers. Charged $${result.charged.toFixed(2)}; wallet balance $${Number(result.balance).toFixed(2)}.` };
       }
       case "a.media-upload": {
         const dataUrl = s(b.dataUrl);
@@ -2117,7 +2112,7 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
             const enabling = await one(`SELECT count(*)::int AS c FROM services
               WHERE tenant_id=$1 AND id = ANY($2)`, [tid, ids]);
             if (Number(activeRow?.c ?? 0) + Number(enabling?.c ?? 0) > FREE_SERVICE_LIMIT)
-              throw new HttpError(403, `Free panels can have up to ${FREE_SERVICE_LIMIT} active services. Upgrade to Premium ($${PREMIUM_PRICE_USD}/30 days) for unlimited services.`);
+              throw new HttpError(403, `Free panels can have up to ${FREE_SERVICE_LIMIT} active services. Upgrade to Premium ($${PREMIUM_PRICE_USD} lifetime) for unlimited services.`);
           }
           const rows = await query("UPDATE services SET status=$1 WHERE tenant_id=$2 AND id = ANY($3) RETURNING id",
             [s(b.bulkAction) === "enable" ? "active" : "disabled", tid, ids]);
@@ -2297,20 +2292,22 @@ async function runAction(req: NextRequest, b: Record<string, unknown>): Promise<
           latestTicketMessageId: latestMsg?.id ?? null, latestTicketId: latestMsg?.ticket_id ?? null,
           latestTicketMessageAt: latestMsg?.created_at ?? null,
           platformBalance: s(fresh.platform_balance), balance: s(fresh.platform_balance),
-          isPremium: isPremium(fresh), premiumUntil: fresh.premium_until ?? null,
+          isPremium: isPremium(fresh), premiumLifetime: isPremium(fresh),
           announcementId: fresh.announcement_id ?? null,
           announcementExpiresAt: fresh.announcement_expires_at ?? null };
       }
       case "a.premium-buy": {
         if (permissions) throw new HttpError(403, "Only the panel owner can buy Premium.");
         const result = await buyPremium(tenant);
-        await audit(s(user.id), tid, "premium.buy", `$${result.charged} until ${result.premiumUntil}`);
+        await audit(s(user.id), tid, "premium.buy", result.alreadyPremium ? "already premium lifetime" : `$${result.charged} lifetime`);
         return { ok: true, ...result, isPremium: true,
-          message: `Premium active until ${result.premiumUntil.slice(0, 10)}. Charged $${result.charged.toFixed(2)}; wallet balance $${result.balance}.` };
+          message: result.alreadyPremium
+            ? "Premium Lifetime is already active on this panel — no charge, it never expires."
+            : `Premium Lifetime active forever. Charged $${result.charged.toFixed(2)} one-time; wallet balance $${Number(result.balance).toFixed(2)}.` };
       }
       case "a.ip-blacklist": {
         if (!isPremium(tenant))
-          throw new HttpError(403, `IP blacklist is a Premium feature. Upgrade to Premium ($${PREMIUM_PRICE_USD}/30 days) to block countries or IPs.`);
+          throw new HttpError(403, `IP blacklist is a Premium feature. Upgrade to Premium ($${PREMIUM_PRICE_USD} lifetime) to block countries or IPs.`);
         const rawList = Array.isArray(b.list) ? b.list : Array.isArray(b.blacklist) ? b.blacklist
           : s(b.list ?? b.blacklist).split(/[\n,]/);
         const list = parseIpBlacklist(rawList);

@@ -13,20 +13,20 @@ export const FREE_SERVICE_LIMIT = 1000;
 /** One email = 5 panels on Free; Premium (any panel) = unlimited panels. */
 export const FREE_PANEL_LIMIT = 5;
 export const PREMIUM_PANEL_LIMIT = 9999; // stored/displayed as "Unlimited"
-export const PREMIUM_PRICE_USD = 0.99; // per 30 days
-export const PREMIUM_DAYS = 30;
+export const PREMIUM_PRICE_USD = 0.99; // one-time, lifetime (never renews)
 export const ANNOUNCE_PRICES = { notification: 0.19, banner: 0.49, both: 0.68 } as const;
 export type AnnounceKind = keyof typeof ANNOUNCE_PRICES;
-/** Premium = plan_id 'premium' (owner-granted, no expiry) OR an unexpired
- *  premium_until bought with the platform wallet. Watermark removal, the
- *  service limit and IP blacklist derive from this. Own logo/logo text/
- *  favicon/share image are free for every panel (v12) — the watermark is
+/** Premium is LIFETIME: plan_id 'premium', the premium_lifetime flag, or
+ *  any legacy premium_until (bought under the old 30-day model) all mean
+ *  premium forever — there is no expiry and no renewal. Watermark removal,
+ *  the service limit and IP blacklist derive from this. Own logo/logo
+ *  text/favicon/share image are free for every panel — the watermark is
  *  the only premium branding gate. */
-export function isPremium(tenant: Row | null | undefined, now = new Date()): boolean {
+export function isPremium(tenant: Row | null | undefined): boolean {
   if (!tenant) return false;
   if (s(tenant.plan_id) === "premium") return true;
-  const until = tenant.premium_until ? new Date(s(tenant.premium_until)) : null;
-  return Boolean(until && !Number.isNaN(until.getTime()) && until > now);
+  if (tenant.premium_lifetime === true || tenant.premium_lifetime === 1 || tenant.premium_lifetime === "true") return true;
+  return Boolean(tenant.premium_until);
 }
 export function parseIpBlacklist(raw: unknown): string[] {
   let list: unknown = raw;
@@ -74,7 +74,7 @@ export async function assertServiceCapacity(tenant: Row, adding: number, q: Quer
   const row = (await q("SELECT count(*)::int AS c FROM services WHERE tenant_id=$1", [tenant.id]))[0];
   const current = Number(row?.c ?? 0);
   if (current + adding > FREE_SERVICE_LIMIT)
-    throw new HttpError(403, `Free panels can have up to ${FREE_SERVICE_LIMIT} services (you have ${current}). Upgrade to Premium ($${PREMIUM_PRICE_USD}/30 days) for unlimited services, or delete some services first.`);
+    throw new HttpError(403, `Free panels can have up to ${FREE_SERVICE_LIMIT} services (you have ${current}). Upgrade to Premium ($${PREMIUM_PRICE_USD} lifetime) for unlimited services, or delete some services first.`);
 }
 
 // ---- Service settings + custom registration fields (v5) ----
@@ -476,7 +476,7 @@ export const publicTenant = (t: Row) => ({
   // Expired paid banners stop showing everywhere (admin sets a new one via announce/settings).
   announcement: t.announcement_expires_at && new Date(s(t.announcement_expires_at)) <= new Date() ? "" : t.announcement,
   announcement_expires_at: t.announcement_expires_at ?? null, announcement_id: t.announcement_id ?? null,
-  is_premium: isPremium(t), premium_until: t.premium_until ?? null,
+  is_premium: isPremium(t), premium_lifetime: isPremium(t), premium_until: null,
   branding_enabled: true, premium_price_usd: PREMIUM_PRICE_USD, // v12: own branding is free; premium only removes the watermark
   service_limit: isPremium(t) ? null : FREE_SERVICE_LIMIT, free_service_limit: FREE_SERVICE_LIMIT,
   ip_blacklist: parseIpBlacklist(t.ip_blacklist_json),
@@ -606,16 +606,20 @@ export async function sendAnnouncement(tenant: Row, input: {
     return { announcementId, sent, charged, balance, kind, expiresAt };
   });
 }
-/** Buy/extend Premium: $0.99 per 30 days from the platform wallet. Extends
- *  from the later of now / current premium_until. Sets plan_id='premium'. */
-export async function buyPremium(tenant: Row): Promise<{ charged: number; balance: string; premiumUntil: string }> {
+/** Buy Premium LIFETIME: one-time $0.99 from the platform wallet, never
+ *  renews, never expires. Already-premium panels are not charged again. */
+export async function buyPremium(tenant: Row): Promise<{ charged: number; balance: string; premiumLifetime: true; alreadyPremium: boolean }> {
   return tx(async (q) => {
+    const fresh = (await q("SELECT * FROM tenants WHERE id=$1 FOR UPDATE", [tenant.id]))[0] ?? tenant;
+    if (isPremium(fresh)) {
+      await q("UPDATE tenants SET plan_id='premium', premium_lifetime=true, premium_until=NULL WHERE id=$1", [tenant.id]);
+      const bal = await platformWalletState(fresh, q);
+      return { charged: 0, balance: s(bal.balance), premiumLifetime: true as const, alreadyPremium: true };
+    }
     const { balance, charged } = await debitPlatformWallet(q, s(tenant.id), PREMIUM_PRICE_USD, "premium",
-      `premium:${id()}`, `Premium ${PREMIUM_DAYS} days`);
-    const rows = await q(`UPDATE tenants SET plan_id='premium',
-        premium_until=GREATEST(now(), coalesce(premium_until, now())) + ($1 || ' days')::interval
-      WHERE id=$2 RETURNING premium_until`, [PREMIUM_DAYS, tenant.id]);
-    return { charged, balance, premiumUntil: s(rows[0]?.premium_until) };
+      `premium:${id()}`, "Premium lifetime (one-time)");
+    await q("UPDATE tenants SET plan_id='premium', premium_lifetime=true, premium_until=NULL WHERE id=$1", [tenant.id]);
+    return { charged, balance, premiumLifetime: true as const, alreadyPremium: false };
   });
 }
 
@@ -669,14 +673,14 @@ export async function createPanel(user: Row, input: Record<string, unknown>): Pr
   if (name.length < 2) throw new HttpError(400, "Give your panel a name.");
   const avail = await slugAvailable(slug);
   if (!avail.available) throw new HttpError(400, avail.reason || "Subdomain unavailable.");
-  const owned = await query("SELECT plan_id,premium_until FROM tenants WHERE owner_user_id=$1", [user.id]);
+  const owned = await query("SELECT plan_id,premium_lifetime,premium_until FROM tenants WHERE owner_user_id=$1", [user.id]);
   // Free = 5 panels per email (owner-raised limits above 5 still honoured);
   // any active Premium panel on the account = unlimited panels.
   const unlimited = s(user.role) === "owner" || Number(user.panel_limit ?? 0) >= PREMIUM_PANEL_LIMIT
     || owned.some((t) => isPremium(t));
   const limit = Math.max(FREE_PANEL_LIMIT, Number(user.panel_limit ?? FREE_PANEL_LIMIT) || FREE_PANEL_LIMIT);
   if (!unlimited && owned.length >= limit)
-    throw new HttpError(403, `Free plan allows ${limit} panels per email (you have ${owned.length}). Upgrade any panel to Premium ($${PREMIUM_PRICE_USD}/30 days) for unlimited panels.`);
+    throw new HttpError(403, `Free plan allows ${limit} panels per email (you have ${owned.length}). Upgrade any panel to Premium ($${PREMIUM_PRICE_USD} lifetime) for unlimited panels.`);
   const tenantId = id();
   const theme = themeBySlug(s(input.theme) || "harbour");
   const accent = /^#[0-9a-fA-F]{6}$/.test(s(input.accent)) ? s(input.accent) : theme.accent;

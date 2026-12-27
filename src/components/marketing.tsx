@@ -25,7 +25,20 @@ const FEATURES = [
 ] as const;
 
 const PF6_SOCIALS = ["Instagram", "TikTok", "YouTube", "Telegram", "Facebook", "WhatsApp", "X / Twitter", "Spotify", "Discord", "Twitch", "Snapchat", "LinkedIn"];
-const PF6_PAYMENTS = ["Visa", "Mastercard", "PayPal", "Stripe", "Bank transfer", "USDT", "Bitcoin", "Binance Pay", "Wise", "Skrill", "Neteller", "Payeer", "Perfect Money", "Razorpay", "Paystack", "Flutterwave", "Mercado Pago", "Coinbase Commerce", "NOWPayments", "Cash App", "Venmo", "Zelle", "UPI", "bKash"];
+/** Official payment logos (local files, same set the panel uses) shown as a
+ *  one-line auto-sliding marquee — never text chips. */
+const PF6_PAYMENT_LOGOS: [string, string][] = [
+  ["visa", "Visa"], ["mastercard", "Mastercard"], ["paypal", "PayPal"], ["stripe", "Stripe"],
+  ["bank", "Bank transfer"], ["usdt", "USDT"], ["btc", "Bitcoin"], ["binance", "Binance Pay"],
+  ["wise", "Wise"], ["skrill", "Skrill"], ["payeer", "Payeer"], ["perfectmoney", "Perfect Money"],
+  ["razorpay", "Razorpay"], ["paystack", "Paystack"], ["flutterwave", "Flutterwave"],
+  ["mercadopago", "Mercado Pago"], ["nowpayments", "NOWPayments"], ["cashapp", "Cash App"],
+  ["upi_gateway", "UPI"], ["bkash", "bKash"], ["easypaisa", "easypaisa"], ["jazzcash", "JazzCash"],
+  ["cryptomus", "Cryptomus"], ["moonpay", "MoonPay"], ["coingate", "CoinGate"],
+  ["cashfree", "Cashfree"], ["phonepe", "PhonePe"], ["paytm", "Paytm"], ["square", "Square"],
+  ["paddle", "Paddle"], ["mollie", "Mollie"], ["xendit", "Xendit"], ["midtrans", "Midtrans"],
+  ["sslcommerz", "SSLCommerz"],
+];
 
 /** Custom-domain entry: real availability check against connected panels,
  *  then a guided path to create a panel / attach the domain. Free plan too. */
@@ -159,7 +172,7 @@ export function Home() {
             <li><Check size={16} aria-hidden /> Free forever, no commission</li>
             <li><Check size={16} aria-hidden /> 5 panels per email, custom domain included</li>
             <li><Check size={16} aria-hidden /> Up to 1,000 services free</li>
-            <li><Check size={16} aria-hidden /> Premium $0.99/30 days: unlimited panels</li>
+            <li><Check size={16} aria-hidden /> Premium $0.99 lifetime: unlimited panels</li>
           </ul>
           <div className="pf6-hero-bigstats">
             {[[String(THEMES.length), "Layout themes, light + dark"],
@@ -253,8 +266,15 @@ export function Home() {
         </div>
         <div className="pf6-pay-card" aria-label="Payment methods you can enable">
           <div className="pf6-pay-head"><CreditCard size={20} aria-hidden /><strong>Enable what your customers use</strong><span className="pf6-chip pf6-chip-ok">20+</span></div>
-          <div className="pf6-pay-chips">
-            {PF6_PAYMENTS.map((x) => <span key={x} className="pf6-pay-chip">{x}</span>)}
+          <div className="pay-marquee" role="img"
+            aria-label={`Payment methods: ${PF6_PAYMENT_LOGOS.map(([, label]) => label).join(", ")}`}>
+            <div className="pay-marquee-track">
+              {[...PF6_PAYMENT_LOGOS, ...PF6_PAYMENT_LOGOS].map(([key, label], i) => (
+                <span key={`${key}-${i}`} className="pay-marquee-item" title={label} aria-hidden={i >= PF6_PAYMENT_LOGOS.length}>
+                  <img src={`/gateways/${key}.svg`} alt="" loading="lazy" />
+                </span>
+              ))}
+            </div>
           </div>
           <p className="small muted" style={{ margin: 0 }}>Availability depends on your own merchant accounts and country. Manual methods need your approval of payment proof; gateway methods credit automatically.</p>
         </div>
@@ -291,7 +311,7 @@ export function Home() {
       {/* ---------- Pricing ---------- */}
       <section className="section"><div className="wrap-wide">
         <span className="eyebrow">Honest pricing</span>
-        <h2 style={{ marginTop: 14 }}>Free forever. Premium $0.99/30 days. No commission.</h2>
+        <h2 style={{ marginTop: 14 }}>Free forever. Premium $0.99 lifetime. No commission.</h2>
         <p className="sub" style={{ maxWidth: "66ch" }}>Create free and sell from day one — 5 panels per email, custom domain, up to 1,000 services, fast support with live chat and all payment gateways included. Upgrade to Premium for unlimited panels and services, no watermark, IP/country blacklist and priority support.</p>
         <div style={{ marginTop: 26 }}><PlanComparisonTable
           freeCta={<Link className="btn btn-sm" href="/signup">Start free</Link>}
@@ -313,7 +333,7 @@ export function Home() {
       <section className="pf6-final-cta"><div className="wrap pf6-final-in">
         <span className="pf6-eyebrow"><Gauge size={14} aria-hidden /> Free to start · Live in minutes</span>
         <h2>Your panel could be live before dinner.</h2>
-        <p>Free forever with no commission — Premium is only $0.99/30 days. Create your account, publish your panel, and share your link.</p>
+        <p>Free forever with no commission — Premium is only $0.99 lifetime. Create your account, publish your panel, and share your link.</p>
         <div className="pf6-cta-row pf6-cta-center">
           <Link className="pf6-btn pf6-btn-primary pf6-btn-lg" href="/signup">Start now <ArrowRight size={18} aria-hidden /></Link>
           <Link className="pf6-btn pf6-btn-ghost pf6-btn-lg" href="/panel/demo">View demo</Link>
@@ -327,7 +347,7 @@ export function Home() {
 export function Features() {
   const groups: [string, string[]][] = [
     ["Selling", ["New order with live server-priced total and per-user discounts", "Mass order (service|link|quantity per line)", "Drip-feed & subscriptions with runs and intervals", "Fast/guest order on the landing page when enabled", "Favourites, affiliate referrals and child-panel purchase", "Refill/cancel toggles per service, order log timeline"]],
-    ["Money", ["Free forever — no commission, no activation fee", "Premium $0.99/30 days: unlimited panels + services, no watermark", "Custom domain included on Free and Premium (5 free panels per email)", "All payment gateways: bank, card, PayPal, crypto + Stripe/NOWPayments", "Per-method fee, bonus, min/max and countries", "Promocodes: balance or deposit bonus with full rules", "Wallet ledger, statistics and CSV exports"]],
+    ["Money", ["Free forever — no commission, no activation fee", "Premium $0.99 lifetime: unlimited panels + services, no watermark", "Custom domain included on Free and Premium (5 free panels per email)", "All payment gateways: bank, card, PayPal, crypto + Stripe/NOWPayments", "Per-method fee, bonus, min/max and countries", "Promocodes: balance or deposit bonus with full rules", "Wallet ledger, statistics and CSV exports"]],
     ["Management", ["Users, Orders, Services, Support, Statistics, Top Providers", "Setup: General, Providers, Payment Methods, Design, Managers, Language", "Support & FAQ, Integrations, Notifications, Pop-ups, Pages", "Orders: resend, change provider, partial/cancel refund with reason", "Services: profit calculator, category reorder, bulk edit, price-rise warning", "Providers: priority, low-balance alerts, API error log"]],
     ["Growth & trust", ["Child panels you sell to your customers", "Managers with server-enforced permissions and audit log", "Login-as-user / login-as-tenant with banner and audit", "2FA authenticator for customers", "PWA installable panel with offline shell", "Tenant isolation: same email can join different panels"]],
   ];
@@ -448,7 +468,7 @@ export function Pakistan() {
     <section className="section"><div className="wrap-wide">
       <p className="eyebrow">SMM panel in Pakistan</p>
       <h1 style={{ fontSize: "2.4rem", marginTop: 14, maxWidth: "22ch" }}>Start your own SMM panel in Pakistan — Secure payments ready</h1>
-      <p className="sub" style={{ maxWidth: "66ch" }}>Create your panel free, connect a provider, and sell Instagram, TikTok and YouTube services to customers worldwide. Free forever with no commission: 5 panels per email, custom domain, up to 1,000 services, fast support with live chat and all payment gateways. Premium is only $0.99/30 days for unlimited panels and services, no watermark.</p>
+      <p className="sub" style={{ maxWidth: "66ch" }}>Create your panel free, connect a provider, and sell Instagram, TikTok and YouTube services to customers worldwide. Free forever with no commission: 5 panels per email, custom domain, up to 1,000 services, fast support with live chat and all payment gateways. Premium is only $0.99 lifetime for unlimited panels and services, no watermark.</p>
       <div className="row" style={{ marginTop: 20 }}>
         <Link className="btn btn-primary btn-lg" href="/signup">Create free panel</Link>
         <Link className="btn btn-lg" href="/panel/demo">View demo panel</Link>
@@ -479,7 +499,7 @@ export function Pakistan() {
           <p className="muted" style={{ margin: 0 }}>Run everything from your phone: approve customer deposits, check orders, answer tickets and edit prices. Your customers get their own login and signup pages, drip-feed, mass orders and an API for resellers.</p></div>
         <div className="card"><h2 style={{ fontSize: "1.25rem" }}>Questions</h2>
           <p className="muted"><strong>Do I need a domain?</strong> No — start on your panel link, or attach your own custom domain any time, free on both plans.</p>
-          <p className="muted"><strong>Is there an activation fee?</strong> No. The Free plan is free forever with no commission. Premium ($0.99/30 days) removes the watermark and unlocks unlimited panels and services, IP/country blacklist and priority support. Custom domain is already included free.</p>
+          <p className="muted"><strong>Is there an activation fee?</strong> No. The Free plan is free forever with no commission. Premium ($0.99 lifetime) removes the watermark and unlocks unlimited panels and services, IP/country blacklist and priority support. Custom domain is already included free.</p>
           <p className="muted" style={{ margin: 0 }}><strong>Can I sell child panels?</strong> Yes — sell ready sub-panels with your catalogue copied at your markup.</p></div>
       </div>
     </div></section>
@@ -489,7 +509,7 @@ export function Pakistan() {
 export function Pricing() {
   return (<><Header /><main className="section"><div className="wrap-wide">
     <span className="eyebrow">Pricing</span>
-    <h1 style={{ fontSize: "2.5rem", marginTop: 12 }}>Free forever. Premium $0.99/30 days.</h1>
+    <h1 style={{ fontSize: "2.5rem", marginTop: 12 }}>Free forever. Premium $0.99 lifetime.</h1>
     <p className="muted" style={{ maxWidth: "66ch", fontSize: "1.05rem" }}>
       Create and set up your panel free and sell from day one — <strong>no commission on either plan</strong>, no activation fee.
       Free includes 5 panels per email, a custom domain, up to 1,000 services, fast support with live chat and all payment gateways.
@@ -499,7 +519,7 @@ export function Pricing() {
           premiumCta={<Link className="btn btn-sm btn-primary" href="/signup">Start free, upgrade any time</Link>} /></div>
     <div className="grid grid-3" style={{ marginTop: 22 }}>
       {[[Wallet, "Free means free", "Your panel is live the moment you create it. No trial, no activation top-up and no commission — connect a provider, add payment methods and start selling."],
-        [BadgePercent, "No commission, ever", "Your customers pay you directly and you keep it all on both plans. Premium is a flat $0.99/30 days, not a cut of your orders."],
+        [BadgePercent, "No commission, ever", "Your customers pay you directly and you keep it all on both plans. Premium is a one-time $0.99 lifetime payment, not a cut of your orders."],
         [ShieldCheck, "No lock-in", "Export transaction history as CSV any time. Upgrade to Premium or stay on Free forever — your customers, orders and data stay yours."]].map(([Icon, t, b]) => (
         <article key={String(t)} className="card"><span className="feature-ic"><Icon size={20} aria-hidden /></span>
           <h3 style={{ margin: "12px 0 6px", fontSize: "1.12rem" }}>{String(t)}</h3>
@@ -521,7 +541,7 @@ const FAQS: [string, string][] = [
   ["Where do services come from?", "You connect your own SMM provider with its API URL and key, then import its services with your markup. You can also sell custom services you deliver yourself, like logo design or editing."],
   ["How do my customers pay me?", "Money goes to you directly. Add your own methods in Admin → Payment Methods (none are pre-added) and approve proof, or paste your own Stripe, PayPal or NOWPayments keys for gateway checkout with verified-webhook credit. Balance credits exactly once, with fee/bonus/promo rules you set."],
   ["What does the free plan cost?", "Nothing — Free is free forever with no commission. One email gets 5 panels, each with a custom domain, up to 1,000 services, fast support with live chat, all payment gateways + manual methods, announcements, drip-feed, promocodes and the reseller API. Free panels include your own logo and favicon and show a small “Built on SmmBuild” watermark."],
-  ["What does Premium add?", "Premium is $0.99/30 days: unlimited panels, unlimited services, custom domain, no watermark, IP/country blacklist and priority support + live chat. Still no commission. Optional add-ons: Banner $0.49 and Notification $0.19."],
+  ["What does Premium add?", "Premium is $0.99 lifetime: unlimited panels, unlimited services, custom domain, no watermark, IP/country blacklist and priority support + live chat. Still no commission. Optional add-ons: Banner $0.49 and Notification $0.19."],
   ["Is my panel on a subdomain or a link?", "Today your panel opens on a link: smm-panel-builder.vercel.app/panel/yourname. When the platform owner attaches a domain, the same panel also opens on yourname subdomain with no change from you. You can also connect your own custom domain on Free or Premium."],
   ["Can I use my own domain?", "Yes — custom domain is included on the Free plan and on Premium. Check it on the home page, add it in Admin → Domain, paste the exact DNS records we show, and press Verify. We check the real DNS records before marking it verified."],
   ["What is drip-feed?", "An order split into runs over time — for example 10,000 views in 10 runs of 1,000 every hour. Each run is charged when it starts; you can pause or cancel any time, and it pauses itself if balance runs out."],
@@ -581,7 +601,7 @@ key=YOUR_KEY&action=cancel&order=ORDER_ID`}</pre>
         <li>Balances are stored in USD; other currencies are display conversions at live rates.</li>
         <li>Every balance change writes a ledger entry with before/after amounts.</li>
         <li>Refunds and payment credits happen exactly once, even on double-clicks.</li>
-        <li>Neither plan takes commission: Free is free forever (5 panels per email, custom domain, up to 1,000 services, watermark shown) and Premium is $0.99/30 days (unlimited panels and services, custom domain, no watermark, IP/country blacklist, priority support). Drip-feed runs charge when each run starts. Child-panel catalogue copies parent prices + markup; child fulfilment is manual unless the child connects a provider.</li>
+        <li>Neither plan takes commission: Free is free forever (5 panels per email, custom domain, up to 1,000 services, watermark shown) and Premium is $0.99 lifetime (unlimited panels and services, custom domain, no watermark, IP/country blacklist, priority support). Drip-feed runs charge when each run starts. Child-panel catalogue copies parent prices + markup; child fulfilment is manual unless the child connects a provider.</li>
       </ul></section>
   </div></main><Footer /></>);
 }
@@ -624,7 +644,7 @@ export function Contact() {
 const LEGAL: Record<string, { title: string; body: string[] }> = {
   terms: { title: "Terms of service", body: [
     "PanelForge provides software to create and run an SMM panel. You are responsible for the services you sell, the providers you connect, and complying with the terms of the social platforms your services relate to.",
-    "The Free plan is free forever and neither plan takes commission on your orders. Premium is $0.99/30 days and renews until cancelled; panels may be suspended for non-payment after a grace period, fraud, or abuse. Free panels display a “Built on SmmBuild” watermark.",
+    "The Free plan is free forever and neither plan takes commission on your orders. Premium is a one-time $0.99 lifetime payment that never renews and never expires; panels may be suspended for non-payment after a grace period, fraud, or abuse. Free panels display a “Built on SmmBuild” watermark.",
     "The platform owner may access tenant panels for support, abuse investigation and legal compliance. Such access is logged in an audit trail. Passwords are hashed and can never be viewed, only reset.",
     "Do not sell illegal services, impersonate brands, or use the platform for spam that breaks the law in your country. Panels that do may be suspended with an appeal ticket."] },
   privacy: { title: "Privacy policy", body: [
@@ -635,7 +655,7 @@ const LEGAL: Record<string, { title: string; body: string[] }> = {
   refund: { title: "Refund policy", body: [
     "Customer balances: if an order is canceled or partially delivered, the undelivered amount returns to the customer wallet automatically, exactly once. Drip-feed runs that have not started are never charged.",
     "Deposits that were approved in error can be reversed by the panel admin with a ledger reason. Unused balance withdrawal is arranged with your panel admin, since payments go directly to them.",
-    "Platform plans: the Premium monthly fee ($0.99) is refundable within 7 days if the panel made no completed sales in that period."] },
+    "Platform plans: the one-time Premium lifetime fee ($0.99) is refundable within 7 days if the panel made no completed sales in that period."] },
 };
 export function Legal({ doc }: { doc: string }) {
   const page = LEGAL[doc] ?? LEGAL.terms;

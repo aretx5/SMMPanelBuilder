@@ -141,7 +141,7 @@ export const GATEWAY_LOGO_URLS: Record<string, string> = Object.fromEntries(
    "jazzcash", "payfast", "cryptomus", "nowpayments", "moonpay", "coingate",
    "cashfree", "flutterwave", "paystack", "mercadopago", "phonepe", "paytm",
    "upi_gateway", "perfectmoney", "square", "paddle", "mollie", "xendit",
-   "midtrans", "sslcommerz", "bkash", "wallet"]
+   "midtrans", "sslcommerz", "bkash", "wallet", "payeer"]
     .map((k) => [k, `/gateways/${k}.svg`]));
 GATEWAY_LOGO_URLS.crypto_gateway = GATEWAY_LOGO_URLS.nowpayments;
 GATEWAY_LOGO_URLS.binance_pay = GATEWAY_LOGO_URLS.binance;
@@ -256,7 +256,7 @@ export function Header() {
       { label: "Demo panel", href: "/panel/demo", icon: <Store size={19} aria-hidden />, hint: "See a live panel" },
     ] },
     { title: "Pricing & help", items: [
-      { label: "Pricing", href: "/pricing", icon: <Wallet size={19} aria-hidden />, hint: "Free forever · Premium $0.99" },
+      { label: "Pricing", href: "/pricing", icon: <Wallet size={19} aria-hidden />, hint: "Free forever · Premium $0.99 lifetime" },
       { label: "Docs", href: "/docs", icon: <BookOpen size={19} aria-hidden />, hint: "Launch checklist & API" },
       { label: "FAQ", href: "/faq", icon: <CircleHelp size={19} aria-hidden />, hint: "Questions, answered plainly" },
       { label: "Contact", href: "/contact", icon: <Mail size={19} aria-hidden />, hint: "Talk to a human" },
@@ -353,7 +353,7 @@ export function Footer() {
         </div>
       </div>
       <div className="wrap-wide pf-foot-bottom">
-        <span>© 2026 PanelForge · Premium $0.99/30 days</span>
+        <span>© 2026 PanelForge · Premium $0.99 lifetime — one-time, never renews</span>
         <span className="pf-foot-bottom-links">
           <Link href="/pricing">Free vs Premium</Link>
           <Link href="/legal/refund">Refunds</Link>
@@ -631,7 +631,7 @@ export function ThemeCarousel({ selected, onSelect, name = "Your Panel", dark = 
 /** ONE Free vs Premium comparison table. Short values + check icons so it
     stays readable at 360px: feature column widest, small text, no squeeze. */
 const PLAN_ROWS: [string, string, string][] = [
-  ["Price", "Free forever", "$0.99 / 30 days"],
+  ["Price", "Free forever", "$0.99 lifetime"],
   ["Panels per email", "5", "Unlimited"],
   ["Services per panel", "1,000", "Unlimited"],
   ["Commission", "None", "None"],
@@ -703,7 +703,7 @@ export function Shell({ title, subtitle, nav, tab, setTab, children, headerRight
           <span key={n.key} style={{ display: "contents" }}>
             {head && <span className="side-head">{head}</span>}
             <button className={`side-link ${tab === n.key ? "active" : ""}`} onClick={() => go(n.key)} aria-current={tab === n.key ? "page" : undefined}>
-              <span className="side-ic" style={{ background: navColor(i) + "1c", color: navColor(i) }}>{n.icon}</span><span className="side-label">{n.label}</span>{Boolean(n.badge) && <span className="chip chip-warn" style={{ marginInlineStart: "auto" }}>{n.badge}</span>}
+              <span className="side-ic" style={{ background: navColor(i) + "14", color: navColor(i), border: `1px solid ${navColor(i)}26` }}>{n.icon}</span><span className="side-label">{n.label}</span>{Boolean(n.badge) && <span className="chip chip-warn" style={{ marginInlineStart: "auto" }}>{n.badge}</span>}
             </button>
           </span>
         );

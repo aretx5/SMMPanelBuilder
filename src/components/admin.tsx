@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Paperclip, LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, Images, Upload, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2, Lock, Crown, Gift, Flame, Percent, Check } from "lucide-react";
-import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, ThemeCarousel, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, askConfirm, notify, SubHead, SettingRow, SwitchRow, DisplayCurrencyProvider, useDisplayCurrency, FundsSheet, MoneyInput, SearchField, CopyField, type R } from "./ui";
+import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, ThemeCarousel, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, askConfirm, notify, SubHead, SettingRow, SwitchRow, DisplayCurrencyProvider, useDisplayCurrency, FundsSheet, MoneyInput, SearchField, CopyField, ActionMenu, type R } from "./ui";
 import { formatDisplayMoney } from "@/lib/money";
 /** Provider balances are in the provider's own currency — never convert them. */
 const providerMoney = (balance: unknown, currency: unknown) =>
@@ -133,25 +133,25 @@ function parseJsonish<T>(v: unknown, fallback: T): T {
 }
 const slugify = (v: string) => v.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
-/** Premium = tenant.is_premium (and premium_until not in the past). */
+/** Premium is lifetime — no expiry, no renewal. */
 function isPremiumTenant(t: R): boolean {
-  const flag = t?.is_premium === true || t?.is_premium === 1 || t?.is_premium === "true";
-  if (!flag) return false;
-  if (t?.premium_until && new Date(String(t.premium_until)).getTime() <= Date.now()) return false;
-  return true;
+  return t?.is_premium === true || t?.is_premium === 1 || t?.is_premium === "true"
+    || t?.premium_lifetime === true || t?.premium_lifetime === "true";
 }
 const PREMIUM_PRICE = 0.99;
 function PremiumUpgradeBtn({ data, run, err, label }: { data: R; run: Run; err: (e: unknown) => void; label?: string }) {
   const [busy, setBusy] = useState(false);
   const balance = Number(data.tenant.platform_balance ?? 0);
   const premium = isPremiumTenant(data.tenant);
+  if (premium) return (<span className="chip chip-ok" style={{ padding: "8px 14px", fontWeight: 800 }}>
+    <Crown size={15} aria-hidden /> Premium Lifetime active — never expires</span>);
   return (<span style={{ display: "grid", gap: 6, justifyItems: "start" }}>
     <BusyBtn busy={busy} busyLabel="Processing Request" onClick={async () => {
-      if (!(await askConfirm(`Buy Premium for $0.99 / 30 days? It is charged from your platform wallet (balance ${money(balance)}).`))) return;
+      if (!(await askConfirm(`Buy Premium Lifetime for a one-time $0.99? It never expires and never renews. It is charged from your platform wallet (balance ${money(balance)}).`))) return;
       setBusy(true);
-      try { await run({ action: "a.premium-buy" }, "Premium is active for 30 days."); }
+      try { await run({ action: "a.premium-buy" }, "Premium Lifetime is active forever."); }
       catch (ex) { err(ex); } finally { setBusy(false); }
-    }}><Crown size={16} aria-hidden /> {label ?? (premium ? "Renew Premium — $0.99 / 30 days" : "Upgrade to Premium — $0.99 / 30 days")}</BusyBtn>
+    }}><Crown size={16} aria-hidden /> {label ?? (premium ? "Premium Lifetime active" : "Upgrade to Premium — $0.99 lifetime")}</BusyBtn>
     {balance < PREMIUM_PRICE && <span className="small" style={{ color: "var(--red)", fontWeight: 700 }}>
       Platform wallet balance {money(balance)} is below $0.99 — top up in Profile / Wallet first.</span>}
   </span>);
@@ -164,7 +164,7 @@ function PremiumLock({ data, run, err, title, children }: {
   return (<div style={{ display: "grid", gap: 12 }}>
     <div className="toast" style={{ margin: 0, display: "grid", gap: 8 }}>
       <strong className="row" style={{ gap: 8 }}><Lock size={16} aria-hidden /> {title} is a Premium feature</strong>
-      <span className="small muted">Upgrade to use this — $0.99 / 30 days from your platform wallet.</span>
+      <span className="small muted">Upgrade to use this — one-time $0.99 lifetime from your platform wallet, never renews.</span>
       <PremiumUpgradeBtn data={data} run={run} err={err} />
     </div>
     <fieldset disabled aria-disabled style={{ border: 0, margin: 0, padding: 0, opacity: 0.55 }}>{children}</fieldset>
@@ -190,12 +190,12 @@ function PlanComparison({ data, run, err }: { data: R; run: Run; err: (e: unknow
   return (<section style={{ display: "grid", gap: 12 }}>
     <div className="spread"><h3 style={{ fontSize: "1.2rem" }}>Free vs Premium</h3>
       <span className="chip">{premium
-        ? `Premium${data.tenant.premium_until ? ` until ${dateStr(data.tenant.premium_until)}` : ""}` : "Free plan"}</span></div>
+        ? "Premium Lifetime" : "Free plan"}</span></div>
     <div className="grid grid-2">
       {card("Free", "$0", FREE_FEATURES, !premium)}
-      {card("Premium", "$0.99 / 30 days", PREMIUM_FEATURES, premium)}
+      {card("Premium", "$0.99 lifetime", PREMIUM_FEATURES, premium)}
     </div>
-    <PremiumUpgradeBtn data={data} run={run} err={err} label={premium ? "Renew Premium — $0.99 / 30 days" : "Buy Premium — $0.99 / 30 days"} />
+    <PremiumUpgradeBtn data={data} run={run} err={err} label={premium ? undefined : "Buy Premium Lifetime — $0.99 one-time"} />
     <p className="small muted" style={{ margin: 0 }}>Charged from your platform wallet. The wallet only pays for Premium and announcements — there is no commission on orders.</p>
   </section>);
 }
@@ -220,7 +220,7 @@ function WatermarkRow({ data, go }: { data: R; go: (t: string) => void }) {
 }
 function PlansPage({ data, run, err, go }: { data: R; run: Run; err: (e: unknown) => void; go: (t: string) => void }) {
   return (<div style={{ display: "grid", gap: 16 }}>
-    <PageHead title="Plans" desc="Free: 5 panels per email, custom domain, up to 1,000 services. Premium ($0.99/30 days): unlimited panels and services, no watermark, IP / country blacklist, priority support. Your logo and favicon are free on every plan." />
+    <PageHead title="Plans" desc="Free: 5 panels per email, custom domain, up to 1,000 services. Premium ($0.99 lifetime): unlimited panels and services, no watermark, IP / country blacklist, priority support. Your logo and favicon are free on every plan." />
     <div className="card"><PlanComparison data={data} run={run} err={err} /></div>
     <div className="card spread" style={{ flexWrap: "wrap", gap: 12 }}>
       <div><div className="small muted">Platform wallet balance</div>
@@ -438,27 +438,6 @@ function Dashboard({ data, go }: { data: R; go: (t: string) => void }) {
         </div>
         <CopyBtn text={data.tenant.base_domain || data.tenant.custom_domain ? `https://${data.tenant.address}` : `${typeof location !== "undefined" ? location.origin : ""}/panel/${data.tenant.slug}`} label="Copy panel link" />
       </div>
-    </div>
-    <div className="card">
-      <h2 style={{ fontSize: "1.2rem", marginBottom: 10 }}>Setup checklist</h2>
-      <div className="grid grid-3">
-        {[
-          [(data.providers ?? []).some((x: R) => x.status === "active"), "Connect provider", "providers"],
-          [(data.services ?? []).some((x: R) => x.status === "active"), "Add/import services", "services"],
-          [(data.paymentMethods ?? []).some((x: R) => x.status === "active" && (x.details || x.gateway !== "manual")), "Payment method details", "payments"],
-          [Boolean(data.tenant.whatsapp || data.tenant.telegram), "WhatsApp/Telegram", "integrations"],
-          [Boolean(data.tenant.custom_domain), "Custom domain (optional)", "domain"],
-        ].map(([done, label, tab]) => (
-          <button key={String(label)} className="card card-flat" style={{ padding: 14, textAlign: "start", cursor: "pointer" }}
-            onClick={() => go(String(tab))}>
-            <strong>{done ? "✓" : "○"} {String(label)}</strong>
-            <span className="small muted" style={{ display: "block" }}>{done ? "Done" : "Tap to finish"}</span>
-          </button>
-        ))}
-      </div>
-      {data.wallet?.lowBalance && <p className="small" style={{ marginTop: 12, color: "var(--red)", fontWeight: 700 }}>
-        Platform wallet is low — top up in Profile / Wallet.
-      </p>}
     </div>
     <div className="row">
       <button className="btn btn-primary" onClick={() => go("payments")}>Review payments ({st.pending_payments ?? 0})</button>
@@ -1203,31 +1182,38 @@ function Services({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
       </form></AddGate>} />
       <Collapsible title="Categories" summary={`${(data.categories ?? []).length} categories`}>
         <form onSubmit={async (e) => { e.preventDefault(); if (await act({ action: "a.category-add", name: catName }, "Category added.")) setCatName(""); }}>
-          <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
-            {(data.categories ?? []).map((c: R, i: number) => (
-              <div key={c.id} className="spread">
-                <span className="row" style={{ gap: 8, minWidth: 0 }}>
-                  <input type="checkbox" aria-label={`Select category ${c.name}`} checked={selectedCats.includes(c.id)}
-                    onChange={() => setSelectedCats(selectedCats.includes(c.id) ? selectedCats.filter((x) => x !== c.id) : [...selectedCats, c.id])} />
-                  {c.icon_url ? <img src={c.icon_url} alt="" style={{ width: 26, height: 26, objectFit: "contain", borderRadius: 7 }} /> : null}
-                  <span className="chip">{c.name} · {(data.services ?? []).filter((x: R) => x.category_id === c.id).length} services</span>
-                  <ImageUpload slug={data.tenant.slug} kind="icon" label="Icon" value=""
-                    onChange={(url) => { if (url) void act({ action: "a.category-icon", categoryId: c.id, iconUrl: url }, "Category icon saved."); }} />
+          <div className="cat-list">
+            {(data.categories ?? []).map((c: R, i: number) => {
+              const count = (data.services ?? []).filter((x: R) => x.category_id === c.id).length;
+              const move = (dir: number) => { const ids = data.categories.map((x: R) => x.id);
+                [ids[i + dir], ids[i]] = [ids[i], ids[i + dir]];
+                void act({ action: "a.category-reorder", categoryIds: ids }, "Category order saved."); };
+              return (
+              <div key={c.id} className="cat-row">
+                <input type="checkbox" aria-label={`Select category ${c.name}`} checked={selectedCats.includes(c.id)}
+                  onChange={() => setSelectedCats(selectedCats.includes(c.id) ? selectedCats.filter((x) => x !== c.id) : [...selectedCats, c.id])} />
+                <span className="cat-ic" aria-hidden>
+                  {c.icon_url ? <img src={c.icon_url} alt="" /> : <Layers size={18} aria-hidden />}
                 </span>
-                <span className="row">
-                  <button type="button" className="btn btn-sm" disabled={i === 0} aria-label={`Move ${c.name} up`}
-                    onClick={() => { const ids = data.categories.map((x: R) => x.id); [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
-                      void act({ action: "a.category-reorder", categoryIds: ids }, "Category order saved."); }}>↑</button>
-                  <button type="button" className="btn btn-sm" disabled={i === data.categories.length - 1} aria-label={`Move ${c.name} down`}
-                    onClick={() => { const ids = data.categories.map((x: R) => x.id); [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]];
-                      void act({ action: "a.category-reorder", categoryIds: ids }, "Category order saved."); }}>↓</button>
-                  <button type="button" className="btn btn-sm btn-danger"
-                    onClick={() => void askConfirm(`Delete category "${c.name}"? Its services keep working without a category.`).then(ok => { if (ok) void act({ action: "a.category-delete", categoryId: c.id }, "Category deleted."); })}>Delete</button>
-                  <button type="button" className="btn btn-sm btn-danger"
-                    onClick={() => void askConfirm(`Delete category "${c.name}" AND all its services? This cannot be undone.`).then(ok => { if (ok) void act({ action: "a.category-delete", categoryId: c.id, deleteServices: true }, "Category and its services deleted."); })}>Delete + services</button>
+                <span className="cat-main">
+                  <strong>{c.name}</strong>
+                  <small>{count} service{count === 1 ? "" : "s"}</small>
                 </span>
-              </div>
-            ))}
+                <ActionMenu label={`Actions for category ${c.name}`}>
+                  <button type="button" className="btn btn-sm" disabled={i === 0} onClick={() => move(-1)}>Move up</button>
+                  <button type="button" className="btn btn-sm" disabled={i === data.categories.length - 1} onClick={() => move(1)}>Move down</button>
+                  <span onClick={(e) => e.stopPropagation()}>
+                    <ImageUpload slug={data.tenant.slug} kind="icon" label="Change icon" value=""
+                      onChange={(url) => { if (url) void act({ action: "a.category-icon", categoryId: c.id, iconUrl: url }, "Category icon saved."); }} />
+                  </span>
+                  <button type="button" className="btn btn-sm btn-danger"
+                    onClick={() => void askConfirm(`Delete category "${c.name}"? Its services keep working without a category.`).then(ok => { if (ok) void act({ action: "a.category-delete", categoryId: c.id }, "Category deleted."); })}>Delete category</button>
+                  <button type="button" className="btn btn-sm btn-danger"
+                    onClick={() => void askConfirm(`Delete category "${c.name}" AND all its services? This cannot be undone.`).then(ok => { if (ok) void act({ action: "a.category-delete", categoryId: c.id, deleteServices: true }, "Category and its services deleted."); })}>Delete + its services</button>
+                </ActionMenu>
+              </div>);
+            })}
+            {(data.categories ?? []).length === 0 && <p className="muted small" style={{ margin: 0 }}>No categories yet — add your first one below.</p>}
           </div>
           {selectedCats.length > 0 && <div className="toast" style={{ marginBottom: 12 }}>
             <strong>{selectedCats.length} categories selected.</strong>
@@ -3719,13 +3705,13 @@ function WalletPlans({ data, run, err, slug, go }: { data: R; run: Run; err: (e:
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0); const [topPage, setTopPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
-    <PageHead title="Profile / Wallet" desc="Your platform wallet pays for Premium ($0.99 / 30 days) and announcements (notification $0.19 · banner $0.49 · both $0.68). No commission on orders." />
+    <PageHead title="Profile / Wallet" desc="Your platform wallet pays for Premium ($0.99 lifetime) and announcements (notification $0.19 · banner $0.49 · both $0.68). No commission on orders." />
     <div className="grid grid-4">
       {[["Platform wallet", money(data.tenant.platform_balance)],
         ["Plan", isPremiumTenant(data.tenant) ? "Premium" : "Free"]].map(([k, v]) => (
         <div key={String(k)} className="card"><div className="small muted">{k}</div><div className="stat-num">{String(v)}</div>
-          {k === "Plan" && isPremiumTenant(data.tenant) && data.tenant.premium_until &&
-            <div className="small muted">until {dateStr(data.tenant.premium_until)}</div>}</div>
+          {k === "Plan" && isPremiumTenant(data.tenant) &&
+            <div className="small muted">Lifetime — never expires</div>}</div>
       ))}
     </div>
     <div className="card spread" style={{ flexWrap: "wrap", gap: 12 }}>

@@ -6,8 +6,8 @@ import { Header, Footer, Shell, api, action, useLoad, useMsg, Field, Loading, Em
 import { CURRENCIES, CURRENCY_OPTIONS, LANGUAGES, LANDING_LAYOUTS, themeBySlug } from "@/lib/themes";
 
 
-const isPremiumPanel = (t: R) => (t?.is_premium === true || t?.is_premium === 1 || t?.is_premium === "true")
-  && !(t?.premium_until && new Date(String(t.premium_until)).getTime() <= Date.now());
+const isPremiumPanel = (t: R) => t?.is_premium === true || t?.is_premium === 1 || t?.is_premium === "true"
+  || t?.premium_lifetime === true || t?.premium_lifetime === "true";
 function PasswordField({ label, value, onChange, autoComplete, hint }: {
   label: string; value: string; onChange: (v: string) => void; autoComplete: string; hint?: string;
 }) {
@@ -258,7 +258,7 @@ export function Dashboard() {
             <article key={p.id} className="card">
               <div className="spread"><h2 style={{ fontSize: "1.35rem" }}>{p.name}</h2>
                 <span className={`chip ${isPremiumPanel(p) ? "chip-ok" : ""}`}>{isPremiumPanel(p)
-                  ? `Premium${p.premium_until ? ` until ${dateStr(p.premium_until)}` : ""}` : "Free plan"}</span></div>
+                  ? "Premium Lifetime" : "Free plan"}</span></div>
               <p className="muted small" style={{ margin: "6px 0" }}>
                 Address: <strong>{p.address}</strong>
                 {!p.base_domain && !p.custom_domain && <> · <Link href={`/panel/${p.slug}`}>preview link</Link> until domain attaches</>}
@@ -267,21 +267,6 @@ export function Dashboard() {
                 {p.wallet?.lowBalance && <strong style={{ color: "var(--red)" }}> · LOW WALLET</strong>}
                 <br />Today: {p.today_orders ?? 0} orders · {money(p.today_revenue ?? 0)} revenue
               </p>
-              <div className="grid grid-2" style={{ gap: 8, marginTop: 12 }}>
-                {[
-                  [Number(p.platform_balance ?? 0) > 0, "Top up platform wallet", "wallet"],
-                  [Number(p.checklist?.providers ?? 0) > 0, "Connect provider", "providers"],
-                  [Number(p.checklist?.services ?? 0) > 0, "Services live", "services"],
-                  [Number(p.checklist?.payment_methods ?? 0) > 0, "Payment details", "payments"],
-                  [Boolean(p.custom_domain || p.base_domain), "Domain / subdomain", "domain"],
-                  [Number(p.checklist?.customers ?? 0) > 0, "First customer", "customers"],
-                ].map(([done, label, adminTab]) => (
-                  <Link key={String(label)} className="card card-flat" style={{ padding: 10, textDecoration: "none" }}
-                    href={`/panel/${p.slug}/admin?tab=${adminTab}`}>
-                    <strong className="small">{done ? "✓" : "○"} {String(label)}</strong>
-                  </Link>
-                ))}
-              </div>
               <div className="row" style={{ marginTop: 12 }}>
                 <Link className="btn btn-primary btn-sm" href={`/panel/${p.slug}/admin`}><Settings2 size={15} aria-hidden /> Open admin</Link>
                 <Link className="btn btn-sm" href={`/panel/${p.slug}`}><ExternalLink size={15} aria-hidden /> View panel</Link>
@@ -309,12 +294,12 @@ function Billing({ panels, data: me }: { panels: R[]; data: R }) {
       <h2 style={{ fontSize: "1.3rem", marginBottom: 10 }}>How billing works</h2>
       <ul className="muted" style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 6 }}>
         <li>Free create, live instantly. No trial, no activation fee, no commission on orders.</li>
-        <li>Free: 5 panels per email, custom domain included. Premium is $0.99 / 30 days for unlimited panels, charged from your platform wallet.</li>
+        <li>Free: 5 panels per email, custom domain included. Premium is a one-time $0.99 lifetime payment for unlimited panels — never expires, never renews — charged from your platform wallet.</li>
         <li>Announcements charge the wallet too: notification $0.19 · banner $0.49 · both $0.68.</li>
         <li>Top up in panel admin → Profile / Wallet with payment proof; owner approval credits exactly once.</li>
       </ul>
       {panels.map((p) => <p key={p.id} className="tnum" style={{ margin: "12px 0 0" }}><strong>{p.name}</strong> — {isPremiumPanel(p) ? "Premium" : "Free"} · wallet {money(p.platform_balance)}
-        {" "}<Link className="btn btn-sm" href={`/panel/${p.slug}/admin?tab=wallet`}>{isPremiumPanel(p) ? "Wallet / renew Premium" : "Top up / Buy Premium"}</Link></p>)}
+        {" "}<Link className="btn btn-sm" href={`/panel/${p.slug}/admin?tab=wallet`}>{isPremiumPanel(p) ? "Wallet / Premium Lifetime" : "Top up / Buy Premium"}</Link></p>)}
       {topups.length > 0 && <div style={{ marginTop: 16 }}>
         <strong className="small">Your top-ups</strong>
         {topups.slice(topupPage * 10, topupPage * 10 + 10).map((tp: R) => <div key={tp.id} className="spread small" style={{ padding: "7px 0", borderBottom: "1px solid var(--line)" }}>
@@ -443,7 +428,7 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
           {t.wallet?.lowBalance && <strong style={{ color: "var(--red)" }}> · LOW</strong>}
           {t.custom_domain && <> · {t.custom_domain} ({t.domain_status})</>}
           {" "}<span className={`chip ${isPremiumPanel(t) ? "chip-ok" : ""}`}>{isPremiumPanel(t)
-            ? `Premium${t.premium_until ? ` until ${dateStr(t.premium_until)}` : ""}` : "Free plan"}</span></p></div>
+            ? "Premium Lifetime" : "Free plan"}</span></p></div>
       </div>
       <div className="row" style={{ marginTop: 14 }}>
         <button className="btn btn-sm" onClick={async () => {
@@ -481,12 +466,12 @@ function TenantCard({ t, plans, run }: { t: R; plans: R[]; run: (b: R, m: string
   );
 }
 function PlanEditor({ plans, run }: { plans: R[]; run: (b: R, m: string) => Promise<R | undefined> }) {
-  const [form, setForm] = useState({ id: "", name: "", kind: "monthly", price: "", panelLimit: "1", features: "" });
+  const [form, setForm] = useState({ id: "", name: "", kind: "lifetime", price: "", panelLimit: "1", features: "" });
   const [page, setPage] = useState(0);
   return (<div style={{ display: "grid", gap: 16 }}>
     <div className="grid grid-3">{plans.slice(page * 10, page * 10 + 10).map((p) => (
       <article key={p.id} className="card"><h3 style={{ fontSize: "1.15rem" }}>{p.name} <span className="muted small">({p.id})</span></h3>
-        <p className="muted small">{money(p.price_usd)}/30 days · {Number(p.panel_limit) >= 9999 ? "Unlimited panels" : `${p.panel_limit} panels`}<br />{p.features}</p>
+        <p className="muted small">{money(p.price_usd)} lifetime · {Number(p.panel_limit) >= 9999 ? "Unlimited panels" : `${p.panel_limit} panels`}<br />{p.features}</p>
         <button className="btn btn-sm" onClick={() => setForm({ id: p.id, name: p.name, kind: p.kind, price: String(p.price_usd), panelLimit: String(p.panel_limit), features: p.features })}>Edit</button>
       </article>))}</div>
     <Pager page={page} setPage={setPage} total={plans.length} />
@@ -496,8 +481,8 @@ function PlanEditor({ plans, run }: { plans: R[]; run: (b: R, m: string) => Prom
         <Field label="Plan ID"><input className="input" name="id" value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} placeholder="growth…" required /></Field>
         <Field label="Name"><input className="input" name="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></Field>
         <Field label="Kind"><select className="input" name="kind" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-          <option value="free">Free</option><option value="monthly">Monthly / Premium</option></select></Field>
-        <Field label="Price USD / month"><input className="input" name="price" inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></Field>
+          <option value="free">Free</option><option value="lifetime">Lifetime / Premium</option></select></Field>
+        <Field label="Price USD (one-time)"><input className="input" name="price" inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></Field>
         <Field label="Panel limit (9999 = Unlimited)"><input className="input" name="panelLimit" inputMode="numeric" value={form.panelLimit} onChange={(e) => setForm({ ...form, panelLimit: e.target.value })} /></Field>
       </div>
       <Field label="Features (comma separated)"><input className="input" name="features" value={form.features} onChange={(e) => setForm({ ...form, features: e.target.value })} /></Field>
@@ -513,7 +498,7 @@ function PlatformSettings({ data, run }: { data: R; run: (b: R, m: string) => Pr
     <div className="grid grid-2" style={{ marginTop: 16, alignItems: "start" }}>
       <form className="card" onSubmit={(e) => { e.preventDefault(); run({ action: "o.platform-settings", activationFee: 0, trialOrderLimit: 0, lowWalletThreshold: Number(low) }, "Settings saved."); }}>
         <h2 style={{ fontSize: "1.2rem", marginBottom: 8 }}>Free selling, Premium &amp; announcements</h2>
-        <p className="muted small">Panels are free and live instantly — no trial, no activation fee, no commission, orders never blocked. Premium is $0.99 / 30 days and announcements are $0.19 / $0.49 / $0.68, charged from the tenant platform wallet.</p>
+        <p className="muted small">Panels are free and live instantly — no trial, no activation fee, no commission, orders never blocked. Premium is $0.99 lifetime and announcements are $0.19 / $0.49 / $0.68, charged from the tenant platform wallet.</p>
         <div className="grid grid-2">
           <Field label="Low wallet below (USD)"><input className="input" name="low" inputMode="decimal" value={low} onChange={(e) => setLow(e.target.value)} /></Field>
         </div>

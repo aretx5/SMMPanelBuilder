@@ -693,9 +693,10 @@ async function main() {
   // ---- v11: premium, paid announcements, limits, branding, blacklist ----
   check("v11 prices", PREMIUM_PRICE_USD === 0.99 && ANNOUNCE_PRICES.notification === 0.19 &&
     ANNOUNCE_PRICES.banner === 0.49 && ANNOUNCE_PRICES.both === 0.68 && FREE_SERVICE_LIMIT === 1000);
-  check("isPremium plan/until/expired", isPremium({ plan_id: "premium" }) &&
+  check("isPremium lifetime: plan/flag/legacy premium_until, no expiry", isPremium({ plan_id: "premium" }) &&
+    isPremium({ plan_id: "free", premium_lifetime: true }) &&
     isPremium({ plan_id: "free", premium_until: new Date(Date.now() + 86400000).toISOString() }) &&
-    !isPremium({ plan_id: "free", premium_until: new Date(Date.now() - 1000).toISOString() }) &&
+    isPremium({ plan_id: "free", premium_until: new Date(Date.now() - 1000).toISOString() }) &&
     !isPremium({ plan_id: "free" }));
   check("blacklist country/ip/cidr/prefix", isBlacklisted(["PK"], "pk", "") &&
     isBlacklisted(["203.0.113.0/24"], "", "203.0.113.9") &&
@@ -712,12 +713,13 @@ async function main() {
     Number(v11cols?.txn_col) === 1 && Number(v11cols?.ticket_cols) === 2 && Number(v11cols?.ann_tables) === 2);
   const premiumPlan = await one("SELECT * FROM plans WHERE id='premium'");
   const freePlan = await one("SELECT * FROM plans WHERE id='free'");
-  check("plans seeded premium $0.99, commission 0", Number(premiumPlan?.price_usd) === 0.99 &&
+  check("plans seeded premium $0.99 lifetime, commission 0", Number(premiumPlan?.price_usd) === 0.99 &&
+    premiumPlan?.kind === "lifetime" &&
     Number(premiumPlan?.commission_pct) === 0 && Number(freePlan?.commission_pct) === 0);
   const v12cols = await one(`SELECT count(*)::int AS c FROM information_schema.columns
     WHERE table_name='popups' AND column_name IN
       ('icon','kind','service_ids','discount_pct','promo_code','only_customers')`);
-  check("v12 popup columns exist + schema version 16", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 16);
+  check("v12 popup columns exist + schema version 17 (premium lifetime)", Number(v12cols?.c) === 6 && SCHEMA_VERSION === 17);
   check("plan seed: free 5 panels + custom domain, premium unlimited panels",
     Number(freePlan?.panel_limit) === 5 && Number(premiumPlan?.panel_limit) === PREMIUM_PANEL_LIMIT &&
     String(freePlan?.features).includes("5 panels") && String(freePlan?.features).includes("custom domain") &&
@@ -828,17 +830,22 @@ async function main() {
   check("public tenant announcement id/expiry/prices", pubAnn.data.tenant.announcement_id === tenantAnn.announcement_id &&
     Boolean(pubAnn.data.tenant.announcement_expires_at) && pubAnn.data.tenant.announce_prices.both === 0.68);
 
-  // Premium buy: insufficient -> 402, then $0.99/30d success
-  await query("UPDATE tenants SET platform_balance=0.50, plan_id='free', premium_until=NULL WHERE id=$1", [tenantA.id]);
+  // Premium buy: insufficient -> 402, then one-time $0.99 lifetime success
+  await query("UPDATE tenants SET platform_balance=0.50, plan_id='free', premium_lifetime=false, premium_until=NULL WHERE id=$1", [tenantA.id]);
   const premPoor = await act({ action: "a.premium-buy" });
   check("premium-buy insufficient 402 mentions $0.99", premPoor.status === 402 &&
     String(premPoor.data.error).includes("0.99"));
   await query("UPDATE tenants SET platform_balance=5 WHERE id=$1", [tenantA.id]);
   const premBuy = await act({ action: "a.premium-buy" });
   const tenantPrem = await tenantBySlug(s(panelA.slug));
-  check("premium-buy $0.99 sets plan+until", premBuy.status === 200 && premBuy.data.charged === 0.99 &&
+  check("premium-buy $0.99 lifetime sets plan+flag, no expiry", premBuy.status === 200 && premBuy.data.charged === 0.99 &&
+    premBuy.data.premiumLifetime === true && String(premBuy.data.message).includes("Lifetime") &&
     Math.abs(Number(premBuy.data.balance) - 4.01) < 0.000001 && tenantPrem.plan_id === "premium" &&
-    new Date(String(tenantPrem.premium_until)).getTime() > Date.now() + 29 * 86400000);
+    tenantPrem.premium_lifetime === true && !tenantPrem.premium_until);
+  const premAgain = await act({ action: "a.premium-buy" });
+  check("premium-buy again: already lifetime, no second charge", premAgain.status === 200 &&
+    premAgain.data.charged === 0 && premAgain.data.alreadyPremium === true &&
+    Math.abs(Number(premAgain.data.balance) - 4.01) < 0.000001);
   check("premium branding allowed", (await act({ action: "a.appearance",
     logoUrl: "/api/media/abc", logoText: "Panel A" })).status === 200);
   const overPremium = await act({ action: "a.service-save", name: "Premium Extra", rate: 1, min: 10, max: 1000 });
@@ -1577,6 +1584,14 @@ async function main() {
     cssSrc.includes(".shell .sidebar{display:none!important}") &&
     cssSrc.includes(".drawer-back{position:fixed;inset:0;z-index:110") &&
     cssSrc.includes(".side-label{flex:1;min-width:0;white-space:nowrap"));
+  check("setup checklist deleted from panel; payment logo marquee; lifetime copy",
+    !adminSrc.includes("Setup checklist") &&
+    !readFileSync("src/components/account.tsx", "utf8").includes("checklist") &&
+    readFileSync("src/components/marketing.tsx", "utf8").includes("pay-marquee-track") &&
+    !readFileSync("src/components/marketing.tsx", "utf8").includes("pf6-pay-chip") &&
+    existsSync("public/gateways/payeer.svg") && uiSrc.includes('"payeer"') &&
+    ![adminSrc, uiSrc, readFileSync("src/components/marketing.tsx", "utf8"),
+      readFileSync("src/components/account.tsx", "utf8")].some((x) => /0\.99 ?\/ ?30|Renew Premium/.test(x)));
   check("proxy serves verification file at /panel/<slug>/<file>.txt",
     readFileSync("src/proxy.ts", "utf8").includes("panelFile") &&
     readFileSync("src/app/panel/[slug]/page.tsx", "utf8").includes("panelVerificationMetas"));

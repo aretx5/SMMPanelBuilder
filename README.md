@@ -13,7 +13,7 @@ The old single SMM panel (`aretx5/SmmPanel`) is a separate project, untouched.
   **5 panels** on Free, up to 1,000 services per panel, **custom domain
   included**, own logo/favicon, all payment gateways + manual methods, fast
   support + live chat, "Built on SmmBuild" watermark.
-- **Premium $0.99/30 days** (platform wallet): **unlimited panels**,
+- **Premium $0.99 lifetime (one-time, never renews)
   unlimited services, custom domain, no watermark, IP/country blacklist,
   priority support + live chat. Add-ons: banner $0.49, notification $0.19.
 - Platform owner logs in at `/owner-login` (not linked publicly); panel

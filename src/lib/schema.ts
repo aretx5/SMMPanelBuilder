@@ -1,5 +1,5 @@
 /** Bump whenever SCHEMA_SQL gains tables/columns; db.ts migrates below this. */
-export const SCHEMA_VERSION = 16;
+export const SCHEMA_VERSION = 17;
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS plans (id text PRIMARY KEY, name text NOT NULL, kind text NOT NULL DEFAULT 'free', price_usd numeric(18,6) NOT NULL DEFAULT 0, commission_pct numeric(8,4) NOT NULL DEFAULT 0, panel_limit int NOT NULL DEFAULT 5, features text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text NOT NULL, scope_key text NOT NULL, tenant_id text, name text NOT NULL, password_hash text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active', panel_limit int NOT NULL DEFAULT 5, referral_code text UNIQUE, referred_by text, api_key_hash text, currency text NOT NULL DEFAULT 'USD', language text NOT NULL DEFAULT 'en', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(email, scope_key));
@@ -253,6 +253,13 @@ ALTER TABLE plans ALTER COLUMN panel_limit SET DEFAULT 5;
 UPDATE users SET panel_limit=GREATEST(panel_limit,5) WHERE scope_key='platform' AND role<>'owner';
 INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('free','Free','free',0,0,5,'5 panels, up to 1000 services, custom domain, own logo/favicon, all payment gateways + manual methods, fast support + live chat, Built on SmmBuild watermark, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, panel_limit=5, features=EXCLUDED.features;
 INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('premium','Premium','monthly',0.99,0,9999,'Unlimited panels, unlimited services, custom domain, own logo/favicon, no watermark, IP/country blacklist, priority support + live chat, 0% commission') ON CONFLICT(id) DO UPDATE SET commission_pct=0, panel_limit=9999, features=EXCLUDED.features;
+-- v17 Premium LIFETIME (additive/idempotent): one-time $0.99, never expires,
+-- never renews. Existing premium panels (plan or legacy premium_until) are
+-- converted to lifetime; premium_until is no longer enforced anywhere.
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS premium_lifetime boolean NOT NULL DEFAULT false;
+UPDATE tenants SET premium_lifetime=true, plan_id='premium', premium_until=NULL
+  WHERE plan_id='premium' OR premium_until IS NOT NULL;
+INSERT INTO plans(id,name,kind,price_usd,commission_pct,panel_limit,features) VALUES('premium','Premium','lifetime',0.99,0,9999,'Unlimited panels, unlimited services, custom domain, own logo/favicon, no watermark, IP/country blacklist, priority support + live chat, 0% commission, lifetime — one-time payment, never renews') ON CONFLICT(id) DO UPDATE SET kind='lifetime', price_usd=0.99, commission_pct=0, panel_limit=9999, features=EXCLUDED.features;
 `;
 export const RLS_SQL = `
 -- Row-level security policies for a least-privilege (non-owner) app role.

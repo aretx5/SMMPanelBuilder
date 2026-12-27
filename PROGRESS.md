@@ -1,4 +1,20 @@
-# PanelForge — latest round (27 Dec 2026, black/white theme fix)
+# PanelForge — latest round (27 Dec 2026, black/white + lifetime + sidebar)
+
+- Premium is now $0.99 LIFETIME everywhere (pricing, plans, wallet, landing,
+  footer, admin): one-time, no expiry, no renewal, already-premium panels
+  are never charged again, legacy premium_until converts to lifetime.
+  Schema v17 (additive premium_lifetime flag, app auto-migrates; schema.sql
+  updated — running it manually is optional, same additive statements).
+- Landing payments: one-line auto-sliding marquee of official logos (no text
+  chips). Payeer logo added; every gateway resolves to a real local logo on
+  a clean white tile in light and dark. TEST account/panel verified locally:
+  7 methods saved (manual/Stripe/PayPal/Payeer/Easypaisa/JazzCash/
+  NOWPayments), public add-funds list + lifetime buy/no-recharge verified.
+- Setup checklist deleted from admin dashboard and account panels (UI +
+  API checklist query removed).
+- Sidebar: category headings no longer cut in half (flex-shrink root cause),
+  refined Lucide line icons (1.75 stroke) in subtle tinted chips, classic
+  sidebar; no top chip slider; drawer fully covers with backdrop.
 
 - Dark theme is now true black (#000 paper/sidebar, #111 surface, #1a1a1a
   surface2, #262626 borders, white/#a3a3a3 text) — navy/slate-blue removed
