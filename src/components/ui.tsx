@@ -509,6 +509,8 @@ export function LandingPreview({ theme, name = "Your Panel", dark = false, accen
       <span className="lp-eyebrow" style={{ background: dark ? "#1a1a1a" : theme.accentSoft, color: acc }}>★ {name} · live in minutes</span>
       <strong className="lp-title" style={{ fontFamily: theme.headingFont }}>Grow your accounts with {name}</strong>
       <span className="lp-sub">Followers, likes and views at honest prices. Register, add funds, order in minutes.</span>
+      <img src="/illustrations/team-manager.svg" alt="" aria-hidden loading="lazy"
+        style={{ width: "72%", maxWidth: 300, height: "auto", borderRadius: theme.radius, marginTop: 8 }} />
       <span className="lp-cta">
         <span className="lp-btn lp-btn-lg" style={{ background: acc, borderRadius: theme.radius }}>Register free →</span>
         <span className="lp-btn lp-btn-ghost lp-btn-lg" style={{ borderRadius: theme.radius }}>See prices</span>

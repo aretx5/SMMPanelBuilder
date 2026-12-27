@@ -174,6 +174,12 @@ export function Home() {
             <li><Check size={16} aria-hidden /> Up to 1,000 services free</li>
             <li><Check size={16} aria-hidden /> Premium $0.99 lifetime: unlimited panels</li>
           </ul>
+          <figure style={{ margin: "26px auto 0", maxWidth: 520 }}>
+            <img src="/illustrations/team-manager.svg" alt="Team growing a business together"
+              style={{ width: "100%", height: "auto", borderRadius: 18 }} loading="lazy" />
+            <figcaption className="small muted" style={{ marginTop: 6 }}>
+              Illustration by Kawalan Studio via IconScout</figcaption>
+          </figure>
           <div className="pf6-hero-bigstats">
             {[[String(THEMES.length), "Layout themes, light + dark"],
               [String(CURRENCY_OPTIONS.length), "Display currencies at live rates"],
