@@ -619,3 +619,14 @@ Backend only (core/schema/route/tests); frontend in parallel.
   nav scrolls independently with brand/logout pinned. Sidebar 292px PC,
   drawer min(320px,88vw) phone. All nav items/routes/functionality kept.
   Tests 346/346, build pass.
+
+## 2026-12-27 round 4: premium UI polish + licensed theme art (no SQL)
+- Sidebar premium system (round 3) plus overall polish: type hierarchy,
+  flat solid surfaces (gradient washes removed), hairline cards, focus
+  states, tables/modals/sheets, theme preview framing, customer landing.
+- Watermarked IconScout illustration removed everywhere (it carried an
+  IconScout credit bar + wrong aspect). Theme previews now use original
+  dashboard art with real Instagram/TikTok/YouTube brand badges; service
+  rows show real brand logos instead of IG/TT/YT text tags. NOWPayments
+  logo viewBox fixed for correct scaling. Colours/branding/features and
+  backend unchanged. Tests 346/346, build pass.

@@ -482,8 +482,9 @@ export function ThemeDecor({ theme, accent }: { theme: Theme; accent?: string })
     </svg>);
 }
 
+/* Real brand logos (SocialBadge) in theme previews — no text tags. */
 const TP_SERVICES: [string, string, string][] = [
-  ["Instagram Followers", "$1.80", "IG"], ["TikTok Views", "$0.35", "TT"], ["YouTube Views", "$4.20", "YT"],
+  ["Instagram Followers", "$1.80", "Instagram"], ["TikTok Views", "$0.35", "TikTok"], ["YouTube Views", "$4.20", "YouTube"],
 ];
 /** Proper mini landing-page preview: nav, hero, buttons, stats, services.
     Arrangement follows the theme's landing layout (classic split / minimal
@@ -510,8 +511,14 @@ export function LandingPreview({ theme, name = "Your Panel", dark = false, accen
       <span className="lp-eyebrow" style={{ background: dark ? "#1a1a1a" : theme.accentSoft, color: acc }}>★ {name} · live in minutes</span>
       <strong className="lp-title" style={{ fontFamily: theme.headingFont }}>Grow your accounts with {name}</strong>
       <span className="lp-sub">Followers, likes and views at honest prices. Register, add funds, order in minutes.</span>
-      <img src="/illustrations/team-manager.svg" alt="" aria-hidden loading="lazy"
-        style={{ width: "72%", maxWidth: 300, height: "auto", borderRadius: theme.radius, marginTop: 8 }} />
+      <span className="lp-art" style={{ background: surface, borderRadius: theme.radius }} aria-hidden>
+        <span className="lp-art-head"><i style={{ background: acc }} /><b>Orders today</b><strong style={{ color: acc }}>+248</strong></span>
+        <span className="lp-art-chart">{[38, 55, 44, 68, 58, 82, 100].map((h, i) => (
+          <i key={i} style={{ height: `${h}%`, background: i === 6 ? acc : `color-mix(in srgb, ${acc} 32%, transparent)` }} />))}</span>
+        <span className="lp-art-brands">
+          {TP_SERVICES.map(([n, , brand]) => <span key={brand}><SocialBadge name={brand} size={26} /><small>{n.split(" ")[0]}</small></span>)}
+        </span>
+      </span>
       <span className="lp-cta">
         <span className="lp-btn lp-btn-lg" style={{ background: acc, borderRadius: theme.radius }}>Register free →</span>
         <span className="lp-btn lp-btn-ghost lp-btn-lg" style={{ borderRadius: theme.radius }}>See prices</span>
@@ -530,7 +537,7 @@ export function LandingPreview({ theme, name = "Your Panel", dark = false, accen
     <div className="lp-services">
       {TP_SERVICES.map(([n, price, tag]) => (
         <span key={n} className="lp-service" style={{ background: surface, borderRadius: theme.radius }}>
-          <i className="lp-svc-ic" style={{ background: acc }}>{tag}</i>
+          <SocialBadge name={tag} size={34} />
           <span className="lp-svc-name">{n}<small>per 1,000 · fast start</small></span>
           <strong style={{ color: acc }}>{price}</strong>
         </span>
@@ -541,7 +548,7 @@ export function LandingPreview({ theme, name = "Your Panel", dark = false, accen
     <div className="lp-shop">
       {TP_SERVICES.map(([n, price, tag]) => (
         <span key={n} className="lp-card" style={{ background: surface, borderRadius: theme.radius }}>
-          <i className="lp-svc-ic" style={{ background: acc }}>{tag}</i>
+          <SocialBadge name={tag} size={34} />
           <strong>{n}</strong><small>per 1,000</small>
           <span className="lp-card-foot"><b style={{ color: acc }}>{price}</b>
             <span className="lp-btn" style={{ background: acc, borderRadius: theme.radius }}>Order</span></span>
@@ -621,7 +628,7 @@ export function ThemeCarousel({ selected, onSelect, name = "Your Panel", dark = 
               {onSelect
                 ? <button type="button" className={`btn btn-sm${selected === t.slug ? " btn-primary" : ""}`}
                     aria-pressed={selected === t.slug} onClick={() => onSelect(t)}>
-                    {selected === t.slug ? "✓ Selected" : `Use ${t.name}`}</button>
+                    {selected === t.slug ? <><Check size={15} aria-hidden /> Selected</> : `Use ${t.name}`}</button>
                 : cta?.(t)}
             </div>
           </article>

@@ -3468,11 +3468,7 @@ function Managers({ data, run, err }: { data: R; run: Run; err: (e: unknown) => 
         <strong>Your team, your rules</strong>
         <p className="small muted" style={{ margin: "6px 0 0" }}>Give Admin, Moderator, Agent or SEO access only to the panels and areas each person needs.</p>
       </div>
-      <figure style={{ margin: 0, maxWidth: 300 }}>
-        <img src="/illustrations/team-manager.svg" alt="Manager and team working together"
-          style={{ width: "100%", height: "auto", borderRadius: 14 }} loading="lazy" />
-        <figcaption className="small muted">Illustration by Kawalan Studio via IconScout</figcaption>
-      </figure>
+      <span className="team-art" aria-hidden><Users size={30} /></span>
     </div>
     <PageHead title="Managers" desc="Staff roles with limited permissions, per panel. Permissions are enforced on the server and audit-logged."
       action={<AddGate label="+ Invite manager" title="Invite a manager" openSignal={editTick}>

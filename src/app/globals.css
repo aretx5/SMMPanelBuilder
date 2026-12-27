@@ -1827,3 +1827,103 @@ input[type="checkbox"],input[type="radio"]{width:19px;height:19px;accent-color:v
 @media(prefers-reduced-motion:reduce){
   .side-link,.pf-drawer-link,.side-ic,.pf-drawer-ic,.side-close{transition:none}
 }
+
+/* ===== v20: overall premium polish + theme art (27 Dec) =====
+   Same colours/branding/features. Flat surfaces (no gradient washes),
+   hairline borders, one subtle shadow in light, none in true-black dark,
+   clearer type hierarchy, consistent focus states. Watermarked stock
+   illustration removed; theme previews use original dashboard art with
+   real Instagram/TikTok/YouTube brand badges. */
+body{line-height:1.55;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+h1,h2,h3{letter-spacing:-.018em;line-height:1.18}
+.card,.pf-collapse{border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 2px rgba(10,10,10,.04)}
+[data-theme="dark"] .card,[data-theme="dark"] .pf-collapse{background:#111111;border-color:#262626;box-shadow:none}
+.btn{transition:background .15s,border-color .15s,color .15s,transform .1s}
+.btn:active{transform:scale(.985)}
+.btn:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{
+  outline:2px solid var(--primary);outline-offset:2px}
+.page-head{margin-bottom:18px}
+.page-head h2{font-size:1.42rem;font-weight:800}
+.page-head p{font-size:.93rem;line-height:1.5}
+.topbar-title h1{font-size:1.18rem;font-weight:800;letter-spacing:-.015em}
+.nav-links a{padding:8px 13px;border-radius:99px;font-weight:600;color:var(--muted)}
+.nav-links a:hover{background:var(--surface2);color:var(--ink);text-decoration:none}
+.nav-links a.nav-on{background:var(--surface2);color:var(--ink)}
+.tbl th{font-size:.72rem;font-weight:750;letter-spacing:.07em;text-transform:uppercase;padding:12px 10px}
+.tbl td{padding:13px 10px}
+.tbl tbody tr{transition:background .12s}
+.chip{font-weight:650}
+.stat-num{letter-spacing:-.02em}
+.modal{border:1px solid var(--line);border-radius:20px;box-shadow:0 24px 56px -24px rgba(0,0,0,.4)}
+.sheet{border:1px solid var(--line);box-shadow:0 -18px 48px -24px rgba(0,0,0,.4)}
+[data-theme="dark"] .modal,[data-theme="dark"] .sheet{background:#111111;border-color:#262626}
+.toast{border-radius:14px}
+.pf-collapse-head{padding:16px 18px}
+.pf-collapse-title{font-size:1rem;font-weight:750;letter-spacing:-.01em}
+.feature-ic{width:44px;height:44px;border-radius:13px;display:grid;place-items:center;
+  border:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.feature-ic svg{width:23px;height:23px;stroke-width:1.85}
+.team-art{flex:none;width:64px;height:64px;border-radius:18px;display:grid;place-items:center;
+  color:var(--primary);background:color-mix(in srgb,var(--primary) 9%,transparent);
+  border:1px solid color-mix(in srgb,var(--primary) 18%,transparent)}
+[data-theme="dark"] .team-art{background:color-mix(in srgb,var(--primary) 18%,transparent)}
+.team-art svg{stroke-width:1.8}
+
+/* flatten gradient surfaces to solid brand colours (true black/white) */
+.pf6-hero,.pf6-dark-band,.pf6-final-cta,.pf6-boot,.pf6-auth-side{background:#000000}
+.pf6-hero::before{background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px)}
+.pf6-grad{background:none;-webkit-background-clip:initial;background-clip:initial;color:#a5b4fc}
+.pf6-btn-gradient,.pf6-btn-primary{background:#2563eb;border:1px solid #2563eb;color:#ffffff;box-shadow:none}
+.pf6-btn-gradient:hover,.pf6-btn-primary:hover{background:#1d4ed8;filter:none}
+.pf6-mock-mark,.pf6-mock-link.pf6-on,.pf6-admin-ic,.pf6-boot-ring{background:#4f46e5;box-shadow:none}
+.pf6-mock-main{background:#0a0a0a}
+.pf6-margin-bar i{background:#4f46e5}
+.premium-gold{background:#fbbf24}
+.hero,.pf6-auth{background:var(--paper)}
+
+/* theme preview / editor: framed, readable, brand badges scaled */
+.landing-preview{border-radius:18px;border:1px solid var(--line);box-shadow:0 12px 32px -20px rgba(10,10,10,.28)}
+[data-theme="dark"] .landing-preview{box-shadow:none}
+.lp-in{gap:14px;padding:18px}
+.lp-title{font-size:clamp(1.3rem,3.6vw,1.75rem);font-weight:850;letter-spacing:-.02em;line-height:1.12}
+.lp-sub{font-size:.86rem}
+.lp-service,.lp-stat,.lp-card,.lp-form{border-color:color-mix(in srgb,currentColor 12%,transparent)}
+.lp-service{padding:10px 12px}
+.social-badge svg{width:58%;height:58%}
+.lp-art{display:grid;gap:10px;width:min(100%,380px);padding:14px;
+  border:1px solid color-mix(in srgb,currentColor 12%,transparent);text-align:start}
+.lp-hero.lp-center .lp-art{margin-inline:auto}
+.lp-art-head{display:flex;align-items:center;gap:8px;font-size:.78rem}
+.lp-art-head i{width:9px;height:9px;border-radius:99px;flex:none}
+.lp-art-head b{font-weight:700;opacity:.75}
+.lp-art-head strong{margin-inline-start:auto;font-size:.95rem;font-variant-numeric:tabular-nums}
+.lp-art-chart{display:flex;align-items:flex-end;gap:7px;height:64px}
+.lp-art-chart i{flex:1;border-radius:6px 6px 3px 3px;min-height:8px}
+.lp-art-brands{display:flex;gap:14px;flex-wrap:wrap}
+.lp-art-brands>span{display:inline-flex;align-items:center;gap:7px;font-size:.74rem;font-weight:650}
+.lp-art-brands small{font-size:.74rem;opacity:.8}
+.tc-slide{border:1.5px solid var(--line);border-radius:20px;background:var(--surface)}
+[data-theme="dark"] .tc-slide{background:#111111;border-color:#262626}
+.tc-meta{padding:16px 18px 18px}
+.tc-meta strong{font-size:1.02rem;letter-spacing:-.01em}
+.tc-arrow{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;padding:0}
+.tc-dot{height:8px}
+.tc-dot.on{width:26px}
+
+/* customer landing: calmer hero, clearer sections */
+.land-hero{padding:64px 0 48px}
+.land-hero h1{letter-spacing:-.025em;line-height:1.08}
+.pf-tenant-theme .land-hero::before{opacity:.35}
+
+/* phone audit: no squeeze, comfortable padding */
+@media(max-width:640px){
+  .main-inner{padding:18px 14px 96px}
+  .card{border-radius:14px}
+  .page-head h2{font-size:1.28rem}
+  .lp-in{padding:14px}
+  .lp-art{width:100%}
+  .lp-art-chart{height:52px}
+  .land-hero{padding:44px 0 36px}
+  .tc-meta{padding:14px 16px 16px}
+}
+@media(prefers-reduced-motion:reduce){.btn{transition:none}.btn:active{transform:none}}
