@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Paperclip, LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, Images, Upload, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2, Lock, Crown, Gift, Flame, Percent, Check } from "lucide-react";
+import { ArrowLeft, Paperclip, LayoutDashboard, Users, Plug, Layers, ListOrdered, Wallet, TicketPercent, LifeBuoy, Settings2, ExternalLink, Palette, Blocks, Megaphone, Globe, Repeat, Code2, BarChart3, Trophy, UserCog, Languages, BellRing, FileText, Store, MessageSquare, Newspaper, SlidersHorizontal, Plus, Images, Upload, ChevronRight, Ban, LogIn, KeyRound, BadgePercent, Zap, CircleDollarSign, Camera, Music2, Play, ThumbsUp, Heart, Star, Eye, MessageCircle, Inbox, Trash2, Lock, Crown, Gift, Flame, Percent, Check, ChartColumn, ListChecks, ReceiptText, WalletCards, CircleUserRound, AppWindow, Gauge } from "lucide-react";
 import { Shell, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, ThemePreview, ThemeCarousel, CopyBtn, BusyBtn, Processing, downloadCsv, ImpersonationBanner, Pager, ImageUpload, SocialBadge, PaymentLogo, PAYMENT_LOGO_PRESETS, Modal, Collapsible, PageHead, askConfirm, notify, SubHead, SettingRow, SwitchRow, DisplayCurrencyProvider, useDisplayCurrency, FundsSheet, MoneyInput, SearchField, CopyField, ActionMenu, type R } from "./ui";
 import { formatDisplayMoney } from "@/lib/money";
 /** Provider balances are in the provider's own currency — never convert them. */
@@ -42,23 +42,23 @@ export function Admin({ slug }: { slug: string }) {
   const openTickets = Number(data.stats?.open_tickets ?? 0);
   const nav = [
     { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={20} aria-hidden />, group: "Overview", bottom: true },
-    { key: "statistics", label: "Statistics", icon: <BarChart3 size={20} aria-hidden /> },
-    { key: "orders", label: "Orders", icon: <ListOrdered size={20} aria-hidden />, group: "Sales", bottom: true },
+    { key: "statistics", label: "Statistics", icon: <ChartColumn size={20} aria-hidden /> },
+    { key: "orders", label: "Orders", icon: <ListChecks size={20} aria-hidden />, group: "Sales", bottom: true },
     { key: "customers", label: "Users", icon: <Users key="Users" size={20} aria-hidden />, bottom: true },
     { key: "drip", label: "Drip-feed", icon: <Repeat size={20} aria-hidden /> },
     { key: "services", label: "Services", icon: <Layers size={20} aria-hidden />, group: "Catalogue" },
     { key: "services-settings", label: "Service options", icon: <SlidersHorizontal size={20} aria-hidden /> },
     { key: "providers", label: "Providers", icon: <Plug key="Plug" size={20} aria-hidden /> },
     { key: "top-providers", label: "Top Providers", icon: <Trophy size={20} aria-hidden /> },
-    { key: "transactions", label: "Transactions", icon: <ListOrdered size={20} aria-hidden />, group: "Money", badge: pendingTx },
-    { key: "payments", label: "Payment methods", icon: <Wallet key="Wallet" size={20} aria-hidden /> },
+    { key: "transactions", label: "Transactions", icon: <ReceiptText size={20} aria-hidden />, group: "Money", badge: pendingTx },
+    { key: "payments", label: "Payment methods", icon: <WalletCards key="Wallet" size={20} aria-hidden /> },
     { key: "coupons", label: "Promo codes", icon: <TicketPercent key="TicketPercent" size={20} aria-hidden /> },
-    { key: "wallet", label: "Profile / Wallet", icon: <Wallet key="Wallet" size={20} aria-hidden /> },
+    { key: "wallet", label: "Profile / Wallet", icon: <CircleUserRound key="Wallet" size={20} aria-hidden /> },
     { key: "plans", label: "Plans", icon: <Crown key="Crown" size={20} aria-hidden />, group: "Money" },
     { key: "tickets", label: "Support", icon: <LifeBuoy key="LifeBuoy" size={20} aria-hidden />, group: "Support", badge: openTickets, bottom: true },
     { key: "announce", label: "Send announcement", icon: <Megaphone key="Megaphone" size={20} aria-hidden /> },
-    { key: "popups", label: "Ads / Pop-ups", icon: <Megaphone key="Megaphone" size={20} aria-hidden /> },
-    { key: "control", label: "Control Panel", icon: <SlidersHorizontal size={20} aria-hidden />, group: "Settings", bottom: true },
+    { key: "popups", label: "Ads / Pop-ups", icon: <AppWindow key="Megaphone" size={20} aria-hidden /> },
+    { key: "control", label: "Control Panel", icon: <Gauge size={20} aria-hidden />, group: "Settings", bottom: true },
     { key: "settings", label: "General settings", icon: <Settings2 key="Settings2" size={20} aria-hidden /> },
     { key: "appearance", label: "Design", icon: <Palette key="Palette" size={20} aria-hidden /> },
     { key: "library", label: "Library", icon: <Images key="Images" size={20} aria-hidden /> },

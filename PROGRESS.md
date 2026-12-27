@@ -630,3 +630,13 @@ Backend only (core/schema/route/tests); frontend in parallel.
   rows show real brand logos instead of IG/TT/YT text tags. NOWPayments
   logo viewBox fixed for correct scaling. Colours/branding/features and
   backend unchanged. Tests 346/346, build pass.
+
+## 2026-12-27 round 5: sidebar normal scale (screenshot feedback, no SQL)
+- Sidebar/drawer de-zoomed: 40px icon containers, 22px icons (stroke 2),
+  52px rows, drawer min(300px,86vw), PC sidebar 272px. Icon container
+  tint darker/stronger only — sidebar background stays true white (light)
+  / true black (dark). Section headings flex:none with full line-height,
+  never clipped. Duplicate nav icons replaced with matched Lucide icons
+  (Statistics chart, Orders checklist, Transactions receipt, Payment
+  methods wallet-cards, Profile circle-user, Pop-ups app-window, Control
+  gauge, Affiliate hand-coins, Blog newspaper). Tests 346/346.

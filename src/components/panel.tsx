@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard, ShoppingCart, Layers, ListOrdered, Wallet, History, LifeBuoy, UserRound,
   Bell, Copy, Repeat, Code2, Search, ShieldCheck, Zap, BadgePercent, MessageCircle, Send,
-  Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, AtSign, MessagesSquare, ChevronDown, FileText,
+  Camera, Music2, Play, ThumbsUp, ArrowRight, Check, Star, Heart, Users, AtSign, MessagesSquare, ChevronDown, FileText, Newspaper, HandCoins, ListChecks,
 } from "lucide-react";
 import { Shell, Logo, ThemeToggle, api, action, useLoad, useMsg, Field, Loading, Empty, StatusChip, money, shortId, dateStr, themeStyle, PopupModal, BusyBtn, Processing, CopyBtn, downloadCsv, ImpersonationBanner, Pager, askConfirm, notify, newIdem, SocialBadge, PaymentLogo, DisplayCurrencyProvider, useDisplayCurrency, PasswordField, CopyField, SearchField, FundsSheet, MoneyInput, type R } from "./ui";
 import { CURRENCIES, themeBySlug } from "@/lib/themes";
@@ -774,15 +774,15 @@ function CustomerPanel({ slug, data, reload }: { slug: string; data: R; reload: 
   const nav = [
     { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} aria-hidden />, group: "Panel", bottom: true },
     { key: "order", label: "New order", icon: <ShoppingCart size={18} aria-hidden />, bottom: true },
-    { key: "orders", label: "Orders", icon: <ListOrdered size={18} aria-hidden />, bottom: true },
+    { key: "orders", label: "Orders", icon: <ListChecks size={18} aria-hidden />, bottom: true },
     { key: "services", label: "Services", icon: <Layers size={18} aria-hidden /> },
     { key: "funds", label: "Add funds", icon: <Wallet size={18} aria-hidden />, group: "Money" },
     ...(cfg.dripFeedEnabled ? [{ key: "drip", label: "Drip-feed", icon: <Repeat size={18} aria-hidden /> }] : []),
     { key: "history", label: "History", icon: <History size={18} aria-hidden /> },
     ...(cfg.apiEnabled ? [{ key: "api", label: "API", icon: <Code2 size={18} aria-hidden /> }] : []),
-    ...(cfg.affiliateEnabled ? [{ key: "affiliate", label: "Affiliate", icon: <Users size={18} aria-hidden />, group: "Grow" }] : []),
+    ...(cfg.affiliateEnabled ? [{ key: "affiliate", label: "Affiliate", icon: <HandCoins size={18} aria-hidden />, group: "Grow" }] : []),
     ...((data.pages ?? []).some((pg: R) => pg.kind === "blog")
-      ? [{ key: "blog", label: "Blog", icon: <Layers size={18} aria-hidden /> }] : []),
+      ? [{ key: "blog", label: "Blog", icon: <Newspaper size={18} aria-hidden /> }] : []),
     ...(data.pages ?? []).filter((pg: R) => pg.visibility === "sidebar" && pg.kind !== "blog")
       .map((pg: R) => ({ key: `page:${pg.slug}`, label: pg.title, icon: <FileText size={18} aria-hidden />, group: "Pages" })),
     { key: "tickets", label: "Support", icon: <LifeBuoy size={18} aria-hidden />, group: "Account", bottom: true, badge: openTickets },

@@ -1927,3 +1927,55 @@ h1,h2,h3{letter-spacing:-.018em;line-height:1.18}
   .tc-meta{padding:14px 16px 16px}
 }
 @media(prefers-reduced-motion:reduce){.btn{transition:none}.btn:active{transform:none}}
+
+/* ===== v21: sidebar normal scale (Anas screenshot feedback) =====
+   Previous 44px chips / 58px rows read zoomed-in on phone. Normal SaaS
+   scale now: 40px icon containers, 22px icons at stroke 2, 52px rows,
+   tighter gaps, narrower drawer/sidebar. Icon tint is darker/stronger.
+   Headings: flex:none + full line-height + visible overflow so section
+   titles are never clipped by the scrolling nav. */
+.drawer{width:min(300px,86vw);max-width:86vw}
+.side-brand,.pf-drawer-head{padding:14px 16px 13px}
+.sidebar .logo-mark,.drawer .logo-mark,.pf-drawer .logo-mark{width:40px;height:40px;border-radius:12px}
+.sidebar .logo-mark svg,.drawer .logo-mark svg,.pf-drawer .logo-mark svg{width:22px;height:22px}
+.sidebar .logo,.drawer .logo,.pf-drawer .logo{font-size:1.02rem;gap:10px}
+.side-close{width:36px;height:36px;border-radius:10px}
+.side-nav{gap:2px;padding:10px 12px 14px}
+.side-nav .side-head,.side-nav .side-link{flex:none;flex-shrink:0}
+.side-head,.pf-drawer-group-title{padding:16px 10px 6px;font-size:.7rem;line-height:1.55;
+  letter-spacing:.11em;overflow:visible;text-overflow:clip}
+.side-nav>.side-head:first-child{padding-top:4px}
+.pf-drawer-nav{gap:16px;padding:14px 12px}
+.pf-drawer-group-title{padding:0 10px 6px}
+.side-link,.pf-drawer-link{gap:11px;min-height:52px;padding:6px 10px 6px 7px;border-radius:13px;
+  font-size:.92rem}
+[dir="rtl"] .side-link,[dir="rtl"] .pf-drawer-link{padding:6px 7px 6px 10px}
+.side-link.active::before,.pf-drawer-link.on::before{inset-inline-start:-12px;height:24px}
+.side-ic,.pf-drawer-ic{width:40px;height:40px;border-radius:12px;
+  color:color-mix(in srgb,var(--nav-c,var(--primary)) 86%,#000000);
+  background:color-mix(in srgb,var(--nav-c,var(--primary)) 18%,transparent);
+  border:1px solid color-mix(in srgb,var(--nav-c,var(--primary)) 26%,transparent)}
+.side-ic svg,.pf-drawer-ic svg{width:22px;height:22px;stroke-width:2}
+[data-theme="dark"] .side-ic,[data-theme="dark"] .pf-drawer-ic{
+  color:color-mix(in srgb,var(--nav-c,var(--primary)) 58%,#ffffff);
+  background:color-mix(in srgb,var(--nav-c,var(--primary)) 30%,transparent);
+  border-color:color-mix(in srgb,var(--nav-c,var(--primary)) 42%,transparent)}
+.side-link:hover .side-ic,.pf-drawer-link:hover .pf-drawer-ic{
+  background:color-mix(in srgb,var(--nav-c,var(--primary)) 24%,transparent)}
+.side-link.active .side-ic,.pf-drawer-link.on .pf-drawer-ic{
+  background:color-mix(in srgb,var(--nav-c,var(--primary)) 28%,transparent);
+  border-color:color-mix(in srgb,var(--nav-c,var(--primary)) 38%,transparent)}
+[data-theme="dark"] .side-link.active .side-ic,[data-theme="dark"] .pf-drawer-link.on .pf-drawer-ic{
+  background:color-mix(in srgb,var(--nav-c,var(--primary)) 42%,transparent);
+  border-color:color-mix(in srgb,var(--nav-c,var(--primary)) 55%,transparent)}
+.side-foot{padding:12px}
+.side-foot .btn{min-height:46px;border-radius:12px}
+@media(min-width:960px){
+  .shell.side-open{grid-template-columns:272px minmax(0,1fr)}
+  .shell.side-open[data-layout="shop"]{grid-template-columns:280px minmax(0,1fr)}
+  .shell.side-open[data-layout="compact"]{grid-template-columns:252px minmax(0,1fr)}
+  .shell.side-open[data-layout="topbar"]{grid-template-columns:272px minmax(0,1fr)}
+  .shell.side-open[data-layout="rail"]{grid-template-columns:84px minmax(0,1fr)}
+  .shell[data-layout="rail"] .side-link{width:56px;padding:6px}
+  .shell[data-layout="rail"] .side-link.active::before{inset-inline-start:-12px}
+}
